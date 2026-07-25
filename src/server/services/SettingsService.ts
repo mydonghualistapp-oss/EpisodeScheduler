@@ -1,36 +1,60 @@
 /**
  * Service responsible for managing application settings.
  * Stores and retrieves subreddit-specific AppSettings.
- *
- * TODO: Implement settings CRUD with StorageService.
- * TODO: Implement subreddit-scoped settings isolation.
- * TODO: Implement settings validation.
  */
+import type {AppSettings} from '../../shared/models/AppSettings.ts'
+import {DEFAULT_POST_LEAD_TIME_MINUTES, DEFAULT_SCHEDULE_CHECK_INTERVAL_MINUTES, MAX_POSTS_PER_TICK} from '../../shared/constants/index.ts'
+import {StorageService} from '../services/storage/StorageService.ts'
+
+const DEFAULTS: Omit<AppSettings, 'id' | 'subreddit' | 'createdAt' | 'updatedAt'> = {
+  defaultPostLeadTimeMinutes: DEFAULT_POST_LEAD_TIME_MINUTES,
+  maxPostsPerTick: MAX_POSTS_PER_TICK,
+  scheduleCheckIntervalMinutes: DEFAULT_SCHEDULE_CHECK_INTERVAL_MINUTES,
+  schedulingEnabled: true,
+  defaultTitleTemplate: '[Episode Discussion] {title} S{season}E{episode}',
+  stickyCommentEnabled: false,
+}
+
 export class SettingsService {
-  /** Get settings for a specific subreddit. */
-  async getSettings(subreddit: string): Promise<void> {
-    // TODO: Fetch AppSettings from storage
-    // TODO: Return defaults if none saved
-    throw new Error('Not implemented')
+  private storage: StorageService
+
+  constructor(storage: StorageService) {
+    this.storage = storage
   }
 
-  /** Update settings for a specific subreddit. */
-  async updateSettings(subreddit: string, settings: unknown): Promise<void> {
-    // TODO: Validate incoming settings
-    // TODO: Merge with existing and persist
-    throw new Error('Not implemented')
+  async getSettings(subreddit: string): Promise<AppSettings> {
+    const raw = await this.storage.get(`settings:${subreddit}`)
+    if (raw) return JSON.parse(raw) as AppSettings
+    return this.createDefaults(subreddit)
   }
 
-  /** Reset settings to defaults for a subreddit. */
-  async resetSettings(subreddit: string): Promise<void> {
-    // TODO: Delete stored settings record
-    // TODO: Log reset action
-    throw new Error('Not implemented')
+  async updateSettings(subreddit: string, partial: Partial<AppSettings>): Promise<AppSettings> {
+    const current = await this.getSettings(subreddit)
+    const updated: AppSettings = {...current, ...partial, updatedAt: new Date()}
+    await this.storage.set(`settings:${subreddit}`, JSON.stringify(updated))
+    return updated
   }
 
-  /** Check if scheduling is enabled for a subreddit. */
-  async isSchedulingEnabled(subreddit: string): Promise<void> {
-    // TODO: Quick check of schedulingEnabled flag
-    throw new Error('Not implemented')
+  async resetSettings(subreddit: string): Promise<AppSettings> {
+    const defaults = this.createDefaults(subreddit)
+    await this.storage.set(`settings:${subreddit}`, JSON.stringify(defaults))
+    return defaults
+  }
+
+  async isSchedulingEnabled(subreddit: string): Promise<boolean> {
+    const raw = await this.storage.get(`settings:${subreddit}`)
+    if (!raw) return true
+    const settings = JSON.parse(raw) as AppSettings
+    return settings.schedulingEnabled
+  }
+
+  private createDefaults(subreddit: string): AppSettings {
+    return {
+      id: this.storage.generateId(),
+      subreddit,
+      ...DEFAULTS,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }
   }
 }
