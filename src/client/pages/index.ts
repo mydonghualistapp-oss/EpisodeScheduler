@@ -17,12 +17,31 @@ export class DashboardPage {
     this.render()
   }
 
+  updateStats(trackedCount: number): void {
+    const statEl = this.container.querySelector('.stat-value')
+    if (statEl) statEl.textContent = String(trackedCount)
+  }
+
   private render(): void {
     this.container.innerHTML = `
       <div class="page dashboard-page">
         <div class="page-header">
           <h2>Dashboard</h2>
           <p class="page-subtitle">Overview of your episode schedule</p>
+        </div>
+        <div class="stats-row">
+          <div class="stat-card">
+            <div class="stat-value">0</div>
+            <div class="stat-label">Tracked Shows</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-value">0</div>
+            <div class="stat-label">Upcoming Posts</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-value">0</div>
+            <div class="stat-label">Posted</div>
+          </div>
         </div>
         <div class="schedule-section"></div>
       </div>
@@ -37,6 +56,7 @@ export class SearchPage {
   private showSearch: ShowSearch | null = null
   private trackedContainer: HTMLElement | null = null
   private trackedShows: SearchShowsResult[] = []
+  private onTrackedChange: ((shows: SearchShowsResult[]) => void) | null = null
 
   constructor(container: HTMLElement) {
     this.container = container
@@ -45,6 +65,10 @@ export class SearchPage {
 
   getTrackedShows(): SearchShowsResult[] {
     return this.trackedShows
+  }
+
+  onTrackedChangeCallback(callback: (shows: SearchShowsResult[]) => void): void {
+    this.onTrackedChange = callback
   }
 
   private render(): void {
@@ -56,7 +80,7 @@ export class SearchPage {
         </div>
         <div class="search-section"></div>
         <div class="tracked-section">
-          <h3 class="section-title">Tracked Shows</h3>
+          <h3 class="section-title">Tracked Shows <span class="tracked-count"></span></h3>
           <div class="tracked-list"></div>
         </div>
       </div>
@@ -74,19 +98,26 @@ export class SearchPage {
   private addShow(show: SearchShowsResult): void {
     if (!this.trackedShows.find((s) => s.id === show.id)) {
       this.trackedShows.push(show)
+      this.showSearch?.markTracked(show.id)
       this.renderTracked()
+      this.onTrackedChange?.(this.trackedShows)
     }
   }
 
   removeShow(id: string): void {
     this.trackedShows = this.trackedShows.filter((s) => s.id !== id)
     this.renderTracked()
+    this.onTrackedChange?.(this.trackedShows)
   }
 
   private renderTracked(): void {
     if (!this.trackedContainer) return
+
+    const countEl = this.container.querySelector('.tracked-count')
+    if (countEl) countEl.textContent = `(${this.trackedShows.length})`
+
     if (this.trackedShows.length === 0) {
-      this.trackedContainer.innerHTML = '<div class="empty-state">No shows tracked yet. Search above to add some!</div>'
+      this.trackedContainer.innerHTML = '<div class="empty-state">📺 No shows tracked yet. Search above and click <strong>+ Track</strong> to add some!</div>'
       return
     }
     this.trackedContainer.innerHTML = this.trackedShows
@@ -95,9 +126,10 @@ export class SearchPage {
       <div class="tracked-item" data-id="${show.id}">
         <div class="tracked-info">
           <strong>${show.title}</strong>
-          ${show.year ? `<span>(${show.year})</span>` : ''}
+          ${show.year ? `<span style="color:var(--text-secondary)"> (${show.year})</span>` : ''}
+          ${show.network ? `<span style="color:var(--text-secondary);font-size:12px;display:block;">📡 ${show.network}</span>` : ''}
         </div>
-        <button class="btn-remove" data-id="${show.id}">✕</button>
+        <button class="btn-remove" data-id="${show.id}" title="Remove from tracking">✕</button>
       </div>
     `,
       )

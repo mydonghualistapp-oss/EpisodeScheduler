@@ -1,5 +1,6 @@
 /**
  * Component for displaying the upcoming schedule of episode discussion posts.
+ * Shows status badges (pending/posted/failed) and supports empty states.
  */
 export class ScheduleList {
   private container: HTMLElement
@@ -28,7 +29,7 @@ export class ScheduleList {
   private renderList(): void {
     const el = this.container.querySelector('.schedule-items')!
     if (this.items.length === 0) {
-      el.innerHTML = '<div class="schedule-empty">No upcoming posts scheduled. Search and track a show to get started.</div>'
+      el.innerHTML = '<div class="schedule-empty">📅 No upcoming posts scheduled.<br>Go to the <strong>Search</strong> tab to find and track shows!</div>'
       return
     }
     el.innerHTML = this.items
