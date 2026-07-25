@@ -1,20 +1,137 @@
 /**
  * Page-level components for the application.
  * Each page composes multiple components into a full view.
- *
- * TODO: Implement DashboardPage - main view showing schedule overview.
- * TODO: Implement SearchPage - show search and tracking management.
- * TODO: Implement SettingsPage - app configuration view.
- * TODO: Implement HistoryPage - past posted threads history.
  */
+import type {SearchShowsResult} from '../../shared/api.ts'
+import {ShowSearch} from '../components/ShowSearch.ts'
+import {ScheduleList} from '../components/ScheduleList.ts'
+import {SettingsForm} from '../components/SettingsForm.ts'
+import {useApiClient} from '../hooks/useApiClient.ts'
+
 export class DashboardPage {
-  // TODO: Compose ScheduleList and summary stats
+  private container: HTMLElement
+  private scheduleList: ScheduleList | null = null
+
+  constructor(container: HTMLElement) {
+    this.container = container
+    this.render()
+  }
+
+  private render(): void {
+    this.container.innerHTML = `
+      <div class="page dashboard-page">
+        <div class="page-header">
+          <h2>Dashboard</h2>
+          <p class="page-subtitle">Overview of your episode schedule</p>
+        </div>
+        <div class="schedule-section"></div>
+      </div>
+    `
+    const scheduleSection = this.container.querySelector('.schedule-section') as HTMLElement
+    this.scheduleList = new ScheduleList(scheduleSection)
+  }
 }
 
 export class SearchPage {
-  // TODO: Compose ShowSearch with tracking controls
+  private container: HTMLElement
+  private showSearch: ShowSearch | null = null
+  private trackedContainer: HTMLElement | null = null
+  private trackedShows: SearchShowsResult[] = []
+
+  constructor(container: HTMLElement) {
+    this.container = container
+    this.render()
+  }
+
+  getTrackedShows(): SearchShowsResult[] {
+    return this.trackedShows
+  }
+
+  private render(): void {
+    this.container.innerHTML = `
+      <div class="page search-page">
+        <div class="page-header">
+          <h2>Search & Track Shows</h2>
+          <p class="page-subtitle">Find shows and add them to your tracking list</p>
+        </div>
+        <div class="search-section"></div>
+        <div class="tracked-section">
+          <h3 class="section-title">Tracked Shows</h3>
+          <div class="tracked-list"></div>
+        </div>
+      </div>
+    `
+
+    const searchSection = this.container.querySelector('.search-section') as HTMLElement
+    this.trackedContainer = this.container.querySelector('.tracked-list') as HTMLElement
+
+    this.showSearch = new ShowSearch(searchSection, useApiClient())
+    this.showSearch.onSelect((show) => this.addShow(show))
+
+    this.renderTracked()
+  }
+
+  private addShow(show: SearchShowsResult): void {
+    if (!this.trackedShows.find((s) => s.id === show.id)) {
+      this.trackedShows.push(show)
+      this.renderTracked()
+    }
+  }
+
+  removeShow(id: string): void {
+    this.trackedShows = this.trackedShows.filter((s) => s.id !== id)
+    this.renderTracked()
+  }
+
+  private renderTracked(): void {
+    if (!this.trackedContainer) return
+    if (this.trackedShows.length === 0) {
+      this.trackedContainer.innerHTML = '<div class="empty-state">No shows tracked yet. Search above to add some!</div>'
+      return
+    }
+    this.trackedContainer.innerHTML = this.trackedShows
+      .map(
+        (show) => `
+      <div class="tracked-item" data-id="${show.id}">
+        <div class="tracked-info">
+          <strong>${show.title}</strong>
+          ${show.year ? `<span>(${show.year})</span>` : ''}
+        </div>
+        <button class="btn-remove" data-id="${show.id}">✕</button>
+      </div>
+    `,
+      )
+      .join('')
+
+    this.trackedContainer.querySelectorAll('.btn-remove').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = (btn as HTMLElement).dataset.id!
+        this.removeShow(id)
+      })
+    })
+  }
 }
 
 export class SettingsPage {
-  // TODO: Compose SettingsForm
+  private container: HTMLElement
+  private settingsForm: SettingsForm | null = null
+
+  constructor(container: HTMLElement) {
+    this.container = container
+    this.render()
+  }
+
+  private render(): void {
+    this.container.innerHTML = `
+      <div class="page settings-page">
+        <div class="page-header">
+          <h2>Settings</h2>
+          <p class="page-subtitle">Configure app preferences</p>
+        </div>
+        <div class="settings-section"></div>
+      </div>
+    `
+    const settingsSection = this.container.querySelector('.settings-section') as HTMLElement
+    this.settingsForm = new SettingsForm(settingsSection, useApiClient())
+  }
 }

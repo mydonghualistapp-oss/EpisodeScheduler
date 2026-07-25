@@ -1,11 +1,13 @@
 /**
- * React hook providing access to the API client.
- *
- * TODO: Implement with proper React hooks pattern.
- * TODO: Add caching and request deduplication.
+ * Hook providing access to a singleton API client instance.
  */
-export function useApiClient(): void {
-  // TODO: Return singleton ApiClient instance
-  // TODO: Handle loading and error states
-  throw new Error('Not implemented')
+import {ApiClient} from '../services/apiClient.ts'
+
+let client: ApiClient | null = null
+
+export function useApiClient(): ApiClient {
+  if (!client) {
+    client = new ApiClient()
+  }
+  return client
 }
