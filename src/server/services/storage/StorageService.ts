@@ -2,62 +2,69 @@
  * Service responsible for persistent data storage using Devvit's
  * built-in Redis-like key-value store (context.redis).
  *
- * TODO: Implement CRUD operations for all shared models.
- * TODO: Implement query helpers (list by subreddit, filter by status).
- * TODO: Implement data migration support.
+ * Uses hash maps to store collections since the Devvit Redis API
+ * provides get/set/del/mget and hash operations (hGet, hSet, hGetAll, hDel, hKeys).
+ *
+ * Key patterns:
+ *   show:{id} — JSON string of Show
+ *   episodes:{showId} — Hash of {episodeId -> JSON}
+ *   tracked:{id} — JSON string of TrackedShow
+ *   tracked:subreddit:{subreddit} — Hash of {trackedId -> '1'}
+ *   scheduled:{id} — JSON string of ScheduledPost
+ *   scheduled:status:{status} — Hash of {postId -> '1'}
+ *   settings:{subreddit} — JSON string of AppSettings
  */
+import {redis} from '@devvit/web/server'
+
 export class StorageService {
-  /** Store a show record. */
-  async saveShow(show: unknown): Promise<void> {
-    // TODO: Serialize and persist show to Redis store
-    throw new Error('Not implemented')
+  // ─── Generic key-value ───────────────────────────────
+
+  async set(key: string, value: string): Promise<void> {
+    await redis.set(key, value)
   }
 
-  /** Retrieve a show by its ID. */
-  async getShow(showId: string): Promise<void> {
-    // TODO: Fetch and deserialize show from Redis store
-    throw new Error('Not implemented')
+  async get(key: string): Promise<string | null> {
+    const val = await redis.get(key)
+    return val ?? null
   }
 
-  /** Store an episode record. */
-  async saveEpisode(episode: unknown): Promise<void> {
-    // TODO: Serialize and persist episode
-    throw new Error('Not implemented')
+  async mget(keys: string[]): Promise<(string | null)[]> {
+    if (keys.length === 0) return []
+    const vals = await redis.mGet(keys)
+    return vals.map((v) => v ?? null) as (string | null)[]
   }
 
-  /** Retrieve episodes for a show. */
-  async getEpisodesForShow(showId: string): Promise<void> {
-    // TODO: Fetch episodes filtered by show ID
-    throw new Error('Not implemented')
+  async del(key: string): Promise<void> {
+    await redis.del(key)
   }
 
-  /** Store a tracked show configuration. */
-  async saveTrackedShow(trackedShow: unknown): Promise<void> {
-    // TODO: Persist tracked show with subreddit index
-    throw new Error('Not implemented')
+  // ─── Hash operations (for collections) ───────────────
+
+  async hset(key: string, field: string, value: string): Promise<void> {
+    await redis.hSet(key, {[field]: value})
   }
 
-  /** Get all tracked shows for a subreddit. */
-  async getTrackedShows(subreddit: string): Promise<void> {
-    // TODO: Query tracked shows by subreddit key
-    throw new Error('Not implemented')
+  async hget(key: string, field: string): Promise<string | null> {
+    return (redis.hGet(key, field) as Promise<string | undefined>).then((v) => v ?? null)
   }
 
-  /** Store a scheduled post record. */
-  async saveScheduledPost(post: unknown): Promise<void> {
-    // TODO: Persist scheduled post with status index
-    throw new Error('Not implemented')
+  async hgetall(key: string): Promise<Record<string, string>> {
+    return redis.hGetAll(key)
   }
 
-  /** Get pending posts that are due. */
-  async getDuePosts(): Promise<void> {
-    // TODO: Query ScheduledPost records where status = pending and scheduledAt <= now
-    throw new Error('Not implemented')
+  async hkeys(key: string): Promise<string[]> {
+    return redis.hKeys(key)
   }
 
-  /** Delete a record by ID. */
-  async delete(recordType: string, id: string): Promise<void> {
-    // TODO: Generic delete by record type and ID
-    throw new Error('Not implemented')
+  async hdel(key: string, fields: string[]): Promise<void> {
+    await redis.hDel(key, fields)
+  }
+
+  // ─── Convenience ─────────────────────────────────────
+
+  generateId(): string {
+    const timestamp = Date.now().toString(36)
+    const random = Math.random().toString(36).slice(2, 8)
+    return `${timestamp}-${random}`
   }
 }
