@@ -1,28 +1,13 @@
 import {once} from 'node:events'
 import type {IncomingMessage, ServerResponse} from 'node:http'
 import {context, reddit} from '@devvit/web/server'
-import type {
-  PartialJsonValue,
-  TriggerResponse,
-  UiResponse,
-} from '@devvit/web/shared'
-import {
-  Endpoint,
-  EndpointMethod,
-  type ErrorRsp,
-  type GetCounterRsp,
-  type IncCounterReq,
-  type IncCounterRsp,
-} from '../shared/api.ts'
-import {dbGetCounter, dbIncCounter} from './db.ts'
-import {handleSearchShows} from './api/v1/shows.ts'
+import type {PartialJsonValue, TriggerResponse, UiResponse} from '@devvit/web/shared'
+import {Endpoint, EndpointMethod, type ErrorRsp} from '../shared/api.ts'
+import {handleSearchShows, handleTrackShow, handleListTracked, handleUntrackShow} from './api/v1/shows.ts'
+import {handleGetSchedule} from './api/v1/schedule.ts'
+import {handleGetSettings, handleUpdateSettings} from './api/v1/settings.ts'
 
-type AnyRsp =
-  | GetCounterRsp
-  | IncCounterRsp
-  | UiResponse
-  | TriggerResponse
-  | ErrorRsp
+type AnyRsp = UiResponse | TriggerResponse | ErrorRsp
 
 export async function onReq(
   reqMsg: IncomingMessage,
@@ -44,9 +29,34 @@ async function route(
   const endpoint = reqMsg.url?.slice(1) as Endpoint
   const method = EndpointMethod[endpoint]
 
-  // Custom API v1 endpoints that handle their own response writing
+  // Custom API endpoints that handle their own response writing
   if (endpoint === Endpoint.SearchShows) {
     await handleSearchShows(reqMsg, rspMsg)
+    return
+  }
+  if (endpoint === Endpoint.TrackShow) {
+    await handleTrackShow(reqMsg, rspMsg)
+    return
+  }
+  if (endpoint === Endpoint.ListTracked) {
+    await handleListTracked(reqMsg, rspMsg)
+    return
+  }
+  if (endpoint === Endpoint.UntrackShow) {
+    await handleUntrackShow(reqMsg, rspMsg)
+    return
+  }
+  if (endpoint === Endpoint.GetSchedule) {
+    await handleGetSchedule(reqMsg, rspMsg)
+    return
+  }
+  if (endpoint === Endpoint.Settings) {
+    // Route based on method: GET = fetch, POST = update
+    if (method === 'GET') {
+      await handleGetSettings(reqMsg, rspMsg)
+    } else {
+      await handleUpdateSettings(reqMsg, rspMsg)
+    }
     return
   }
 
@@ -55,12 +65,6 @@ async function route(
     rsp = {error: 'not found', status: 404}
   } else {
     switch (endpoint) {
-      case Endpoint.GetCounter:
-        rsp = await routeGetCounter()
-        break
-      case Endpoint.IncCounter:
-        rsp = await routeInc(reqMsg)
-        break
       case Endpoint.OnMenuNewPost:
         rsp = await routeMenuNewPost()
         break
@@ -75,19 +79,6 @@ async function route(
   }
 
   writeJson<PartialJsonValue>('status' in rsp ? rsp.status : 200, rsp, rspMsg)
-}
-
-async function routeGetCounter(): Promise<GetCounterRsp> {
-  const t3 = context.postId
-  if (!t3) throw Error('no t3')
-  return {count: await dbGetCounter(t3)}
-}
-
-async function routeInc(reqMsg: IncomingMessage): Promise<IncCounterRsp> {
-  const t3 = context.postId
-  if (!t3) throw Error('no t3')
-  const req = await readJson<IncCounterReq>(reqMsg)
-  return {count: await dbIncCounter(t3, req.amount)}
 }
 
 async function routeMenuNewPost(): Promise<UiResponse> {
