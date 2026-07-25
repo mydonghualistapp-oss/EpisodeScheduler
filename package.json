@@ -8,7 +8,7 @@
     "build": "npm run build:client -- --metafile=dist/client.meta.json --minify && npm run build:server -- --metafile=dist/server.meta.json --minify",
     "build:client": "esbuild --bundle --log-level=warning --sourcemap=linked --target=es2023 --format=esm --outdir=public --platform=browser src/client/splash.ts src/client/game.ts",
     "build:server": "esbuild --bundle --log-level=warning --sourcemap=linked --target=es2023 --format=cjs --outdir=dist/server --platform=node src/server/index.ts",
-    "clean": "rm -rf dist/ public/*.js*",
+    "clean": "node -e \"const fs = require('fs'); const path = require('path'); ['dist', ...fs.readdirSync('public').filter(f => f.endsWith('.js') || f.endsWith('.js.map'))].forEach(f => fs.rmSync(f, { recursive: true, force: true }));\"",
     "format": "npm run lint -- --fix",
     "lint": "biome check --error-on-warnings",
     "playtest": "devvit playtest",
@@ -16,12 +16,13 @@
     "test:types": "tsc --build",
     "test:unit": "node --experimental-strip-types --no-warnings=ExperimentalWarning --test src/**/*.test.ts",
     "publish": "npm run clean && npm run build && devvit publish",
-    "watch": "sh -c 'trap \"kill 0\" exit; npm run build:client -- --watch=forever& npm run build:server -- --watch=forever& wait' --"
+    "watch": "concurrently --kill-others \"npm run build:client -- --watch=forever\" \"npm run build:server -- --watch=forever\""
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.2",
     "@devvit/web": "0.13.9",
     "@types/node": "22.20.1",
+    "concurrently": "^10.0.4",
     "devvit": "0.13.9",
     "esbuild": "0.28.1",
     "typescript": "6.0.3"

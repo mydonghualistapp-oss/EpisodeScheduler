@@ -1,0 +1,25 @@
+/**
+ * Server-side configuration loaded from environment and app settings.
+ * Provides a central place for configuration values.
+ *
+ * TODO: Implement config loading from Devvit context.
+ * TODO: Implement config validation on startup.
+ */
+export const serverConfig = {
+  /** Port the server listens on. */
+  port: Number(process.env['PORT'] ?? 8080),
+
+  /** Whether to enable verbose logging. */
+  debug: Boolean(process.env['DEBUG']),
+
+  /** Default lead time for posts. */
+  defaultLeadTimeMinutes: 60,
+
+  /** Maximum schedule processing batch size. */
+  maxPostsPerTick: 5,
+
+  /** How often the scheduler runs (minutes). */
+  scheduleIntervalMinutes: 15,
+} as const
+
+export type ServerConfig = typeof serverConfig

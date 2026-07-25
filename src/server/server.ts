@@ -15,6 +15,7 @@ import {
   type IncCounterRsp,
 } from '../shared/api.ts'
 import {dbGetCounter, dbIncCounter} from './db.ts'
+import {handleSearchShows} from './api/v1/shows.ts'
 
 type AnyRsp =
   | GetCounterRsp
@@ -42,6 +43,12 @@ async function route(
 ): Promise<void> {
   const endpoint = reqMsg.url?.slice(1) as Endpoint
   const method = EndpointMethod[endpoint]
+
+  // Custom API v1 endpoints that handle their own response writing
+  if (endpoint === Endpoint.SearchShows) {
+    await handleSearchShows(reqMsg, rspMsg)
+    return
+  }
 
   let rsp: AnyRsp
   if (method !== reqMsg.method) {

@@ -1,0 +1,24 @@
+/**
+ * Shared constants used across client and server.
+ */
+
+/** Default post title template. */
+export const DEFAULT_TITLE_TEMPLATE = '[Episode Discussion] {title} S{season}E{episode}'
+
+/** Default lead time before airing to create a post (in minutes). */
+export const DEFAULT_POST_LEAD_TIME_MINUTES = 60
+
+/** Default interval between scheduling checks (in minutes). */
+export const DEFAULT_SCHEDULE_CHECK_INTERVAL_MINUTES = 15
+
+/** Maximum scheduling ticks allowed per check. */
+export const MAX_POSTS_PER_TICK = 5
+
+/** Maximum retry attempts for failed posts. */
+export const MAX_POST_RETRIES = 3
+
+/** App name slug used in Reddit context. */
+export const APP_SLUG = 'episodescheduler'
+
+/** External API base URL (placeholder for TVMaze). */
+export const TVMAZE_BASE_URL = 'https://api.tvmaze.com'
