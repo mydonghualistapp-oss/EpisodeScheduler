@@ -38,7 +38,13 @@ devvit login
 ### 3. Start a playtest
 
 ```bash
-devvit playtest
+npm run playtest
+```
+
+Or specify an existing subreddit:
+
+```bash
+npm run playtest r/your-test-subreddit
 ```
 
 This will:
@@ -46,12 +52,6 @@ This will:
 - Upload assets to Reddit
 - Create or update a test subreddit
 - Start a live playtest session with hot reload
-
-To specify an existing subreddit:
-
-```bash
-devvit playtest r/your-test-subreddit
-```
 
 ## Commands
 
