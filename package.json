@@ -16,6 +16,7 @@
     "test:types": "tsc --build",
     "test:unit": "node --experimental-strip-types --no-warnings=ExperimentalWarning --test src/**/*.test.ts",
     "dev": "npm run watch",
+    "dev:browser": "vite --config dev/vite.config.ts",
     "publish": "npm run clean && npm run build && devvit publish",
     "watch": "concurrently --kill-others \"npm run build:client -- --watch=forever\" \"npm run build:server -- --watch=forever\""
   },
@@ -26,7 +27,8 @@
     "concurrently": "^10.0.4",
     "devvit": "0.13.9",
     "esbuild": "0.28.1",
-    "typescript": "6.0.3"
+    "typescript": "6.0.3",
+    "vite": "^8.1.5"
   },
   "engines": {
     "node": ">=22.6"
