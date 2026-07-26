@@ -156,6 +156,25 @@
       .stat-card { flex: 1; background: var(--card-bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; text-align: center; }
       .stat-value { font-size: 24px; font-weight: 700; color: var(--primary); }
       .stat-label { font-size: 12px; color: var(--text-secondary); margin-top: 4px; }
+      /* Developer Panel */
+      .dev-panel { padding: 4px; }
+      .dev-header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+      .dev-badge { background: #ff4500; color: white; padding: 2px 8px; border-radius: 4px; font-size: 10px; font-weight: 700; letter-spacing: 1px; }
+      .dev-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 16px; }
+      .dev-card { background: #1a1a2e; border: 1px solid #2d2d44; border-radius: var(--radius); padding: 12px; }
+      .dev-label { font-size: 10px; text-transform: uppercase; color: #888; letter-spacing: 0.5px; margin-bottom: 4px; }
+      .dev-value { font-size: 13px; color: #e0e0e0; font-family: 'SF Mono', 'Consolas', monospace; }
+      .dev-meta { font-size: 11px; color: #888; margin-top: 2px; }
+      .dev-ok { color: #46d160 !important; }
+      .dev-err { color: #ff585b !important; }
+      .dev-section-title { font-size: 11px; text-transform: uppercase; color: #888; letter-spacing: 0.5px; margin-bottom: 8px; margin-top: 8px; }
+      .dev-events { max-height: 300px; overflow-y: auto; }
+      .dev-event { display: flex; gap: 8px; font-size: 11px; font-family: 'SF Mono', 'Consolas', monospace; padding: 4px 8px; background: #1a1a2e; border-bottom: 1px solid #2d2d44; }
+      .dev-event:first-child { border-top-left-radius: 4px; border-top-right-radius: 4px; }
+      .dev-event-type { color: #4fc3f7; min-width: 120px; }
+      .dev-event-time { color: #666; min-width: 70px; }
+      .dev-event-detail { color: #aaa; }
+      .dev-empty { color: #666; font-size: 12px; padding: 16px; text-align: center; }
     </style>
   </head>
   <body>
@@ -167,11 +186,13 @@
       <button class="tab active" data-page="dashboard">Dashboard</button>
       <button class="tab" data-page="search">Search</button>
       <button class="tab" data-page="settings">Settings</button>
+      <button class="tab" data-page="dev">Dev</button>
     </nav>
     <main class="content">
       <div class="page active" id="page-dashboard"></div>
       <div class="page" id="page-search"></div>
       <div class="page" id="page-settings"></div>
+      <div class="page" id="page-dev"></div>
     </main>
     <div class="toast-container" id="toast-container"></div>
     <script src="splash.js" type="module"></script>

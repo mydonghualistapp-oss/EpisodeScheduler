@@ -6,6 +6,7 @@ import {Endpoint, EndpointMethod, type ErrorRsp} from '../shared/api.ts'
 import {handleSearchShows, handleTrackShow, handleListTracked, handleUntrackShow} from './api/v1/shows.ts'
 import {handleGetSchedule} from './api/v1/schedule.ts'
 import {handleGetSettings, handleUpdateSettings} from './api/v1/settings.ts'
+import {handleDevPanel} from './api/v1/dev.ts'
 
 type AnyRsp = UiResponse | TriggerResponse | ErrorRsp
 
@@ -57,6 +58,10 @@ async function route(
     } else {
       await handleUpdateSettings(reqMsg, rspMsg)
     }
+    return
+  }
+  if (endpoint === Endpoint.DevPanel) {
+    await handleDevPanel(reqMsg, rspMsg)
     return
   }
 

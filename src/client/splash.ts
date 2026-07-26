@@ -3,18 +3,20 @@
  * Initializes pages, handles tab navigation, and mounts components.
  */
 import {DashboardPage, SearchPage, SettingsPage} from './pages/index.ts'
-import {useApiClient} from './hooks/useApiClient.ts'
+import {DevPanel} from './components/DevPanel.ts'
 
 function init(): void {
   // Initialize page containers
   const dashboardEl = document.getElementById('page-dashboard')!
   const searchEl = document.getElementById('page-search')!
   const settingsEl = document.getElementById('page-settings')!
+  const devEl = document.getElementById('page-dev')!
 
   // Mount pages
   new DashboardPage(dashboardEl)
   const search = new SearchPage(searchEl)
   new SettingsPage(settingsEl)
+  new DevPanel(devEl)
 
   // Tab navigation
   const tabs = document.querySelectorAll('.tab')

@@ -102,6 +102,7 @@ export const Endpoint = {
   UntrackShow: 'api/v1/shows/untrack',
   GetSchedule: 'api/v1/schedule',
   Settings: 'api/v1/settings',
+  DevPanel: 'api/v1/dev',
   OnAppInstall: 'internal/on/app/install',
   OnMenuNewPost: 'internal/on/menu/new-post',
 } as const
@@ -113,6 +114,7 @@ export const EndpointMethod = {
   [Endpoint.UntrackShow]: 'POST',
   [Endpoint.GetSchedule]: 'GET',
   [Endpoint.Settings]: 'GET',
+  [Endpoint.DevPanel]: 'GET',
   [Endpoint.OnAppInstall]: 'POST',
   [Endpoint.OnMenuNewPost]: 'POST',
 } as const satisfies {[endpoint: string]: 'GET' | 'POST'}
