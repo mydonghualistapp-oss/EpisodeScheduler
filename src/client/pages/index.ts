@@ -24,7 +24,7 @@ export class DashboardPage {
 
   private render(): void {
     this.container.innerHTML = `
-      <div class="page dashboard-page">
+      <div class="page-inner dashboard-inner">
         <div class="page-header">
           <h2>Dashboard</h2>
           <p class="page-subtitle">Overview of your episode schedule</p>
@@ -73,7 +73,7 @@ export class SearchPage {
 
   private render(): void {
     this.container.innerHTML = `
-      <div class="page search-page">
+      <div class="page-inner search-inner">
         <div class="page-header">
           <h2>Search & Track Shows</h2>
           <p class="page-subtitle">Find shows and add them to your tracking list</p>
@@ -155,7 +155,7 @@ export class SettingsPage {
 
   private render(): void {
     this.container.innerHTML = `
-      <div class="page settings-page">
+      <div class="page-inner settings-inner">
         <div class="page-header">
           <h2>Settings</h2>
           <p class="page-subtitle">Configure app preferences</p>

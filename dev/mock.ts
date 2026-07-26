@@ -97,19 +97,38 @@ const mockShows: SearchShowsResult[] = [
 
 export const mockApiClient = {
   async searchShows(query: string): Promise<SearchShowsResult[]> {
-    await delay(500)
-    const q = query.toLowerCase()
-    const results = mockShows.filter(
-      (s) =>
-        s.title.toLowerCase().includes(q) ||
-        s.genres?.some((g) => g.toLowerCase().includes(q)) ||
-        s.network?.toLowerCase().includes(q),
-    )
-    if (results.length === 0) {
-      // Return some results anyway so the UI is never empty
+    if (!query.trim()) {
       return mockShows.slice(0, 4)
     }
-    return results
+
+    try {
+      // Try the real TVMaze API first
+      const rsp = await fetch(`https://api.tvmaze.com/search/shows?q=${encodeURIComponent(query)}`)
+      if (rsp.ok) {
+        const data = await rsp.json()
+        return data.slice(0, 10).map((item: {show: {id: number; name: string; premiered?: string; image?: {medium?: string}; summary?: string; network?: {name?: string}; status?: string; genres?: string[]; type?: string}}) => ({
+          id: `tvmaze-${item.show.id}`,
+          title: item.show.name,
+          year: item.show.premiered ? parseInt(item.show.premiered.slice(0, 4)) : 0,
+          imageUrl: item.show.image?.medium,
+          summary: item.show.summary?.replace(/<[^>]*>/g, '') ?? '',
+          network: item.show.network?.name ?? '',
+          status: item.show.status ?? '',
+          genres: item.show.genres ?? [],
+          type: item.show.type ?? 'tv',
+        }))
+      }
+    } catch {
+      // Fallback to mock data if API fails
+    }
+
+    // Fallback: filter mock data
+    const q = query.toLowerCase()
+    return mockShows.filter(
+      (s) =>
+        s.title.toLowerCase().includes(q) ||
+        s.genres?.some((g) => g.toLowerCase().includes(q)),
+    ).slice(0, 10)
   },
 
   async getSchedule(): Promise<unknown[]> {

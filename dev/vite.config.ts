@@ -1,7 +1,7 @@
 import {defineConfig} from 'vite'
 
 export default defineConfig({
-  root: '.',
+  root: 'dev',
   server: {
     port: 5173,
     open: true,
