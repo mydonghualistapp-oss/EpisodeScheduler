@@ -202,6 +202,13 @@ async function route(
     return
   }
 
+  // TEMPORARY — Debug endpoint for timezone WebView investigation.
+  // Remove this block when debugging is complete.
+  if (pathOnly === '/api/v1/debug/timezone') {
+    await handleDebugTimezone(reqMsg, rspMsg)
+    return
+  }
+
   // TEMPORARY — Dev-only cleanup endpoint for playtest post deletion.
   // Remove this block and the import when deleting DevCleanupAction.ts.
   if (pathOnly === '/api/v1/dev/cleanup') {
@@ -468,6 +475,36 @@ async function routeMenuNewPost(): Promise<UiResponse> {
 async function routeAppInstall(): Promise<TriggerResponse> {
   await reddit.submitCustomPost({title: context.appSlug})
   return {}
+}
+
+// TEMPORARY — Debug endpoint for timezone WebView investigation.
+// Remove this function when debugging is complete.
+interface TimezoneDebugPayload {
+  environment: string
+  timezone: string
+  locale: string
+  offset: number
+  userAgent?: string
+}
+
+async function handleDebugTimezone(reqMsg: IncomingMessage, rspMsg: ServerResponse): Promise<void> {
+  try {
+    const body = await readJson<TimezoneDebugPayload>(reqMsg)
+    
+    console.log('========================================')
+    console.log('[Timezone DEBUG] Client Report:')
+    console.log('[Timezone DEBUG] environment:', body.environment)
+    console.log('[Timezone DEBUG] timezone:', body.timezone)
+    console.log('[Timezone DEBUG] locale:', body.locale)
+    console.log('[Timezone DEBUG] offset:', body.offset)
+    console.log('[Timezone DEBUG] userAgent:', body.userAgent || 'N/A')
+    console.log('========================================')
+    
+    writeJson(200, {success: true, received: true}, rspMsg)
+  } catch (err) {
+    console.error('[Timezone DEBUG] Failed to parse payload:', err)
+    writeJson(400, {error: 'Invalid payload', status: 400}, rspMsg)
+  }
 }
 
 async function readJson<T>(reqMsg: IncomingMessage): Promise<T> {

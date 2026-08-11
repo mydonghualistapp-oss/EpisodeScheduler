@@ -376,13 +376,37 @@ export class CountdownPage {
     // DEBUG: Log timezone detection details
     const resolved = Intl.DateTimeFormat().resolvedOptions()
     const isWebView = typeof context !== 'undefined' && context.client !== undefined
-    console.log('[Timezone DEBUG] environment:', isWebView ? 'webview' : 'browser')
-    console.log('[Timezone DEBUG] timezone:', resolved.timeZone)
-    console.log('[Timezone DEBUG] locale:', resolved.locale)
-    console.log('[Timezone DEBUG] offset:', new Date().getTimezoneOffset())
+    const debugInfo = {
+      environment: isWebView ? 'webview' : 'browser',
+      timezone: resolved.timeZone,
+      locale: resolved.locale,
+      offset: new Date().getTimezoneOffset(),
+      userAgent: navigator.userAgent,
+    }
+    
+    console.log('[Timezone DEBUG] environment:', debugInfo.environment)
+    console.log('[Timezone DEBUG] timezone:', debugInfo.timezone)
+    console.log('[Timezone DEBUG] locale:', debugInfo.locale)
+    console.log('[Timezone DEBUG] offset:', debugInfo.offset)
+    
+    // Send debug info to server logs
+    this.sendDebugLog(debugInfo)
     
     this.tz = resolved.timeZone
     this.render()
+  }
+  
+  private async sendDebugLog(info: {environment: string; timezone: string; locale: string; offset: number; userAgent?: string}): Promise<void> {
+    try {
+      await fetch('/api/v1/debug/timezone', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(info),
+      })
+    } catch (err) {
+      // Silently fail - debug endpoint is optional
+      console.error('[Timezone DEBUG] Failed to send to server:', err)
+    }
   }
 
   private render(): void {
