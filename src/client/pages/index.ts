@@ -414,7 +414,12 @@ export class CountdownPage {
       'Asia/Tokyo', 'Asia/Seoul', 'Asia/Shanghai',
       'Africa/Nairobi', 'Australia/Sydney',
     ]
-    return zones.map((z) => `<option value="${z}"${z === this.tz ? ' selected' : ''}>${z.replace(/_/g, ' ')}</option>`).join('')
+    // Normalize both to use spaces for comparison (browser may return "America/New_York" or "America/New York")
+    const normalizedTz = this.tz.replace(/_/g, ' ')
+    return zones.map((z) => {
+      const normalizedZ = z.replace(/_/g, ' ')
+      return `<option value="${z}"${normalizedZ === normalizedTz ? ' selected' : ''}>${normalizedZ}</option>`
+    }).join('')
   }
 
   private async load(): Promise<void> {
