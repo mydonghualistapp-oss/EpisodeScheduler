@@ -203,7 +203,7 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
     }
 
     let airDateTime = new Date(timetableEntry.episodeDate)
-    let episodeNumber = timetableEntry.episodeNumber
+    let episodeNumber = timetableEntry.episodeNumber as number
     let projected = false
 
     // If the current timetable entry has already aired, project the NEXT
@@ -230,7 +230,7 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
         showId: showExternalId,
         externalId: extId,
         seasonNumber: 1,
-        episodeNumber: episodeNumber!,
+        episodeNumber: episodeNumber,
         title: timetableEntry.title,
         airDate: toISODate(airDateTime),
         airTime: toISOTime(airDateTime),
