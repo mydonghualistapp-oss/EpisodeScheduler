@@ -104,11 +104,6 @@ export class EpisodeWorker {
           )
 
           if (hasActivePost) {
-            console.log(
-              `[EpisodeWorker] SKIP: show="${show.title}" ` +
-              `S${saved.seasonNumber}E${saved.episodeNumber} ` +
-              `already has active ScheduledPost`,
-            )
             continue
           }
 

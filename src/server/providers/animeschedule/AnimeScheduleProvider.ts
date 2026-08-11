@@ -196,26 +196,9 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
     const timetableEntry = await this.findInTimetable(showExternalId)
     if (!timetableEntry?.episodeDate) return []
 
-    // TEMPORARY DEBUG — verify dedup and aired-projecting behavior.
-    // Remove after confirming no more duplicates.
-    console.log('[AnimeSchedule DEBUG] timetable input:', JSON.stringify({
-      showExternalId,
-      title: timetableEntry.title,
-      route: timetableEntry.route,
-      episodeNumber: timetableEntry.episodeNumber,
-      episodes: timetableEntry.episodes,
-      airingStatus: timetableEntry.airingStatus,
-      episodeDate: timetableEntry.episodeDate,
-    }))
-
     // If the API doesn't provide an episode number, we can't build a
     // stable dedup key — don't generate garbage (S1E1 for Ep 150+).
     if (timetableEntry.episodeNumber == null) {
-      console.log('[AnimeSchedule DEBUG] SKIP: episodeNumber is null', JSON.stringify({
-        show: showExternalId,
-        route: timetableEntry.route,
-        reason: 'AnimeSchedule cannot provide a reliable episode identity.',
-      }))
       return []
     }
 
@@ -234,12 +217,6 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
     // to adjust for this — but the /timetables API response does not
     // appear to expose an equivalent field.
     if (timetableEntry.airingStatus === 'aired') {
-      console.log('[AnimeSchedule DEBUG] PROJECTING AIRED EPISODE:', JSON.stringify({
-        show: showExternalId,
-        airedEpisode: episodeNumber,
-        airedDate: timetableEntry.episodeDate,
-        projection: '+1 episode / +7 days',
-      }))
       airDateTime = new Date(airDateTime.getTime() + 7 * 86_400_000)
       episodeNumber = episodeNumber + 1
       projected = true
@@ -247,15 +224,6 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
 
     const extId = `${showExternalId}-${episodeNumber}`
 
-    console.log('[AnimeSchedule DEBUG] FINAL EPISODE:', JSON.stringify({
-      show: showExternalId,
-      season: 1,
-      episode: episodeNumber,
-      externalId: extId,
-      airDateTime: airDateTime.toISOString(),
-      status: airDateTime <= new Date() ? 'aired' : 'upcoming',
-      projected,
-    }))
     return [
       {
         id: `animeschedule-ep-${extId}`,
