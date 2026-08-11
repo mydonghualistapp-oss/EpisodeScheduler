@@ -384,7 +384,7 @@ export class CountdownPage {
           <p class="page-subtitle">Next episodes for all tracked shows</p>
         </div>
         <div class="timezone-bar">
-          <span>All times shown in</span>
+          <span class="timezone-label">All times shown in</span>
           <select class="timezone-select" id="countdown-tz-select">
             ${this.tzOptions()}
           </select>
