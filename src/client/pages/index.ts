@@ -11,6 +11,7 @@ import {Icons} from '../components/Icons.ts'
 import {navigateToRedditPost} from '../utils/navigation.ts'
 import {TrackConfigDialog} from '../components/TrackConfigDialog.ts'
 import type {TrackConfig} from '../components/TrackConfigDialog.ts'
+import {TimezoneSelectorUtils} from '../utils/TimezoneSelectorUtils.ts'
 
 export class DashboardPage {
   private container: HTMLElement
@@ -365,6 +366,20 @@ export class ShowDetailPage {
   private esc(text: string): string { const div = document.createElement('div'); div.textContent = text; return div.innerHTML }
 }
 
+/**
+ * Generate timezone options HTML using the comprehensive IANA timezone list.
+ */
+export function generateTimezoneOptions(selectedTz: string): string {
+  const zones = TimezoneSelectorUtils.getAllTimezones()
+  
+  return zones.map(z => {
+    const offset = TimezoneSelectorUtils.getUtcOffset(z)
+    const label = TimezoneSelectorUtils.getFriendlyLabel(z)
+    const displayText = `${label} (UTC${offset})`
+    return `<option value="${z}"${z === selectedTz ? ' selected' : ''}>${displayText}</option>`
+  }).join('')
+}
+
 export class CountdownPage {
   private container: HTMLElement
   private tz: string
@@ -372,41 +387,8 @@ export class CountdownPage {
 
   constructor(container: HTMLElement) {
     this.container = container
-    
-    // DEBUG: Log timezone detection details
-    const resolved = Intl.DateTimeFormat().resolvedOptions()
-    const isWebView = typeof context !== 'undefined' && context.client !== undefined
-    const debugInfo = {
-      environment: isWebView ? 'webview' : 'browser',
-      timezone: resolved.timeZone,
-      locale: resolved.locale,
-      offset: new Date().getTimezoneOffset(),
-      userAgent: navigator.userAgent,
-    }
-    
-    console.log('[Timezone DEBUG] environment:', debugInfo.environment)
-    console.log('[Timezone DEBUG] timezone:', debugInfo.timezone)
-    console.log('[Timezone DEBUG] locale:', debugInfo.locale)
-    console.log('[Timezone DEBUG] offset:', debugInfo.offset)
-    
-    // Send debug info to server logs
-    this.sendDebugLog(debugInfo)
-    
-    this.tz = resolved.timeZone
+    this.tz = Intl.DateTimeFormat().resolvedOptions().timeZone
     this.render()
-  }
-  
-  private async sendDebugLog(info: {environment: string; timezone: string; locale: string; offset: number; userAgent?: string}): Promise<void> {
-    try {
-      await fetch('/api/v1/debug/timezone', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(info),
-      })
-    } catch (err) {
-      // Silently fail - debug endpoint is optional
-      console.error('[Timezone DEBUG] Failed to send to server:', err)
-    }
   }
 
   private render(): void {
@@ -418,9 +400,12 @@ export class CountdownPage {
         </div>
         <div class="timezone-bar">
           <span class="timezone-label">All times shown in</span>
-          <select class="timezone-select" id="countdown-tz-select">
-            ${this.tzOptions()}
-          </select>
+          <div class="timezone-select-wrapper">
+            <input type="text" class="timezone-search" id="countdown-tz-search" placeholder="Search timezone..." autocomplete="off" />
+            <select class="timezone-select" id="countdown-tz-select">
+              ${this.tzOptions()}
+            </select>
+          </div>
         </div>
         <div id="countdown-list"></div>
       </div>
@@ -428,12 +413,7 @@ export class CountdownPage {
 
     const select = this.container.querySelector('#countdown-tz-select') as HTMLSelectElement | null
     if (select) {
-      console.log('[Timezone DEBUG] Setting select.value to:', this.tz)
-      console.log('[Timezone DEBUG] Select options before assignment:', Array.from(select.options).map(o => ({ value: o.value, text: o.text, selected: o.selected })))
       select.value = this.tz
-      console.log('[Timezone DEBUG] Select.value after assignment:', select.value)
-      console.log('[Timezone DEBUG] Select.selectedIndex after assignment:', select.selectedIndex)
-      console.log('[Timezone DEBUG] Selected option text after assignment:', select.options[select.selectedIndex]?.text || 'NONE')
       
       select.addEventListener('change', () => {
         this.tz = select.value
@@ -441,36 +421,47 @@ export class CountdownPage {
       })
     }
 
+    // Add search functionality
+    const searchInput = this.container.querySelector('#countdown-tz-search') as HTMLInputElement | null
+    if (searchInput && select) {
+      searchInput.addEventListener('input', () => {
+        const query = searchInput.value.toLowerCase()
+        this.filterTimezoneOptions(select, query)
+      })
+    }
+
     this.load()
     this.tickTimer = setInterval(() => this.tick(), 1000)
   }
 
-  private tzOptions(): string {
-    const zones = [
-      'UTC',
-      'America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles',
-      'Europe/London', 'Europe/Paris', 'Europe/Berlin',
-      'Asia/Tokyo', 'Asia/Seoul', 'Asia/Shanghai',
-      'Africa/Nairobi', 'Africa/Kampala', 'Australia/Sydney',
-    ]
-    // Normalize both to use spaces for comparison (browser may return "America/New_York" or "America/New York")
-    const normalizedTz = this.tz.replace(/_/g, ' ')
+  private filterTimezoneOptions(select: HTMLSelectElement, query: string): void {
+    const options = select.querySelectorAll('option')
+    let hasVisible = false
     
-    // DEBUG: Log option matching
-    console.log('[Timezone DEBUG] detected tz:', this.tz)
-    console.log('[Timezone DEBUG] normalized tz:', normalizedTz)
-    console.log('[Timezone DEBUG] matching against zones:', zones)
-    const matchedZone = zones.find(z => z.replace(/_/g, ' ') === normalizedTz)
-    console.log('[Timezone DEBUG] matched zone:', matchedZone || 'NONE')
-    
-    return zones.map((z) => {
-      const normalizedZ = z.replace(/_/g, ' ')
-      const isSelected = normalizedZ === normalizedTz
-      if (isSelected) {
-        console.log('[Timezone DEBUG] SELECTED option:', z)
+    options.forEach(option => {
+      const value = option.value.toLowerCase()
+      const text = option.textContent?.toLowerCase() || ''
+      const label = TimezoneSelectorUtils.getFriendlyLabel(option.value).toLowerCase()
+      
+      const matches = value.includes(query) || text.includes(query) || label.includes(query)
+      option.style.display = matches ? '' : 'none'
+      
+      if (matches) hasVisible = true
+    })
+
+    // If only one option matches, auto-select it
+    if (hasVisible && query.length > 0) {
+      const visibleOptions = Array.from(options).filter(o => o.style.display !== 'none')
+      if (visibleOptions.length === 1) {
+        select.value = visibleOptions[0].value
+        this.tz = select.value
+        this.load()
       }
-      return `<option value="${z}"${isSelected ? ' selected' : ''}>${normalizedZ}</option>`
-    }).join('')
+    }
+  }
+
+  private tzOptions(): string {
+    return generateTimezoneOptions(this.tz)
   }
 
   private async load(): Promise<void> {
@@ -574,6 +565,11 @@ export class CountdownPage {
     div.textContent = text
     return div.innerHTML
   }
+
+  /**
+   * Generate timezone options HTML using the comprehensive IANA timezone list.
+   */
+
 }
 
 export class SearchPage {
@@ -617,17 +613,40 @@ export class PostSettingsPage {
 
   private async render(): Promise<void> {
     const detectedTz = Intl.DateTimeFormat().resolvedOptions().timeZone
-    const tzOptions = ['UTC', 'America/New_York', 'America/Chicago', 'America/Los_Angeles', 'Europe/London', 'Europe/Paris', 'Asia/Tokyo', 'Asia/Seoul', 'Asia/Shanghai', 'Africa/Nairobi', 'Australia/Sydney'].map((tz) => `<option value="${tz}"${tz === detectedTz ? ' selected' : ''}>${tz.replace(/_/g, ' ')}</option>`).join('')
-    this.container.innerHTML = `<div class="page-inner postsettings-inner"><div class="page-header"><h2>Post Settings</h2><p class="page-subtitle">Configure how episode discussion posts are created</p></div><div class="form-group"><label for="lead-time">Post Lead Time (minutes before airing)</label><input type="number" id="lead-time" class="form-input" value="0" min="0" max="1440" /><span>How many minutes before the episode airs should the post go live?</span></div><div class="form-group"><label for="flairs">Default Post Flair</label><select id="flairs" class="form-input"><option value="">None</option></select><span>Choose from the community's available flairs</span></div><div class="form-group"><label for="timezone">Timezone</label><select id="timezone" class="form-input">${tzOptions}</select><span>Auto-detected from your browser</span></div><button class="btn btn-primary" id="save-post-settings" style="margin-top:20px;width:100%;">Save Post Settings</button></div>`
+    const tzOptions = generateTimezoneOptions(detectedTz)
+    this.container.innerHTML = `<div class="page-inner postsettings-inner"><div class="page-header"><h2>Post Settings</h2><p class="page-subtitle">Configure how episode discussion posts are created</p></div><div class="form-group"><label for="lead-time">Post Lead Time (minutes before airing)</label><input type="number" id="lead-time" class="form-input" value="0" min="0" max="1440" /><span>How many minutes before the episode airs should the post go live?</span></div><div class="form-group"><label for="flairs">Default Post Flair</label><select id="flairs" class="form-input"><option value="">None</option></select><span>Choose from the community's available flairs</span></div><div class="form-group"><label for="timezone">Timezone</label><div class="timezone-select-wrapper"><input type="text" class="timezone-search" id="timezone-search" placeholder="Search timezone..." autocomplete="off" /><select id="timezone" class="form-input">${tzOptions}</select></div><span>Auto-detected from your browser</span></div><button class="btn btn-primary" id="save-post-settings" style="margin-top:20px;width:100%;">Save Post Settings</button></div>`
     const btn = this.container.querySelector('#save-post-settings')!
     btn.addEventListener('click', () => { const toast = document.getElementById('toast-container'); if (toast) { const el = document.createElement('div'); el.className = 'toast'; el.textContent = 'Post settings saved!'; toast.appendChild(el); setTimeout(() => el.remove(), 2500) } })
     this.loadFlairs()
+    
+    // Add search functionality for timezone selector
+    const tzSearch = this.container.querySelector('#timezone-search') as HTMLInputElement | null
+    const tzSelect = this.container.querySelector('#timezone') as HTMLSelectElement | null
+    if (tzSearch && tzSelect) {
+      tzSearch.addEventListener('input', () => {
+        this.filterTimezoneOptions(tzSelect, tzSearch.value)
+      })
+    }
   }
 
   private async loadFlairs(): Promise<void> {
     const select = this.container.querySelector('#flairs') as HTMLSelectElement | null
     if (!select) return
     try { const rsp = await fetch('/api/v1/flairs'); if (!rsp.ok) return; const data = await rsp.json() as {success: boolean; flairs: {id: string; text: string}[]}; if (data.success && data.flairs.length > 0) for (const flair of data.flairs) { const opt = document.createElement('option'); opt.value = flair.id; opt.textContent = flair.text; select.appendChild(opt) } } catch {}
+  }
+
+  private filterTimezoneOptions(select: HTMLSelectElement, query: string): void {
+    const options = select.querySelectorAll('option')
+    const lowerQuery = query.toLowerCase()
+    
+    options.forEach(option => {
+      const value = option.value.toLowerCase()
+      const text = option.textContent?.toLowerCase() || ''
+      const label = TimezoneSelectorUtils.getFriendlyLabel(option.value).toLowerCase()
+      
+      const matches = value.includes(lowerQuery) || text.includes(lowerQuery) || label.includes(lowerQuery)
+      option.style.display = matches ? '' : 'none'
+    })
   }
 }
 
@@ -673,8 +692,8 @@ export class GeneralSettingsPage {
 
   private async render(): Promise<void> {
     const detectedTz = Intl.DateTimeFormat().resolvedOptions().timeZone
-    const tzOptions = ['UTC', 'America/New_York', 'America/Chicago', 'America/Los_Angeles', 'Europe/London', 'Europe/Paris', 'Asia/Tokyo', 'Asia/Seoul', 'Asia/Shanghai', 'Africa/Nairobi', 'Australia/Sydney'].map((tz) => `<option value="${tz}"${tz === detectedTz ? ' selected' : ''}>${tz.replace(/_/g, ' ')}</option>`).join('')
-    this.container.innerHTML = `<div class="page-inner settings-inner"><div class="page-header"><h2>General Settings</h2><p class="page-subtitle">Manage app behavior and preferences</p></div><div class="settings-section"><div class="settings-section-title">Scheduling</div><label class="settings-row"><div class="settings-row-text"><span>Automatic Scheduling</span><span class="settings-label">Auto-create discussion posts on schedule</span></div><input type="checkbox" id="scheduling-toggle" checked /></label><label class="settings-row"><div class="settings-row-text"><span>Auto Sync Episode Data</span><span class="settings-label">Every</span></div><select class="form-input" id="sync-interval" style="width:auto;min-width:130px;"><option value="1">1 hour</option><option value="3">3 hours</option><option value="6" selected>6 hours</option><option value="12">12 hours</option><option value="24">24 hours</option></select></label></div><div class="settings-section"><div class="settings-section-title">Defaults</div><div class="form-group"><label for="default-tz">Default Time Zone</label><select id="default-tz" class="form-input">${tzOptions}</select></div><div class="form-group"><label for="default-lead">Default Post Lead Time</label><select id="default-lead" class="form-input"><option value="0">At air time</option><option value="5">5 minutes before</option><option value="15">15 minutes before</option><option value="30" selected>30 minutes before</option><option value="60">1 hour before</option><option value="120">2 hours before</option></select></div><div class="form-group"><label for="default-flair">Default Post Flair</label><select id="default-flair" class="form-input"><option value="">None</option></select></div></div><div class="settings-section"><div class="settings-section-title">Notifications</div><label class="settings-row"><div class="settings-row-text"><span>Failed posts</span></div><input type="checkbox" id="notify-failed" checked /></label><label class="settings-row"><div class="settings-row-text"><span>Episode schedule changes</span></div><input type="checkbox" id="notify-schedule" checked /></label><label class="settings-row"><div class="settings-row-text"><span>Provider outages</span></div><input type="checkbox" id="notify-outage" /></label></div><div class="settings-section"><div class="settings-section-title">Maintenance</div><div style="display:flex;gap:10px;"><button class="btn" id="btn-sync-all" style="flex:1;">Sync All Shows</button><button class="btn" id="btn-refresh-cache" style="flex:1;">Refresh Cache</button></div></div><div class="settings-section danger"><div class="settings-section-title">Danger Zone</div><label class="settings-row"><div class="settings-row-text"><span>Pause Automatic Posting</span></div><input type="checkbox" id="pause-posting" /></label></div><button class="btn btn-primary" id="save-general" style="margin-top:20px;width:100%;">Save Settings</button></div>`
+    const tzOptions = generateTimezoneOptions(detectedTz)
+    this.container.innerHTML = `<div class="page-inner settings-inner"><div class="page-header"><h2>General Settings</h2><p class="page-subtitle">Manage app behavior and preferences</p></div><div class="settings-section"><div class="settings-section-title">Scheduling</div><label class="settings-row"><div class="settings-row-text"><span>Automatic Scheduling</span><span class="settings-label">Auto-create discussion posts on schedule</span></div><input type="checkbox" id="scheduling-toggle" checked /></label><label class="settings-row"><div class="settings-row-text"><span>Auto Sync Episode Data</span><span class="settings-label">Every</span></div><select class="form-input" id="sync-interval" style="width:auto;min-width:130px;"><option value="1">1 hour</option><option value="3">3 hours</option><option value="6" selected>6 hours</option><option value="12">12 hours</option><option value="24">24 hours</option></select></label></div><div class="settings-section"><div class="settings-section-title">Defaults</div><div class="form-group"><label for="default-tz">Default Time Zone</label><div class="timezone-select-wrapper"><input type="text" class="timezone-search" id="default-tz-search" placeholder="Search timezone..." autocomplete="off" /><select id="default-tz" class="form-input">${tzOptions}</select></div></div><div class="form-group"><label for="default-lead">Default Post Lead Time</label><select id="default-lead" class="form-input"><option value="0">At air time</option><option value="5">5 minutes before</option><option value="15">15 minutes before</option><option value="30" selected>30 minutes before</option><option value="60">1 hour before</option><option value="120">2 hours before</option></select></div><div class="form-group"><label for="default-flair">Default Post Flair</label><select id="default-flair" class="form-input"><option value="">None</option></select></div></div><div class="settings-section"><div class="settings-section-title">Notifications</div><label class="settings-row"><div class="settings-row-text"><span>Failed posts</span></div><input type="checkbox" id="notify-failed" checked /></label><label class="settings-row"><div class="settings-row-text"><span>Episode schedule changes</span></div><input type="checkbox" id="notify-schedule" checked /></label><label class="settings-row"><div class="settings-row-text"><span>Provider outages</span></div><input type="checkbox" id="notify-outage" /></label></div><div class="settings-section"><div class="settings-section-title">Maintenance</div><div style="display:flex;gap:10px;"><button class="btn" id="btn-sync-all" style="flex:1;">Sync All Shows</button><button class="btn" id="btn-refresh-cache" style="flex:1;">Refresh Cache</button></div></div><div class="settings-section danger"><div class="settings-section-title">Danger Zone</div><label class="settings-row"><div class="settings-row-text"><span>Pause Automatic Posting</span></div><input type="checkbox" id="pause-posting" /></label></div><button class="btn btn-primary" id="save-general" style="margin-top:20px;width:100%;">Save Settings</button></div>`
     const btn = this.container.querySelector('#save-general')!
     btn.addEventListener('click', () => { const toast = document.getElementById('toast-container'); if (toast) { const el = document.createElement('div'); el.className = 'toast'; el.textContent = 'Settings saved!'; toast.appendChild(el); setTimeout(() => el.remove(), 2500) } })
     this.container.querySelector('#btn-sync-all')?.addEventListener('click', async () => {
@@ -686,7 +705,30 @@ export class GeneralSettingsPage {
     })
     this.container.querySelector('#btn-refresh-cache')?.addEventListener('click', () => { const toast = document.getElementById('toast-container'); if (toast) { const el = document.createElement('div'); el.className = 'toast'; el.textContent = 'Cache refreshed!'; toast.appendChild(el); setTimeout(() => el.remove(), 2500) } })
     this.loadFlairs()
+    
+    // Add search functionality for timezone selector
+    const tzSearch = this.container.querySelector('#default-tz-search') as HTMLInputElement | null
+    const tzSelect = this.container.querySelector('#default-tz') as HTMLSelectElement | null
+    if (tzSearch && tzSelect) {
+      tzSearch.addEventListener('input', () => {
+        this.filterTimezoneOptions(tzSelect, tzSearch.value)
+      })
+    }
   }
 
   private async loadFlairs(): Promise<void> { const select = this.container.querySelector('#default-flair') as HTMLSelectElement | null; if (!select) return; try { const rsp = await fetch('/api/v1/flairs'); if (!rsp.ok) return; const data = await rsp.json() as {success: boolean; flairs: {id: string; text: string}[]}; if (data.success && data.flairs.length > 0) for (const flair of data.flairs) { const opt = document.createElement('option'); opt.value = flair.id; opt.textContent = flair.text; select.appendChild(opt) } } catch {} }
+
+  private filterTimezoneOptions(select: HTMLSelectElement, query: string): void {
+    const options = select.querySelectorAll('option')
+    const lowerQuery = query.toLowerCase()
+    
+    options.forEach(option => {
+      const value = option.value.toLowerCase()
+      const text = option.textContent?.toLowerCase() || ''
+      const label = TimezoneSelectorUtils.getFriendlyLabel(option.value).toLowerCase()
+      
+      const matches = value.includes(lowerQuery) || text.includes(lowerQuery) || label.includes(lowerQuery)
+      option.style.display = matches ? '' : 'none'
+    })
+  }
 }

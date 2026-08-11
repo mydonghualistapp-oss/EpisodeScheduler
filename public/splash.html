@@ -463,7 +463,27 @@
         color: var(--text-secondary);
       }
       .timezone-bar > span { white-space: nowrap; flex-shrink: 0; }
+      .timezone-select-wrapper { flex: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+      .timezone-search {
+        width: 100%;
+        padding: 8px 12px;
+        background: var(--bg-elevated);
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-sm);
+        color: var(--text);
+        font-family: var(--font-body);
+        font-size: 13.5px;
+        outline: none;
+        box-sizing: border-box;
+      }
+      .timezone-search:focus {
+        border-color: var(--primary);
+      }
+      .timezone-search::placeholder {
+        color: var(--text-tertiary);
+      }
       .timezone-select {
+        width: 100%;
         background: var(--bg-elevated);
         border: 1px solid var(--border-strong);
         border-radius: var(--radius-sm);
@@ -474,6 +494,12 @@
         cursor: pointer;
         min-width: 0;
         max-width: 100%;
+      }
+      .timezone-select option {
+        padding: 6px 8px;
+      }
+      .timezone-select option[style*="display: none"] {
+        display: none !important;
       }
 
       .countdown-block {
@@ -528,8 +554,10 @@
         .digit-value { font-size: 26px; }
         .digit-group { min-width: 38px; }
         .timezone-label { display: none; }
-        .timezone-bar { padding: 12px 14px; }
-        .timezone-select { flex: 1; width: 100%; }
+        .timezone-bar { padding: 10px 12px; }
+        .timezone-select-wrapper { width: 100%; }
+        .timezone-search { font-size: 13px; padding: 7px 10px; }
+        .timezone-select { font-size: 13px; padding: 7px 10px; }
       }
 
       /* ---------- Dev Panel ---------- */
