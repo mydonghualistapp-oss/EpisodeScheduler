@@ -372,7 +372,16 @@ export class CountdownPage {
 
   constructor(container: HTMLElement) {
     this.container = container
-    this.tz = Intl.DateTimeFormat().resolvedOptions().timeZone
+    
+    // DEBUG: Log timezone detection details
+    const resolved = Intl.DateTimeFormat().resolvedOptions()
+    const isWebView = typeof context !== 'undefined' && context.client !== undefined
+    console.log('[Timezone DEBUG] environment:', isWebView ? 'webview' : 'browser')
+    console.log('[Timezone DEBUG] timezone:', resolved.timeZone)
+    console.log('[Timezone DEBUG] locale:', resolved.locale)
+    console.log('[Timezone DEBUG] offset:', new Date().getTimezoneOffset())
+    
+    this.tz = resolved.timeZone
     this.render()
   }
 
@@ -395,7 +404,13 @@ export class CountdownPage {
 
     const select = this.container.querySelector('#countdown-tz-select') as HTMLSelectElement | null
     if (select) {
+      console.log('[Timezone DEBUG] Setting select.value to:', this.tz)
+      console.log('[Timezone DEBUG] Select options before assignment:', Array.from(select.options).map(o => ({ value: o.value, text: o.text, selected: o.selected })))
       select.value = this.tz
+      console.log('[Timezone DEBUG] Select.value after assignment:', select.value)
+      console.log('[Timezone DEBUG] Select.selectedIndex after assignment:', select.selectedIndex)
+      console.log('[Timezone DEBUG] Selected option text after assignment:', select.options[select.selectedIndex]?.text || 'NONE')
+      
       select.addEventListener('change', () => {
         this.tz = select.value
         this.load()
@@ -416,9 +431,21 @@ export class CountdownPage {
     ]
     // Normalize both to use spaces for comparison (browser may return "America/New_York" or "America/New York")
     const normalizedTz = this.tz.replace(/_/g, ' ')
+    
+    // DEBUG: Log option matching
+    console.log('[Timezone DEBUG] detected tz:', this.tz)
+    console.log('[Timezone DEBUG] normalized tz:', normalizedTz)
+    console.log('[Timezone DEBUG] matching against zones:', zones)
+    const matchedZone = zones.find(z => z.replace(/_/g, ' ') === normalizedTz)
+    console.log('[Timezone DEBUG] matched zone:', matchedZone || 'NONE')
+    
     return zones.map((z) => {
       const normalizedZ = z.replace(/_/g, ' ')
-      return `<option value="${z}"${normalizedZ === normalizedTz ? ' selected' : ''}>${normalizedZ}</option>`
+      const isSelected = normalizedZ === normalizedTz
+      if (isSelected) {
+        console.log('[Timezone DEBUG] SELECTED option:', z)
+      }
+      return `<option value="${z}"${isSelected ? ' selected' : ''}>${normalizedZ}</option>`
     }).join('')
   }
 
