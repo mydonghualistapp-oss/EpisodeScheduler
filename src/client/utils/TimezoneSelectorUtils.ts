@@ -55,8 +55,8 @@ export class TimezoneSelectorUtils {
       const [regionA, ...partsA] = a.split('/')
       const [regionB, ...partsB] = b.split('/')
       
-      if (regionA !== regionB) {
-        return regionA.localeCompare(regionB)
+      if (regionA! !== regionB!) {
+        return regionA!.localeCompare(regionB!)
       }
       
       const cityA = partsA.join('/').replace(/_/g, ' ')
@@ -80,7 +80,7 @@ export class TimezoneSelectorUtils {
     
     // Get the last part (city/region name)
     const lastPart = parts[parts.length - 1]
-    return lastPart.replace(/_/g, ' ')
+    return lastPart!.replace(/_/g, ' ')
   }
 
   /**
@@ -103,7 +103,7 @@ export class TimezoneSelectorUtils {
       if (tzPart) {
         const match = tzPart.value.match(/GMT([+-]\d+(?::\d+)?)/i)
         if (match) {
-          const offset = match[1]
+          const offset = match[1]!
           // Ensure format is ±HH:MM
           if (offset.includes(':')) {
             return offset.startsWith('+') || offset.startsWith('-') ? offset : `+${offset}`

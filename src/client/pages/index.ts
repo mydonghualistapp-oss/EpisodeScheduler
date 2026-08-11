@@ -453,7 +453,8 @@ export class CountdownPage {
     if (hasVisible && query.length > 0) {
       const visibleOptions = Array.from(options).filter(o => o.style.display !== 'none')
       if (visibleOptions.length === 1) {
-        select.value = visibleOptions[0].value
+        const selectedOption = visibleOptions[0]!
+        select.value = selectedOption.value
         this.tz = select.value
         this.load()
       }
