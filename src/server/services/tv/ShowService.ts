@@ -1,38 +1,89 @@
 /**
- * Service responsible for fetching and managing show metadata
- * from an external TV API (e.g., TVMaze).
- *
- * TODO: Implement TVMaze API integration.
- * TODO: Add caching layer for API responses.
- * TODO: Implement search by show title.
- * TODO: Implement fetch by external ID.
+ * Service responsible for fetching and managing show metadata.
+ * Wraps providers and ShowRepository for unified show management.
  */
+import type {Show} from '../../../shared/models/Show.ts'
+import {providerRegistry} from '../../providers/ProviderRegistry.ts'
+import {ShowRepository} from '../../repositories/ShowRepository.ts'
+import {StorageService} from '../storage/StorageService.ts'
+import {eventBus} from '../../events/EventBus.ts'
+import {createEvent} from '../../events/types.ts'
+
 export class ShowService {
-  /** Search for shows by title. */
-  async searchShows(query: string): Promise<void> {
-    // TODO: Implement show search via TVMaze API
-    // TODO: Map response to Show model
-    throw new Error('Not implemented')
+  private showRepo: ShowRepository
+
+  constructor(storage: StorageService) {
+    this.showRepo = new ShowRepository(storage)
   }
 
-  /** Fetch a show by its external API ID. */
-  async getShowByExternalId(externalId: string): Promise<void> {
-    // TODO: Implement single show fetch
-    // TODO: Handle 404s and rate limiting
-    throw new Error('Not implemented')
+  /** Search for shows by title across all providers. */
+  async searchShows(query: string): Promise<{shows: Show[]; providerStatus: {total: number; succeeded: number; failed: number}}> {
+    const {results, providerStatus} = await providerRegistry.searchAll(query)
+    return {shows: results.map((r) => r.show), providerStatus}
   }
 
-  /** Fetch all episodes for a given show. */
-  async getShowEpisodes(externalId: string): Promise<void> {
-    // TODO: Implement episode list fetch
-    // TODO: Handle pagination if needed
-    throw new Error('Not implemented')
+  /** Fetch a show by its external API ID from the provider. */
+  async getShowByExternalId(externalId: string, providerName?: string): Promise<Show | null> {
+    if (providerName) {
+      const provider = providerRegistry.getProvider(providerName)
+      if (provider) {
+        const show = await provider.getShow(externalId)
+        if (show) {
+          eventBus.emit(createEvent('sync:completed', {showId: show.id, provider: providerName}))
+          return show
+        }
+      }
+      return null
+    }
+
+    // Try all providers
+    for (const provider of providerRegistry.getAllProviders()) {
+      try {
+        const show = await provider.getShow(externalId)
+        if (show) {
+          eventBus.emit(createEvent('sync:completed', {showId: show.id, provider: provider.name}))
+          return show
+        }
+      } catch {
+        continue
+      }
+    }
+    return null
   }
 
-  /** Get episodes that air on a specific date. */
-  async getEpisodesByAirDate(date: string): Promise<void> {
-    // TODO: Implement schedule endpoint query
-    // TODO: Filter by date parameter
-    throw new Error('Not implemented')
+  /** Fetch all episodes for a given show from its provider. */
+  async getShowEpisodes(externalId: string, providerName?: string): Promise<void> {
+    const providers = providerName
+      ? [providerRegistry.getProvider(providerName)].filter(Boolean)
+      : providerRegistry.getAllProviders()
+
+    for (const provider of providers) {
+      try {
+        const episodes = await provider!.getEpisodes(externalId)
+        if (episodes.length > 0) {
+          eventBus.emit(createEvent('episodes:synced', {showId: externalId, count: episodes.length, provider: provider!.name}))
+          return
+        }
+      } catch {
+        continue
+      }
+    }
+  }
+
+  /** Save show to local storage. */
+  async saveShow(show: Show): Promise<void> {
+    await this.showRepo.save(show)
+    eventBus.emit(createEvent('show:added', {showId: show.id, title: show.title}))
+  }
+
+  /** Get a show by its internal ID. */
+  async getShowById(id: string): Promise<Show | null> {
+    return this.showRepo.getById(id)
+  }
+
+  /** Delete a show by ID. */
+  async deleteShow(id: string): Promise<void> {
+    await this.showRepo.delete(id)
+    eventBus.emit(createEvent('show:removed', {showId: id}))
   }
 }

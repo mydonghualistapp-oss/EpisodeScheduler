@@ -7,16 +7,15 @@
   "scripts": {
     "build": "npm run build:client -- --metafile=dist/client.meta.json --minify && npm run build:server -- --metafile=dist/server.meta.json --minify",
     "build:client": "esbuild --bundle --log-level=warning --sourcemap=linked --target=es2023 --format=esm --outdir=public --platform=browser src/client/splash.ts",
-    "build:server": "esbuild --bundle --log-level=warning --sourcemap=linked --target=es2023 --format=cjs --outdir=dist/server --platform=node src/server/index.ts",
+    "build:server": "node dev/build-server.mjs",
     "clean": "node -e \"const fs = require('fs'); const path = require('path'); ['dist', ...fs.readdirSync('public').filter(f => f.endsWith('.js') || f.endsWith('.js.map'))].forEach(f => fs.rmSync(f, { recursive: true, force: true }));\"",
     "format": "npm run lint -- --fix",
     "lint": "biome check --error-on-warnings",
     "playtest": "devvit playtest",
     "test": "npm run test:types && npm run lint && npm run test:unit && npm run build",
     "test:types": "tsc --build",
-    "test:unit": "node --experimental-strip-types --no-warnings=ExperimentalWarning --test src/**/*.test.ts",
+    "test:unit": "node --env-file=.env --experimental-strip-types --no-warnings=ExperimentalWarning --test src/**/*.test.ts",
     "dev": "npm run watch",
-    "dev:browser": "vite --config dev/vite.config.ts",
     "publish": "npm run clean && npm run build && devvit publish",
     "watch": "concurrently --kill-others \"npm run build:client -- --watch=forever\" \"npm run build:server -- --watch=forever\""
   },

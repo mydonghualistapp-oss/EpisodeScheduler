@@ -1,124 +1,83 @@
 # Episode Scheduler
 
-A **Devvit** app for Reddit that automatically schedules and posts episode discussion threads for TV shows, anime, donghua, and any serialized content. Powered by multiple metadata providers with a configurable timetable system.
+A **Devvit** app for Reddit that automatically schedules and posts episode discussion threads for TV shows, anime, donghua, and any serialized content. It pulls episode data from multiple sources and creates formatted discussion posts on your subreddit at the right time.
 
-## Features
+## How It Works
 
-- **Multi-Provider Support** — Fetches episode data from:
-  - [TVMaze](https://www.tvmaze.com/) — Western TV shows
-  - [TMDB](https://www.themoviedb.org/) — Movies and TV series
-  - [AniList](https://anilist.co/) — Anime, donghua, and Asian content
-- **Scheduled Posting** — Automated episode discussion threads posted on Reddit based on a configurable timetable
-- **Provider Registry** — Extensible provider system to add new data sources
-- **Search Service** — Unified search across all providers
-- **Reddit Integration** — Posts formatted with discussion prompts, episode details, and metadata
-- **Event System** — EventBus with logging and metrics handlers for monitoring
-- **TypeScript** — Full type safety across shared models, DTOs, and API contracts
+1. **Search** for a show across TVMaze and AnimeSchedule
+2. **Track** it — pick the season, configure lead time, sticky, contest mode, and auto-lock
+3. **Schedule** — the app checks air times and auto-posts discussion threads
+4. **Manage** — view episode statuses, retry failed posts, edit or delete threads from the dashboard
 
-## Prerequisites
+## Installing on a Subreddit
 
-- [Node.js 22+](https://nodejs.org/)
-- A [Reddit](https://www.reddit.com/) account
-- Registered app on [Reddit Developers](https://developers.reddit.com/)
+1. Add the app to your subreddit from the [Reddit Developer Portal](https://developers.reddit.com/)
+2. The app will auto-create a welcome post on install — open it to access the dashboard
+3. You can also create additional posts via the subreddit menu: **"[episodescheduler] New Post"**
 
-## Getting Started
+## Using the App
 
-### 1. Install dependencies
+### Dashboard
 
-```bash
-npm install
-```
+The dashboard is your command center. It shows a summary bar with counts for:
 
-### 2. Login to Reddit
+- **Upcoming** — episodes scheduled to be posted
+- **Published** — successfully posted discussion threads
+- **Failed** — posts that errored out (retry them from the episode grid)
+- **Shows** — total number of shows you're tracking
 
-```bash
-devvit login
-```
+Below the summary you'll see your **Tracked Shows** list. Click any show to jump to its episode detail view.
 
-### 3. Start a playtest
+### Searching & Tracking Shows
 
-```bash
-npm run playtest
-```
+Use the search bar at the top of the dashboard to find shows. Results come from multiple providers:
 
-Or specify an existing subreddit:
+| Provider | Content | Search by |
+|----------|---------|-----------|
+| TVMaze | Western TV shows | Name, network, year |
+| AnimeSchedule | Anime, donghua | Title |
 
-```bash
-npm run playtest r/your-test-subreddit
-```
+When you find a show you want, click the **+ Track** button. A dialog lets you configure:
 
-This will:
-- Build the client and server bundles
-- Upload assets to Reddit
-- Create or update a test subreddit
-- Start a live playtest session with hot reload
+- **Season** — which season to track
+- **Lead Time** — how many minutes before airing to create the post (default: 30 min)
+- **Sticky Post** — pin the discussion thread as a subreddit announcement
+- **Contest Mode** — randomize comment sorting for the first few hours
+- **Auto-Lock** — automatically lock the thread after X days
 
-## Commands
+Once tracked, the show appears in your dashboard and the scheduler will pick it up on the next tick.
 
-| Command | Description |
+### Episode Grid
+
+Click a tracked show to see its episode grid. Each episode shows:
+
+- **Episode number** and **title**
+- **Air date and time**
+- **Post status** — Pending, Scheduled, Posted, Aired (no post), Failed, or Archived
+- **View link** — opens the Reddit discussion thread
+
+From here you can retry failed posts, and the grid also shows any error messages if a post didn't go through.
+
+### Schedule
+
+Switch to the **Schedule** tab to see a chronological list of all upcoming episodes across all tracked shows. This view shows exactly when each post is scheduled so you can plan ahead.
+
+### Settings
+
+The **Settings** tab lets you configure global defaults:
+
+| Setting | Description |
 |---------|-------------|
-| `npm run dev` | Start development watch mode (client + server) |
-| `npm run playtest [r/sub]` | Watch, build, upload, and install on Reddit |
-| `npm run build` | Build client and server with esbuild |
-| `npm run clean` | Remove build outputs |
-| `npm run test` | Run TypeScript checks, linting, and unit tests |
-| `npm run test:types` | TypeScript type checking only |
-| `npm run test:unit` | Run unit tests with Node test runner |
-| `npm run format` | Auto-fix lint and formatting issues |
-| `npm run lint` | Check lint and formatting |
-| `npm run publish` | Clean, build, upload, and submit for review |
+| **Automatic Scheduling** | Toggle auto-posting on/off globally |
+| **Auto Sync Episode Data** | How often to refresh episode data from providers (1–24 hours) |
+| **Default Time Zone** | Time zone for displaying air times in discussion posts |
+| **Default Post Lead Time** | How early to create posts before air time (0 min up to 2 hours) |
+| **Default Post Flair** | Flair template applied to all discussion posts |
+| **Notifications** | Toggle alerts for failed posts |
 
-## Project Structure
+Per-show settings (lead time, sticky, contest mode, lock) override the global defaults — configure those when you track a show or from the show detail page.
 
-```
-src/
-├── client/          # WebView client components
-│   ├── components/  # ShowSearch, ScheduleList, SettingsForm
-│   ├── hooks/       # Custom hooks (useApiClient)
-│   ├── services/    # API client
-│   └── pages/       # Page components
-├── server/          # Devvit server runtime
-│   ├── api/         # REST API routes (shows, schedule, settings)
-│   ├── config/      # Server configuration
-│   ├── events/      # EventBus with Log and Metrics handlers
-│   ├── formatters/  # Discussion, Title, Markdown formatters
-│   ├── jobs/        # Scheduler job for automated posting
-│   ├── logging/     # Logging infrastructure
-│   ├── metrics/     # Metrics collection
-│   ├── middleware/   # Error handler, request logger
-│   ├── providers/   # TVMaze, TMDB, AniList + ProviderRegistry
-│   ├── repositories/ # Data access layer (Show, Episode, Post, Settings)
-│   ├── routes/      # Route definitions
-│   ├── services/    # Business logic (Show, Episode, Schedule, etc.)
-│   ├── telemetry/   # Telemetry infrastructure
-│   ├── types/       # Server-specific types
-│   ├── utils/       # Date utilities
-│   └── workers/     # Episode, Sync, Cleanup workers
-└── shared/          # Shared between client and server
-    ├── constants/   # App constants
-    ├── dto/         # Data transfer objects (Show, Episode, Schedule)
-    ├── enums/       # ShowStatus, PostStatus
-    └── models/      # Episode, Show, TrackedShow, AppSettings, ScheduledPost
-```
+## Data Sources
 
-## Architecture
-
-The app uses an event-driven architecture:
-
-1. **Providers** fetch episode data from external APIs
-2. **Services** process and transform the data
-3. **Scheduler** determines when to post based on the timetable
-4. **Workers** execute scheduled tasks
-5. **Formatters** create Reddit-ready post content
-6. **API routes** expose functionality to the WebView client
-7. **EventBus** publishes events for logging and metrics
-
-See [`docs/architecture.md`](docs/architecture.md) for detailed architecture documentation.
-
-## API Documentation
-
-API endpoints and usage documentation can be found in [`docs/api.md`](docs/api.md).
-
-## License
-
-This project is licensed under the BSD 3-Clause License — see the [LICENSE](LICENSE) file for details.
+- [TVMaze](https://www.tvmaze.com/) — Western TV shows
+- [AnimeSchedule](https://animeschedule.net/) — Anime, donghua, and airing schedule data

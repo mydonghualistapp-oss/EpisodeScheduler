@@ -3,18 +3,54 @@ import type {IncomingMessage, ServerResponse} from 'node:http'
 import {context, reddit} from '@devvit/web/server'
 import type {PartialJsonValue, TriggerResponse, UiResponse} from '@devvit/web/shared'
 import {Endpoint, EndpointMethod, type ErrorRsp} from '../shared/api.ts'
-import {handleSearchShows, handleTrackShow, handleListTracked, handleUntrackShow} from './api/v1/shows.ts'
-import {handleGetSchedule} from './api/v1/schedule.ts'
-import {handleGetSettings, handleUpdateSettings} from './api/v1/settings.ts'
-import {handleDevPanel} from './api/v1/dev.ts'
+import {handleSearchShows, handleTrackShow, handleListTracked, handleUntrackShow, handleGetSeasons, handleGetSubreddit, handleGetUpcomingEpisode, handleGetTrackedEpisodes, handleSyncShow, handleGetShowSettings, handleUpdateShowSettings, ensureProvidersInitialized} from './api/v1/shows.ts'
+import {handleGetSchedule, handleTriggerSchedule, handleRetryPost, handleDeletePost, handleEditPost} from './api/v1/schedule.ts'
+import {handleGetSettings, handleUpdateSettings, handleGetFlairs} from './api/v1/settings.ts'
+import {handleDevCleanup} from './workers/DevCleanupAction.ts'
+import {SchedulerJob} from './jobs/SchedulerJob.ts'
+import {StorageService} from './services/storage/StorageService.ts'
+import {RedditPostService} from './services/reddit/RedditPostService.ts'
+import {devTelemetry} from './services/telemetry/DevTelemetry.ts'
 
 type AnyRsp = UiResponse | TriggerResponse | ErrorRsp
+
+let schedulerStarted = false
+const storage = new StorageService()
+const scheduler = new SchedulerJob(storage)
+
+async function startSchedulerOnce(): Promise<void> {
+  if (schedulerStarted) return
+  schedulerStarted = true
+
+  try {
+    scheduler.connectRedditPostService(new RedditPostService())
+    const ids = await storage.hkeys('tracked:all')
+    if (ids.length === 0) {
+      console.log('[Scheduler] No tracked shows yet — tick idle')
+      scheduler.start()
+      return
+    }
+    console.log('[Scheduler] Starting...')
+    devTelemetry.setSchedulerState({running: true})
+    scheduler.start()
+  } catch (err) {
+    console.error('[Scheduler] Failed to start:', err)
+  }
+}
 
 export async function onReq(
   reqMsg: IncomingMessage,
   rspMsg: ServerResponse,
 ): Promise<void> {
   try {
+    // Initialize providers on first request — Devvit Global Secrets
+    // (settings.get()) are only available inside an HTTP handler context.
+    await ensureProvidersInitialized()
+
+    // Start the background scheduler lazily on the first request —
+    // Redis requires a Devvit context, which is only available inside
+    // an HTTP handler, not at module load time.
+    await startSchedulerOnce()
     await route(reqMsg, rspMsg)
   } catch (err) {
     const msg = `server error; ${err instanceof Error ? err.stack : err}`
@@ -27,7 +63,9 @@ async function route(
   reqMsg: IncomingMessage,
   rspMsg: ServerResponse,
 ): Promise<void> {
-  const endpoint = reqMsg.url?.slice(1) as Endpoint
+  const reqUrl = reqMsg.url ?? ''
+  const pathOnly = reqUrl.split('?')[0] ?? ''
+  const endpoint = pathOnly.slice(1) as Endpoint
   const method = EndpointMethod[endpoint]
 
   // Custom API endpoints that handle their own response writing
@@ -47,10 +85,101 @@ async function route(
     await handleUntrackShow(reqMsg, rspMsg)
     return
   }
+  if (endpoint === Endpoint.Seasons) {
+    await handleGetSeasons(reqMsg, rspMsg)
+    return
+  }
+
+  // GET /api/v1/subreddit — returns the current installed subreddit name
+  if (pathOnly === '/api/v1/subreddit') {
+    await handleGetSubreddit(reqMsg, rspMsg)
+    return
+  }
+
+  // GET /api/v1/shows/upcoming-episode?showId=...&season=...
+  if (pathOnly === '/api/v1/shows/upcoming-episode') {
+    await handleGetUpcomingEpisode(reqMsg, rspMsg)
+    return
+  }
+
+  // GET /api/v1/shows/episodes?trackedId=...
+  if (pathOnly === '/api/v1/shows/episodes') {
+    await handleGetTrackedEpisodes(reqMsg, rspMsg)
+    return
+  }
+
+  // POST /api/v1/shows/sync
+  if (pathOnly === '/api/v1/shows/sync') {
+    await handleSyncShow(reqMsg, rspMsg)
+    return
+  }
+
+  // GET/POST /api/v1/shows/settings — read or update tracked show config
+  if (pathOnly === '/api/v1/shows/settings') {
+    if (reqMsg.method === 'POST') {
+      await handleUpdateShowSettings(reqMsg, rspMsg)
+    } else {
+      await handleGetShowSettings(reqMsg, rspMsg)
+    }
+    return
+  }
   if (endpoint === Endpoint.GetSchedule) {
     await handleGetSchedule(reqMsg, rspMsg)
     return
   }
+  if (endpoint === Endpoint.TriggerSchedule) {
+    await handleTriggerSchedule(reqMsg, rspMsg)
+    return
+  }
+
+  // POST /api/v1/schedule/retry — retry a failed post
+  if (pathOnly === '/api/v1/schedule/retry') {
+    await handleRetryPost(reqMsg, rspMsg)
+    return
+  }
+
+  // POST /api/v1/schedule/delete — delete a Reddit post
+  if (pathOnly === '/api/v1/schedule/delete') {
+    await handleDeletePost(reqMsg, rspMsg)
+    return
+  }
+
+  // POST /api/v1/schedule/edit — edit a Reddit post body
+  if (pathOnly === '/api/v1/schedule/edit') {
+    await handleEditPost(reqMsg, rspMsg)
+    return
+  }
+
+  // POST /api/v1/sync-all — trigger full provider sync for all shows
+  if (endpoint === Endpoint.SyncAll) {
+    await handleSyncAll(rspMsg)
+    return
+  }
+
+  // GET /api/v1/sync-status — get last sync timestamp and count
+  if (endpoint === Endpoint.SyncStatus) {
+    await handleSyncStatus(rspMsg)
+    return
+  }
+
+  // GET /api/v1/dashboard — moderator dashboard summary
+  if (endpoint === Endpoint.DashboardSummary) {
+    await handleDashboardSummary(rspMsg)
+    return
+  }
+
+  // GET /api/v1/nextepisode — next upcoming episode countdown data
+  if (pathOnly === '/api/v1/nextepisode') {
+    await handleNextEpisode(rspMsg)
+    return
+  }
+
+  // GET /api/v1/countdowns — all tracked shows with their next episode countdown data
+  if (pathOnly === '/api/v1/countdowns') {
+    await handleCountdowns(rspMsg)
+    return
+  }
+
   if (endpoint === Endpoint.Settings) {
     // Route based on method: GET = fetch, POST = update
     if (method === 'GET') {
@@ -60,8 +189,23 @@ async function route(
     }
     return
   }
-  if (endpoint === Endpoint.DevPanel) {
-    await handleDevPanel(reqMsg, rspMsg)
+  // GET /api/v1/flairs — returns the subreddit's link flair templates
+  if (pathOnly === '/api/v1/flairs') {
+    await handleGetFlairs(reqMsg, rspMsg)
+    return
+  }
+
+  // GET /api/v1/image?url=... — proxy external images through Devvit server
+  // to bypass CSP restrictions on img-src.
+  if (pathOnly === '/api/v1/image') {
+    await handleImageProxy(reqMsg, rspMsg)
+    return
+  }
+
+  // TEMPORARY — Dev-only cleanup endpoint for playtest post deletion.
+  // Remove this block and the import when deleting DevCleanupAction.ts.
+  if (pathOnly === '/api/v1/dev/cleanup') {
+    await handleDevCleanup(reqMsg, rspMsg)
     return
   }
 
@@ -84,6 +228,233 @@ async function route(
   }
 
   writeJson<PartialJsonValue>('status' in rsp ? rsp.status : 200, rsp, rspMsg)
+}
+
+/** POST /api/v1/sync-all — trigger full provider sync across all tracked shows. */
+async function handleSyncAll(rspMsg: ServerResponse): Promise<void> {
+  try {
+    await scheduler.runSync()
+    const rsp = {success: true as const, showsSynced: scheduler.lastSyncCount}
+    writeJson(200, rsp, rspMsg)
+  } catch (err) {
+    const msg = `Sync-all failed: ${err instanceof Error ? err.message : String(err)}`
+    console.error(msg)
+    writeJson(500, {error: msg, status: 500}, rspMsg)
+  }
+}
+
+/** GET /api/v1/sync-status — return last sync time and count for the dashboard. */
+async function handleSyncStatus(rspMsg: ServerResponse): Promise<void> {
+  const data = {
+    success: true as const,
+    data: {
+      lastSyncAt: scheduler.lastSyncAt?.toISOString() ?? null,
+      lastSyncCount: scheduler.lastSyncCount,
+      lastSyncError: scheduler.lastSyncError,
+    },
+  }
+  writeJson(200, data, rspMsg)
+}
+
+/** GET /api/v1/dashboard — moderator dashboard summary with upcoming, published,
+ *  and failed post counts plus sync status. */
+async function handleDashboardSummary(rspMsg: ServerResponse): Promise<void> {
+  try {
+    const PostRepository = (await import('./repositories/PostRepository.ts')).PostRepository
+    const postRepo = new PostRepository(storage)
+
+    const [scheduled, pending, posted, failed, retrying] = await Promise.all([
+      postRepo.getByStatus('scheduled'),
+      postRepo.getByStatus('pending'),
+      postRepo.getByStatus('posted'),
+      postRepo.getByStatus('failed'),
+      postRepo.getByStatus('retrying'),
+    ])
+
+    // Merge pending + scheduled for the "Upcoming" count, deduplicating by
+    // id in case a post transitioned and appears in both status indexes.
+    const seen = new Set<string>()
+    const upcoming = [...scheduled, ...pending]
+      .filter((p) => {
+        if (seen.has(p.id)) return false
+        seen.add(p.id)
+        return true
+      })
+      .sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime())
+
+    const data = {
+      success: true as const,
+      data: {
+        upcomingCount: upcoming.length,
+        upcoming: upcoming.slice(0, 10).map((p) => ({
+          id: p.id,
+          title: p.title,
+          scheduledAt: p.scheduledAt,
+          trackedShowId: p.trackedShowId,
+          subreddit: p.subreddit,
+        })),
+        publishedCount: posted.length,
+        failedCount: failed.length + retrying.length,
+        failedPosts: [...failed, ...retrying].slice(0, 10).map((p) => ({
+          id: p.id,
+          title: p.title,
+          error: p.errorMessage ?? 'Unknown error',
+          retryCount: p.retryCount,
+          scheduledAt: p.scheduledAt,
+          trackedShowId: p.trackedShowId,
+        })),
+        syncStatus: {
+          lastSyncAt: scheduler.lastSyncAt?.toISOString() ?? null,
+          lastSyncCount: scheduler.lastSyncCount,
+          lastSyncError: scheduler.lastSyncError,
+        },
+        trackedShowsCount: (await storage.hkeys('tracked:all')).length,
+      },
+    }
+    writeJson(200, data, rspMsg)
+  } catch (err) {
+    const msg = `Dashboard summary failed: ${err instanceof Error ? err.message : String(err)}`
+    console.error(msg)
+    writeJson(500, {error: msg, status: 500}, rspMsg)
+  }
+}
+
+/** GET /api/v1/nextepisode — returns the earliest upcoming episode across all tracked shows. */
+async function handleNextEpisode(rspMsg: ServerResponse): Promise<void> {
+  try {
+    const ids = await storage.hkeys('tracked:all')
+    if (ids.length === 0) {
+      writeJson(200, {success: true, data: null}, rspMsg)
+      return
+    }
+
+    const raw = await storage.mget(ids.map((id) => `tracked:${id}`))
+    const shows = raw.filter((r): r is string => r !== null).map((r) => JSON.parse(r))
+
+    let best: {showTitle: string; episodeTitle: string; seasonNumber: number; episodeNumber: number; airDateTimeUtc: string} | null = null
+
+    for (const tracked of shows) {
+      const episodeRepo = (await import('./repositories/EpisodeRepository.ts')).EpisodeRepository
+      const repo = new episodeRepo(storage)
+      const next = await repo.getNextEpisode(tracked.show.id)
+      if (!next) continue
+
+      const airTime = next.airDateTimeUtc
+        ? next.airDateTimeUtc
+        : next.airDate
+          ? new Date(next.airTime ? `${next.airDate}T${next.airTime}` : next.airDate).toISOString()
+          : null
+      if (!airTime) continue
+
+      if (!best || new Date(airTime).getTime() < new Date(best.airDateTimeUtc).getTime()) {
+        best = {
+          showTitle: tracked.show.title,
+          episodeTitle: next.title,
+          seasonNumber: next.seasonNumber,
+          episodeNumber: next.episodeNumber,
+          airDateTimeUtc: airTime,
+        }
+      }
+    }
+
+    writeJson(200, {success: true, data: best}, rspMsg)
+  } catch (err) {
+    console.error('[nextepisode] Error:', err)
+    writeJson(500, {error: 'Failed to get next episode', status: 500}, rspMsg)
+  }
+}
+
+/** GET /api/v1/countdowns — returns all tracked shows with their next episode countdown data. */
+async function handleCountdowns(rspMsg: ServerResponse): Promise<void> {
+  try {
+    const ids = await storage.hkeys('tracked:all')
+    if (ids.length === 0) {
+      writeJson(200, {success: true, data: []}, rspMsg)
+      return
+    }
+
+    const raw = await storage.mget(ids.map((id) => `tracked:${id}`))
+    const shows = raw.filter((r): r is string => r !== null).map((r) => JSON.parse(r))
+
+    const results: {showTitle: string; showYear: number; network: string; type: string; seasonNumber: number; episodeNumber: number; episodeTitle: string; airDateTimeUtc: string}[] = []
+
+    for (const tracked of shows) {
+      const episodeRepo = (await import('./repositories/EpisodeRepository.ts')).EpisodeRepository
+      const repo = new episodeRepo(storage)
+      const next = await repo.getNextEpisode(tracked.show.id)
+      if (!next) continue
+
+      const airTime = next.airDateTimeUtc
+        ? next.airDateTimeUtc
+        : next.airDate
+          ? new Date(next.airTime ? `${next.airDate}T${next.airTime}` : next.airDate).toISOString()
+          : null
+      if (!airTime) continue
+
+      results.push({
+        showTitle: tracked.show.title,
+        showYear: tracked.show.year || 0,
+        network: tracked.show.network || '',
+        type: tracked.show.type || tracked.show.source || '',
+        seasonNumber: next.seasonNumber,
+        episodeNumber: next.episodeNumber,
+        episodeTitle: next.title,
+        airDateTimeUtc: airTime,
+      })
+    }
+
+    results.sort((a, b) => new Date(a.airDateTimeUtc).getTime() - new Date(b.airDateTimeUtc).getTime())
+    writeJson(200, {success: true, data: results}, rspMsg)
+  } catch (err) {
+    console.error('[countdowns] Error:', err)
+    writeJson(500, {error: 'Failed to get countdowns', status: 500}, rspMsg)
+  }
+}
+
+async function handleImageProxy(reqMsg: IncomingMessage, rspMsg: ServerResponse): Promise<void> {
+  const url = new URL(reqMsg.url ?? '', `http://${reqMsg.headers.host ?? 'localhost'}`)
+  const targetUrl = url.searchParams.get('url')
+
+  // Only allow proxy for approved external image domains, plus Reddit CDN
+  // URLs (i.redd.it, preview.redd.it) as a fallback in case ImageUploadService
+  // couldn't upload and returned the original external URL.
+  if (!targetUrl || !(
+    targetUrl.startsWith('https://static.tvmaze.com/') ||
+    targetUrl.startsWith('https://img.animeschedule.net/') ||
+    targetUrl.startsWith('https://simkl.in/') ||
+    targetUrl.startsWith('https://i.redd.it/') ||
+    targetUrl.startsWith('https://preview.redd.it/')
+  )) {
+    console.warn(`[image-proxy] Rejected: ${targetUrl ?? '(no url)'}`)
+    rspMsg.writeHead(400, {'Content-Type': 'text/plain'})
+    rspMsg.end('Invalid or unsupported image URL')
+    return
+  }
+
+  try {
+    console.log(`[image-proxy] Fetching: ${targetUrl}`)
+    const resp = await fetch(targetUrl, {signal: AbortSignal.timeout(10_000)})
+    if (!resp.ok) {
+      console.warn(`[image-proxy] Upstream ${resp.status}: ${targetUrl}`)
+      rspMsg.writeHead(resp.status, {'Content-Type': 'text/plain'})
+      rspMsg.end(`Upstream error ${resp.status}`)
+      return
+    }
+
+    const contentType = resp.headers.get('content-type') ?? 'image/jpeg'
+    const buf = await resp.arrayBuffer()
+
+    rspMsg.writeHead(200, {
+      'Content-Type': contentType,
+      'Content-Length': buf.byteLength,
+      'Cache-Control': 'public, max-age=86400', // 1 day cache
+    })
+    rspMsg.end(new Uint8Array(buf))
+  } catch (err) {
+    console.error('[image-proxy] Failed to fetch:', targetUrl, err)
+    rspMsg.writeHead(502, {'Content-Type': 'text/plain'})
+    rspMsg.end('Image proxy error')
+  }
 }
 
 async function routeMenuNewPost(): Promise<UiResponse> {

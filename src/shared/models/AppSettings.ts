@@ -21,6 +21,10 @@ export interface AppSettings {
   /** Whether scheduling is globally enabled. */
   schedulingEnabled: boolean
 
+  /** IANA timezone for the subreddit (e.g. "America/New_York"). Used to display
+   *  air times in the correct local time in discussion posts. Defaults to "UTC". */
+  timezone: string
+
   /** Custom flair template for discussion posts. */
   postFlairText?: string
 

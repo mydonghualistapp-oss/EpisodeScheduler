@@ -4,6 +4,13 @@
   "post": {
     "entrypoints": {
       "default": {
+        "entry": "splash.html",
+        "inline": true
+      },
+      "desktop": {
+        "entry": "splash.html"
+      },
+      "mobile": {
         "entry": "splash.html"
       }
     }
@@ -22,10 +29,45 @@
   "triggers": {
     "onAppInstall": "/internal/on/app/install"
   },
+  "permissions": {
+    "http": {
+      "enable": true,
+      "domains": [
+        "api.tvmaze.com",
+        "static.tvmaze.com",
+        "animeschedule.net",
+        "img.animeschedule.net",
+        "api.simkl.com",
+        "simkl.in"
+      ]
+    }
+  },
   "scripts": {
     "dev": "npm run watch"
   },
   "dev": {
     "subreddit": "episodescheduler_dev"
+  },
+  "marketingAssets": {
+    "icon": "assets/icon.png"
+  },
+  "settings": {
+    "global": {
+      "animeScheduleApiToken": {
+        "type": "string",
+        "label": "AnimeSchedule API Token",
+        "isSecret": true
+      },
+      "simklClientId": {
+        "type": "string",
+        "label": "SIMKL Client ID",
+        "isSecret": true
+      },
+      "simklApiToken": {
+        "type": "string",
+        "label": "SIMKL API Token",
+        "isSecret": true
+      }
+    }
   }
 }

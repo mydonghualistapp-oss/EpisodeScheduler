@@ -7,8 +7,10 @@
 export type EventName =
   | 'show:added'
   | 'show:removed'
+  | 'show:synced'
   | 'episode:synced'
   | 'episode:discovered'
+  | 'episodes:synced'
   | 'post:scheduled'
   | 'post:publishing'
   | 'post:published'
@@ -19,6 +21,8 @@ export type EventName =
   | 'schedule:tick'
   | 'settings:updated'
   | 'provider:unavailable'
+  | 'sync:completed'
+  | 'cleanup:completed'
 
 /** Base event structure with metadata. */
 export interface AppEvent {

@@ -10,9 +10,27 @@ import type {PartialJsonValue} from '@devvit/web/shared'
 import type {GetSettingsRsp, UpdateSettingsRsp, AppSettingsPayload} from '../../../shared/api.ts'
 import {StorageService} from '../../services/storage/StorageService.ts'
 import {SettingsService} from '../../services/SettingsService.ts'
+import {reddit} from '@devvit/web/server'
 
 const storage = new StorageService()
 const settingsService = new SettingsService(storage)
+
+/** GET /api/v1/flairs — returns the subreddit's link flair templates. */
+export async function handleGetFlairs(
+  _reqMsg: IncomingMessage,
+  rspMsg: ServerResponse,
+): Promise<void> {
+  try {
+    const subreddit = await reddit.getCurrentSubreddit()
+    // Devvit's Subreddit type exposes getPostFlairTemplates for link flairs
+    const flairs = await (subreddit as any).getPostFlairTemplates()
+    const data = flairs.map((f: any) => ({id: f.id, text: f.text}))
+    writeJson(200, {success: true, flairs: data}, rspMsg)
+  } catch (err) {
+    console.warn('[settings] getLinkFlairTemplates failed:', err)
+    writeJson(200, {success: true, flairs: []}, rspMsg)
+  }
+}
 
 export async function handleGetSettings(
   reqMsg: IncomingMessage,
@@ -20,13 +38,7 @@ export async function handleGetSettings(
 ): Promise<void> {
   try {
     const url = new URL(reqMsg.url ?? '', `http://${reqMsg.headers.host ?? 'localhost'}`)
-    const subreddit = url.searchParams.get('subreddit')
-
-    if (!subreddit) {
-      const rsp: GetSettingsRsp = {error: 'Missing subreddit parameter', status: 400}
-      writeJson(400, rsp, rspMsg)
-      return
-    }
+    const subreddit = url.searchParams.get('subreddit') ?? 'default'
 
     const settings = await settingsService.getSettings(subreddit)
     const data: AppSettingsPayload = {
@@ -61,13 +73,8 @@ export async function handleUpdateSettings(
     }
     const body = JSON.parse(`${Buffer.concat(chunks)}`)
 
-    if (!body.subreddit) {
-      const rsp: UpdateSettingsRsp = {error: 'Missing subreddit', status: 400}
-      writeJson(400, rsp, rspMsg)
-      return
-    }
-
-    const updated = await settingsService.updateSettings(body.subreddit, body.settings ?? {})
+    const subreddit = body.subreddit ?? 'default'
+    const updated = await settingsService.updateSettings(subreddit, body.settings ?? {})
     const data: AppSettingsPayload = {
       defaultPostLeadTimeMinutes: updated.defaultPostLeadTimeMinutes,
       maxPostsPerTick: updated.maxPostsPerTick,

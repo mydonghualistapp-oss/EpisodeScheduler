@@ -2,37 +2,56 @@
  * Repository for Show data persistence.
  * Services query shows through this interface, never directly touching storage.
  *
- * TODO: Implement CRUD operations via StorageService.
- * TODO: Implement search/filter queries.
+ * Storage pattern:
+ *   show:{id} — JSON string of Show
+ *   shows:all — Hash of {id -> '1'} for listing/searching
  */
+import type {Show} from '../../shared/models/Show.ts'
+import {StorageService} from '../services/storage/StorageService.ts'
+
 export class ShowRepository {
+  private storage: StorageService
+
+  constructor(storage: StorageService) {
+    this.storage = storage
+  }
+
   /** Save a new show or update an existing one. */
-  async save(show: unknown): Promise<void> {
-    // TODO: Upsert show into persistent store
-    throw new Error('Not implemented')
+  async save(show: Show): Promise<void> {
+    await this.storage.set(`show:${show.id}`, JSON.stringify(show))
+    await this.storage.hset('shows:all', show.id, '1')
   }
 
-  /** Get a show by its internal ID. */
-  async getById(id: string): Promise<void> {
-    // TODO: Fetch single show by ID
-    throw new Error('Not implemented')
+  /** Get a show by its internal ID (e.g., "tvmaze-123"). */
+  async getById(id: string): Promise<Show | null> {
+    const raw = await this.storage.get(`show:${id}`)
+    if (!raw) return null
+    return JSON.parse(raw) as Show
   }
 
-  /** Get a show by its external API ID. */
-  async getByExternalId(externalId: string): Promise<void> {
-    // TODO: Find show by provider's external ID
-    throw new Error('Not implemented')
+  /** Get all shows by a list of IDs. */
+  async getByIds(ids: string[]): Promise<Show[]> {
+    const raw = await this.storage.mget(ids.map((id) => `show:${id}`))
+    return raw.filter((r): r is string => r !== null).map((r) => JSON.parse(r) as Show)
   }
 
-  /** Search shows by title. */
-  async searchByTitle(query: string): Promise<void> {
-    // TODO: Full-text or prefix search on title
-    throw new Error('Not implemented')
+  /** Search shows by title (case-insensitive contains). */
+  async searchByTitle(query: string): Promise<Show[]> {
+    const ids = await this.storage.hkeys('shows:all')
+    const shows = await this.getByIds(ids)
+    const q = query.toLowerCase()
+    return shows.filter((s) => s.title.toLowerCase().includes(q))
+  }
+
+  /** Get all shows. */
+  async getAll(): Promise<Show[]> {
+    const ids = await this.storage.hkeys('shows:all')
+    return this.getByIds(ids)
   }
 
   /** Delete a show by ID. */
   async delete(id: string): Promise<void> {
-    // TODO: Remove show and cascade to episodes
-    throw new Error('Not implemented')
+    await this.storage.del(`show:${id}`)
+    await this.storage.hdel('shows:all', [id])
   }
 }

@@ -49,6 +49,12 @@ export interface ScheduledPost {
   /** Maximum retries allowed before marking as failed. */
   maxRetries: number
 
+  /** Whether the created thread should be in contest mode. */
+  contestMode?: boolean
+
+  /** Number of days after posting before the thread is auto-locked. null = never. */
+  lockAfterDays?: number | null
+
   /** When this record was first saved. */
   createdAt: Date
 

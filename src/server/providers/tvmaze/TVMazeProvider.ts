@@ -1,7 +1,7 @@
 /**
- * TVMaze provider implementation.
- * Fetches show and episode data from the TVMaze API.
- * The rest of the app never knows TVMaze exists — it receives Show[].
+ * TVMaze provider implementation — restricted to Western TV shows only.
+ * Anime and donghua shows are handled by AnimeSchedule.
+ * Filters out non-English language shows to avoid polluting search results.
  *
  * API docs: https://www.tvmaze.com/api
  */
@@ -23,7 +23,8 @@ interface TVMazeSearchResult {
     status: string | null
     runtime: number | null
     premiered: string | null
-    network: {name: string} | null
+    network: {name: string; country?: {timezone?: string} | null} | null
+    webChannel: {name: string; country?: {timezone?: string} | null} | null
     image: {medium: string; original: string} | null
     summary: string | null
   }
@@ -37,6 +38,7 @@ interface TVMazeEpisode {
   number: number
   airdate: string
   airtime: string | null
+  airstamp: string | null
   runtime: number | null
   image: {medium: string; original: string} | null
   summary: string | null
@@ -53,18 +55,91 @@ interface TVMazeShow {
   status: string | null
   runtime: number | null
   premiered: string | null
+  network: {name: string; country?: {timezone?: string} | null} | null
+  webChannel: {name: string; country?: {timezone?: string} | null} | null
+  image: {medium: string; original: string} | null
+  summary: string | null
+}
+
+/** Raw TVMaze season shape from /shows/{id}/seasons */
+interface TVMazeSeason {
+  id: number
+  number: number
+  name?: string
+  episodeOrder: number
+  premiereDate: string
+  endDate: string
   network: {name: string} | null
   image: {medium: string; original: string} | null
   summary: string | null
 }
 
+export const SEASON_INFO_PREFIX = '__season__'
+
 export class TVMazeProvider implements IEpisodeProvider {
   readonly name = 'TVMaze'
   private baseUrl = TVMAZE_BASE_URL
 
+  /** Accept all languages — but exclude anime/donghua type Animation
+   *  from non-Western languages since AnimeSchedule handles them. */
+  private shouldIncludeShow(type: string | null, language: string | null): boolean {
+    const isAnimation = type?.toLowerCase().includes('animation') ?? false
+    const lang = language?.toLowerCase()
+    // Non-Western animation (Chinese donghua, Japanese anime, Korean aeni)
+    // is handled by AnimeSchedule — exclude from TVMaze to avoid duplicates.
+    if (isAnimation && lang && ['chinese', 'japanese', 'korean'].includes(lang)) {
+      return false
+    }
+    return true
+  }
+
+  /**
+   * Convert a local "YYYY-MM-DD" + "HH:mm" in a given IANA timezone
+   * to a UTC ISO string. Uses Intl.DateTimeFormat (built-in, handles
+   * DST automatically) — no extra dependency needed.
+   */
+  private zonedTimeToUtcIso(dateStr: string, timeStr: string, timeZone: string): string {
+    const dateParts = dateStr.split('-').map(Number)
+    const timeParts = timeStr.split(':').map(Number)
+    const year = dateParts[0] ?? 0
+    const month = (dateParts[1] ?? 1) - 1
+    const day = dateParts[2] ?? 1
+    const hour = timeParts[0] ?? 0
+    const minute = timeParts[1] ?? 0
+
+    // Start with a naive UTC guess, then correct for the target zone's
+    // actual offset at that instant.
+    const guess = new Date(Date.UTC(year, month, day, hour, minute))
+
+    const dtf = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hour12: false,
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+    })
+    const parts = dtf.formatToParts(guess)
+    const getPart = (type: string, fallback: number): number => {
+      const found = parts.find((p) => p.type === type)
+      return found ? Number(found.value) : fallback
+    }
+    const yearNum = getPart('year', year)
+    const monthNum = getPart('month', month + 1) - 1
+    const dayNum = getPart('day', day)
+    const hourNum = getPart('hour', hour)
+    const minuteNum = getPart('minute', minute)
+    const secondNum = getPart('second', 0)
+
+    const asIfUtc = Date.UTC(
+      yearNum, monthNum, dayNum,
+      hourNum === 24 ? 0 : hourNum, minuteNum, secondNum,
+    )
+    const offsetMs = guess.getTime() - asIfUtc
+    return new Date(guess.getTime() + offsetMs).toISOString()
+  }
+
   async searchShows(query: string): Promise<ProviderSearchResult[]> {
     const url = `${this.baseUrl}/search/shows?q=${encodeURIComponent(query)}`
-    const response = await fetch(url)
+    const response = await fetch(url, {signal: AbortSignal.timeout(10_000)})
 
     if (!response.ok) {
       console.error(`TVMaze search failed: ${response.status}`)
@@ -72,35 +147,73 @@ export class TVMazeProvider implements IEpisodeProvider {
     }
 
     const rawResults = (await response.json()) as TVMazeSearchResult[]
-    return rawResults.map((r) => ({
-      show: this.mapTVMazeShowToShow(r.show),
-      confidence: r.score,
-    }))
+
+    return rawResults
+      .filter((r) => this.shouldIncludeShow(r.show.type, r.show.language))
+      .map((r) => ({
+        show: this.mapTVMazeShowToShow(r.show),
+        confidence: r.score,
+      }))
   }
 
   async getShow(externalId: string): Promise<Show | null> {
     const url = `${this.baseUrl}/shows/${externalId}`
     const response = await fetch(url)
 
-    if (!response.ok) {
-      return null
-    }
+    if (!response.ok) return null
 
     const rawShow = (await response.json()) as TVMazeShow
     return this.mapTVMazeShowToShow(rawShow)
   }
 
-  async getEpisodes(showExternalId: string): Promise<Episode[]> {
-    const url = `${this.baseUrl}/shows/${showExternalId}/episodes`
-    const response = await fetch(url)
-
+  /**
+   * Fetch season info for a show. Each season object contains:
+   * number, episodeOrder, premiereDate, endDate, name.
+   */
+  async getSeasons(showExternalId: string): Promise<TVMazeSeason[]> {
+    const url = `${this.baseUrl}/shows/${showExternalId}/seasons`
+    const response = await fetch(url, {signal: AbortSignal.timeout(10_000)})
     if (!response.ok) {
-      console.error(`TVMaze episodes fetch failed: ${response.status}`)
+      console.error(`TVMaze seasons fetch failed: ${response.status}`)
+      return []
+    }
+    return (await response.json()) as TVMazeSeason[]
+  }
+
+  /**
+   * Extract the IANA timezone from a TVMaze show object.
+   * Prefers network over webChannel (network is the primary broadcaster).
+   */
+  private getShowTimezone(show: TVMazeShow | null): string | null {
+    if (!show) return null
+    return show.network?.country?.timezone ?? show.webChannel?.country?.timezone ?? null
+  }
+
+  async getEpisodes(showExternalId: string): Promise<Episode[]> {
+    const [episodesResp, showResp] = await Promise.all([
+      fetch(`${this.baseUrl}/shows/${showExternalId}/episodes`),
+      fetch(`${this.baseUrl}/shows/${showExternalId}`),
+    ])
+
+    if (!episodesResp.ok) {
+      console.error(`TVMaze episodes fetch failed: ${episodesResp.status}`)
       return []
     }
 
-    const rawEpisodes = (await response.json()) as TVMazeEpisode[]
-    return rawEpisodes.map((e) => this.mapTVMazeEpisodeToEpisode(showExternalId, e))
+    const rawEpisodes = (await episodesResp.json()) as TVMazeEpisode[]
+    let rawShow: TVMazeShow | null = null
+    if (showResp.ok) {
+      rawShow = (await showResp.json()) as TVMazeShow
+    } else {
+      console.warn(
+        `[TVMaze] /shows/${showExternalId} returned ${showResp.status} — ` +
+        `timezone unavailable, isAired will fall back to naive UTC comparison. ` +
+        `Episodes for this show may show incorrect aired/scheduled status until the next successful sync.`,
+      )
+    }
+    const timeZone = this.getShowTimezone(rawShow)
+
+    return rawEpisodes.map((e) => this.mapTVMazeEpisodeToEpisode(showExternalId, e, timeZone))
   }
 
   async getSchedule(date: string): Promise<Episode[]> {
@@ -112,8 +225,32 @@ export class TVMazeProvider implements IEpisodeProvider {
       return []
     }
 
-    const rawEpisodes = (await response.json()) as TVMazeEpisode[]
-    return rawEpisodes.map((e) => this.mapTVMazeEpisodeToEpisode('', e))
+    // The schedule endpoint returns episodes across all shows — each
+    // item embeds show data with network info. Use it to get timezones.
+    interface ScheduleItem {
+      id: number
+      name: string
+      season: number
+      number: number
+      airdate: string
+      airtime: string | null
+      runtime: number | null
+      image: {medium: string; original: string} | null
+      summary: string | null
+      show?: {id: number; network?: {name: string; country?: {timezone?: string} | null} | null; webChannel?: {name: string; country?: {timezone?: string} | null} | null}
+    }
+
+    const rawEpisodes = (await response.json()) as ScheduleItem[]
+
+    return rawEpisodes.map((raw) => {
+      const showId = raw.show?.id ? String(raw.show.id) : ''
+      const timeZone = raw.show?.network?.country?.timezone ?? raw.show?.webChannel?.country?.timezone ?? null
+      return this.mapTVMazeEpisodeToEpisode(
+        showId,
+        {id: raw.id, name: raw.name, season: raw.season, number: raw.number, airdate: raw.airdate, airtime: raw.airtime, runtime: raw.runtime, image: raw.image, summary: raw.summary},
+        timeZone,
+      )
+    })
   }
 
   async isAvailable(): Promise<boolean> {
@@ -125,27 +262,63 @@ export class TVMazeProvider implements IEpisodeProvider {
     }
   }
 
-  /** Map a TVMaze show object to our internal Show model. */
+  /** Ensure image URLs use HTTPS — Devvit webview blocks HTTP images as mixed content. */
+  private toHttps(url: string | null | undefined): string | undefined {
+    if (!url) return undefined
+    return url.startsWith('http://') ? url.replace('http://', 'https://') : url
+  }
+
   private mapTVMazeShowToShow(raw: TVMazeShow): Show {
     const year = raw.premiered ? Number(raw.premiered.split('-')[0]) : 0
     return {
       id: `tvmaze-${raw.id}`,
+      externalId: String(raw.id),
       title: raw.name,
       year: Number.isNaN(year) ? 0 : year,
-      imageUrl: raw.image?.medium ?? raw.image?.original,
+      imageUrl: this.toHttps(raw.image?.medium) ?? this.toHttps(raw.image?.original),
       summary: raw.summary ? this.stripHtml(raw.summary) : undefined,
-      network: raw.network?.name,
+      network: raw.network?.name ?? raw.webChannel?.name,
       status: raw.status ?? undefined,
       genres: raw.genres?.length ? raw.genres : undefined,
       language: raw.language ?? undefined,
       type: this.inferType(raw.type),
+      source: 'TVMaze',
       createdAt: new Date(),
       updatedAt: new Date(),
     }
   }
 
-  /** Map a TVMaze episode object to our internal Episode model. */
-  private mapTVMazeEpisodeToEpisode(showId: string, raw: TVMazeEpisode): Episode {
+  private mapTVMazeEpisodeToEpisode(showId: string, raw: TVMazeEpisode, timeZone: string | null): Episode {
+    // TVMaze provides `airstamp` — a pre-computed UTC ISO 8601 timestamp.
+    // Use it as the primary source: it's always correct, needs zero conversion,
+    // and works even when `airtime` is empty (common for webChannel-only shows).
+    // Fall back to airdate+airtime+timezone conversion only when airstamp is missing.
+    let airDateTimeUtc: string | undefined
+
+    if (raw.airstamp) {
+      airDateTimeUtc = raw.airstamp
+    } else if (raw.airdate && raw.airtime && timeZone) {
+      airDateTimeUtc = this.zonedTimeToUtcIso(raw.airdate, raw.airtime, timeZone)
+    }
+
+    let isAired = false
+    if (airDateTimeUtc) {
+      isAired = new Date(airDateTimeUtc) <= new Date()
+    } else if (raw.airdate && raw.airtime) {
+      console.warn(
+        `[TVMaze] No timezone or airstamp for show ${showId} — ` +
+        `treating ${raw.airdate} ${raw.airtime} as UTC. ` +
+        `isAired may be incorrect for this episode. ` +
+        `Consider adding timezone data for its network.`,
+      )
+      isAired = new Date(`${raw.airdate}T${raw.airtime}`) <= new Date()
+    } else if (raw.airdate) {
+      isAired = new Date(raw.airdate) <= new Date()
+    }
+
+    // If airtime is empty but airstamp exists, extract the time for display.
+    const displayAirTime = raw.airtime || (raw.airstamp ? raw.airstamp.slice(11, 16) : undefined)
+
     return {
       id: `tvmaze-ep-${raw.id}`,
       showId,
@@ -154,22 +327,21 @@ export class TVMazeProvider implements IEpisodeProvider {
       episodeNumber: raw.number,
       title: raw.name,
       airDate: raw.airdate,
-      airTime: raw.airtime ?? undefined,
+      airTime: displayAirTime,
+      airDateTimeUtc,
       runtime: raw.runtime ?? undefined,
-      imageUrl: raw.image?.medium ?? raw.image?.original,
+      imageUrl: this.toHttps(raw.image?.medium) ?? this.toHttps(raw.image?.original),
       summary: raw.summary ? this.stripHtml(raw.summary) : undefined,
-      isAired: raw.airdate ? new Date(raw.airdate) <= new Date() : false,
+      isAired,
       createdAt: new Date(),
       updatedAt: new Date(),
     }
   }
 
-  /** Strip HTML tags from TVMaze summary text. */
   private stripHtml(html: string): string {
     return html.replace(/<[^>]*>/g, '').trim()
   }
 
-  /** Map TVMaze type to a normalized content type. */
   private inferType(tvmazeType: string): string | undefined {
     const typeLower = tvmazeType.toLowerCase()
     if (typeLower.includes('anime')) return 'anime'

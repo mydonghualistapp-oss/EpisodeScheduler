@@ -17,17 +17,29 @@ export interface TrackedShow {
   /** Whether tracking is currently active. */
   isActive: boolean
 
+  /** The specific season number being tracked (e.g., 2 for Season 2). */
+  season: number
+
+  /** The last episode number that was processed within the tracked season. */
+  lastProcessedEpisode?: number
+
   /** The last season number that was processed. */
   lastProcessedSeason?: number
-
-  /** The last episode number that was processed. */
-  lastProcessedEpisode?: number
 
   /** Custom title template for post (e.g., "[Episode Discussion] {show} S{season}E{episode}"). */
   titleTemplate?: string
 
   /** How long before airing to create the post (in minutes). Defaults to 60. */
   postLeadTimeMinutes: number
+
+  /** Whether the created discussion thread should be stickied as the subreddit's announcement. */
+  stickyPost: boolean
+
+  /** Whether the discussion thread should be created in contest mode. */
+  contestMode: boolean
+
+  /** Number of days after posting before the thread is auto-locked. null/undefined = never lock. */
+  lockAfterDays?: number | null
 
   /** When tracking was first started. */
   createdAt: Date

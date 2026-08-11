@@ -12,6 +12,9 @@ export const serverConfig = {
   /** Whether to enable verbose logging. */
   debug: Boolean(process.env['DEBUG']),
 
+  /** Whether to enable SIMKL-specific debug logging. */
+  simklDebug: Boolean(process.env['SIMKL_DEBUG']),
+
   /** Default lead time for posts. */
   defaultLeadTimeMinutes: 60,
 

@@ -3,7 +3,7 @@
  * The scheduler never needs to know where episode data comes from.
  * It only consumes Episode[] and Show[].
  *
- * To add a new source (TMDB, AniList, MyAnimeList):
+ * To add a new source (TMDB, MyAnimeList):
  *   1. Implement IEpisodeProvider
  *   2. Place it in providers/<name>/
  *   3. Register it in ProviderRegistry

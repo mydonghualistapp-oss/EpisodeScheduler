@@ -15,21 +15,43 @@ export type SearchShowsResult = {
   status?: string
   genres?: string[]
   type?: string
+  source?: string
 }
 
 /** Search shows response. */
-export type SearchShowsRsp = {success: true; data: SearchShowsResult[]} | ErrorRsp
+export type SearchShowsRsp = {success: true; data: SearchShowsResult[]; providerStatus?: {total: number; succeeded: number; failed: number}} | ErrorRsp
+
+/** A single season result from the seasons endpoint. */
+export type SeasonResult = {
+  seasonNumber: number
+  episodeCount: number
+  premiereDate: string
+  endDate: string | null
+  name: string | null
+}
+
+/** Schedule override — manual air date/time when provider data is wrong. */
+export type ScheduleOverride = {
+  airDate: string
+  airTime?: string
+}
 
 /** Track a show request body. */
 export type TrackShowReq = {
   show: SearchShowsResult
   subreddit: string
+  season: number
   postLeadTimeMinutes?: number
+  titleTemplate?: string
+  stickyPost?: boolean
+  contestMode?: boolean
+  lockAfterDays?: number | null
+  scheduleOverride?: ScheduleOverride
 }
 
 /** Track a show response. */
 export type TrackShowRsp =
-  | {success: true; id: string}
+  | {success: true; id: string; episodesFound: number}
   | ErrorRsp
 
 /** List tracked shows response. */
@@ -50,6 +72,38 @@ export type ListTrackedShowsRsp =
 /** Untrack a show response. */
 export type UntrackShowRsp = {success: true} | ErrorRsp
 
+/** Upcoming episode preview from the provider. */
+export type UpcomingEpisodePreview = {
+  episodeNumber: number
+  title: string
+  airDate: string
+  airTime?: string
+  isAired: boolean
+}
+
+/** An episode with its post status for the dashboard grid. */
+export type EpisodeWithStatus = {
+  episodeId: string
+  episodeNumber: number
+  seasonNumber: number
+  title: string
+  airDate: string
+  airTime?: string
+  isAired: boolean
+  /** Post status from ScheduledPost (null = no post scheduled yet) */
+  postStatus: ScheduledPostStatusForUI | null
+  /** Reddit post URL if posted */
+  redditPostId?: string
+  /** Scheduled post time (ISO) */
+  scheduledAt?: string
+  /** Error message if failed */
+  errorMessage?: string
+  /** Tracked show ID for retry */
+  trackedShowId: string
+}
+
+export type ScheduledPostStatusForUI = 'pending' | 'scheduled' | 'posting' | 'posted' | 'retrying' | 'failed' | 'cancelled' | 'archived'
+
 /** Upcoming schedule item. */
 export type ScheduleItem = {
   id: string
@@ -65,6 +119,18 @@ export type ScheduleItem = {
 export type GetScheduleRsp =
   | {success: true; data: ScheduleItem[]}
   | ErrorRsp
+
+/** Sync-all response. */
+export type SyncAllRsp =
+  | {success: true; showsSynced: number}
+  | ErrorRsp
+
+/** Sync status for the dashboard. */
+export type SyncStatusData = {
+  lastSyncAt: string | null
+  lastSyncCount: number
+  lastSyncError: string | null
+}
 
 /** Settings payload. */
 export type AppSettingsPayload = {
@@ -100,9 +166,13 @@ export const Endpoint = {
   TrackShow: 'api/v1/shows/track',
   ListTracked: 'api/v1/shows/tracked',
   UntrackShow: 'api/v1/shows/untrack',
+  Seasons: 'api/v1/shows/seasons',
+  SyncAll: 'api/v1/sync-all',
+  SyncStatus: 'api/v1/sync-status',
+  DashboardSummary: 'api/v1/dashboard',
   GetSchedule: 'api/v1/schedule',
+  TriggerSchedule: 'api/v1/schedule/trigger',
   Settings: 'api/v1/settings',
-  DevPanel: 'api/v1/dev',
   OnAppInstall: 'internal/on/app/install',
   OnMenuNewPost: 'internal/on/menu/new-post',
 } as const
@@ -112,9 +182,13 @@ export const EndpointMethod = {
   [Endpoint.TrackShow]: 'POST',
   [Endpoint.ListTracked]: 'GET',
   [Endpoint.UntrackShow]: 'POST',
+  [Endpoint.Seasons]: 'GET',
+  [Endpoint.SyncAll]: 'POST',
+  [Endpoint.SyncStatus]: 'GET',
+  [Endpoint.DashboardSummary]: 'GET',
   [Endpoint.GetSchedule]: 'GET',
+  [Endpoint.TriggerSchedule]: 'POST',
   [Endpoint.Settings]: 'GET',
-  [Endpoint.DevPanel]: 'GET',
   [Endpoint.OnAppInstall]: 'POST',
   [Endpoint.OnMenuNewPost]: 'POST',
 } as const satisfies {[endpoint: string]: 'GET' | 'POST'}

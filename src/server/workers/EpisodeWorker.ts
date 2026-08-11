@@ -1,19 +1,174 @@
 /**
  * Worker responsible for discovering new episodes for tracked shows.
- * Runs periodically to query providers for upcoming episodes and
+ * Runs periodically to query the provider for upcoming episodes and
  * creates ScheduledPost records for new, unprocessed episodes.
  *
- * TODO: Implement episode discovery loop.
- * TODO: Handle season breaks and mid-season finales.
- * TODO: Respect per-show lastProcessed tracking.
+ * Dedup strategy:
+ *   - Uses EpisodeRepository.exists(provider, externalId) to check whether
+ *     an episode has already been persisted. Only genuinely new episodes
+ *     get a ScheduledPost. This replaces the old lastProcessedEpisode counter
+ *     approach which was fragile (it couldn't handle re-fetched data or
+ *     episodes arriving out of order).
+ *   - Existing episodes are updated in-place via upsert (metadata refresh)
+ *     but no duplicate ScheduledPost is created.
  */
+import type {TrackedShow} from '../../shared/models/TrackedShow.ts'
+import type {Episode} from '../../shared/models/Episode.ts'
+import type {ScheduledPost} from '../../shared/models/ScheduledPost.ts'
+import {providerRegistry} from '../providers/ProviderRegistry.ts'
+import {EpisodeRepository} from '../repositories/EpisodeRepository.ts'
+import {PostRepository} from '../repositories/PostRepository.ts'
+import {TitleFormatter} from '../formatters/TitleFormatter.ts'
+import {StorageService} from '../services/storage/StorageService.ts'
+
+/**
+ * Extract the bare provider ID from the internal show ID for backward
+ * compatibility when show.externalId is not set.
+ */
+function extractExternalIdFromShowId(showId: string): string {
+  const idx = showId.indexOf('-')
+  if (idx < 0) return showId
+  return showId.slice(idx + 1)
+}
+
 export class EpisodeWorker {
-  /** Check all tracked shows for new episodes. */
-  async discoverNewEpisodes(): Promise<void> {
-    // TODO: Iterate active tracked shows
-    // TODO: For each show, query provider for upcoming episodes
-    // TODO: Compare with last processed episode
-    // TODO: Create ScheduledPost records for new episodes
-    throw new Error('Not implemented')
+  private episodeRepo: EpisodeRepository
+  private postRepo: PostRepository
+  private storage: StorageService
+
+  constructor(storage: StorageService) {
+    this.episodeRepo = new EpisodeRepository(storage)
+    this.postRepo = new PostRepository(storage)
+    this.storage = storage
+  }
+
+  private titleFormatter = new TitleFormatter()
+
+  /**
+   * Check a single tracked show for new episodes that haven't been processed yet.
+   * Only discovers episodes for the tracked season.
+   * Creates ScheduledPost records ONLY for newly discovered episodes.
+   * Existing episodes are updated in-place (metadata refresh) but no duplicate
+   * ScheduledPost is created.
+   */
+  async discoverNewEpisodesForShow(trackedShow: TrackedShow): Promise<ScheduledPost[]> {
+    const created: ScheduledPost[] = []
+
+    const show = trackedShow.show
+    const externalId = show.externalId ?? extractExternalIdFromShowId(show.id)
+
+    // Only call the provider that sourced this show — avoid 404s from
+    // running TVMaze IDs against AnimeSchedule APIs and vice versa.
+    const sourceProvider = show.source ? providerRegistry.getProvider(show.source) : null
+    const providers = sourceProvider ? [sourceProvider] : providerRegistry.getAllProviders()
+
+    for (const provider of providers) {
+      try {
+        const episodes = await provider.getEpisodes(externalId)
+        if (episodes.length === 0) continue
+
+        // Normalize showId to the internal prefixed format so lookups match.
+        for (const ep of episodes) {
+          ep.showId = show.id
+        }
+
+        // Filter to tracked season only
+        const seasonEpisodes = episodes.filter((ep) => ep.seasonNumber === trackedShow.season)
+        if (seasonEpisodes.length === 0) return []
+
+        // Determine which episodes are genuinely new using the repository's
+        // O(1) external-ID index instead of the fragile lastProcessedEpisode counter.
+        const providerName = provider.name.toLowerCase() // "tvmaze", "animeschedule"
+        const titleTemplate = trackedShow.titleTemplate ?? this.titleFormatter.defaultTemplate
+
+        for (const ep of seasonEpisodes) {
+          // Upsert episode first — this is always safe. For existing episodes,
+          // it preserves id/createdAt and refreshes metadata. For new episodes,
+          // it inserts with a fresh id.
+          const saved = await this.episodeRepo.upsert(ep)
+
+          // Never create posts for episodes that have already aired.
+          // The isAired flag comes from the provider (TVMaze timezone-corrected
+          // or AnimeSchedule date comparison). Without this gate, each scheduler
+          // tick creates pending posts for aired episodes, then the next tick
+          // cancels them (air-date-in-past), causing the UI to flip between
+          // "Aired" and "Pending" on every refresh.
+          if (saved.isAired) {
+            continue
+          }
+
+          // Check if this episode already has an active ScheduledPost.
+          const existingPosts = await this.postRepo.getByTrackedShowId(trackedShow.id)
+          const hasActivePost = existingPosts.some(
+            (p) => p.episodeId === saved.id && (p.status === 'pending' || p.status === 'scheduled'),
+          )
+
+          if (hasActivePost) {
+            console.log(
+              `[EpisodeWorker] SKIP: show="${show.title}" ` +
+              `S${saved.seasonNumber}E${saved.episodeNumber} ` +
+              `already has active ScheduledPost`,
+            )
+            continue
+          }
+
+          // No active post — create one.
+          const title = this.titleFormatter.formatTitle(titleTemplate, saved, show)
+
+          // Prefer the precomputed UTC timestamp (from TVMaze's timezone-
+          // aware mapping) so downstream scheduling and comparison logic
+          // use the correct absolute time. Fall back to airDate + airTime
+          // concatenation (imperfect, assumes UTC) when no UTC timestamp
+          // is available (e.g., AnimeSchedule, or TVMaze without
+          // a network timezone).
+          const scheduledAt = saved.airDateTimeUtc
+            ? saved.airDateTimeUtc
+            : saved.airDate
+              ? new Date(saved.airTime ? `${saved.airDate}T${saved.airTime}` : saved.airDate).toISOString()
+              : new Date().toISOString()
+
+          console.log(
+            `[EpisodeWorker] NEW post: show="${show.title}" ` +
+            `S${saved.seasonNumber}E${saved.episodeNumber} ` +
+            `airDate=${saved.airDate || 'N/A'} scheduledAt=${scheduledAt}`,
+          )
+
+          const post: ScheduledPost = {
+            id: `sp-${Date.now()}-${saved.seasonNumber}-${saved.episodeNumber}`,
+            trackedShowId: trackedShow.id,
+            episodeId: saved.id,
+            subreddit: trackedShow.subreddit,
+            title,
+            scheduledAt,
+            status: 'pending',
+            retryCount: 0,
+            maxRetries: 3,
+            contestMode: trackedShow.contestMode,
+            lockAfterDays: trackedShow.lockAfterDays ?? null,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          }
+          await this.postRepo.save(post)
+          created.push(post)
+        }
+
+        return created
+      } catch {
+        continue // Try next provider
+      }
+    }
+
+    return created
+  }
+
+  /** Check all active tracked shows for new episodes. */
+  async discoverNewEpisodes(trackedShows: TrackedShow[]): Promise<ScheduledPost[]> {
+    const all: ScheduledPost[] = []
+    for (const show of trackedShows) {
+      if (!show.isActive) continue
+      const posts = await this.discoverNewEpisodesForShow(show)
+      all.push(...posts)
+    }
+    return all
   }
 }

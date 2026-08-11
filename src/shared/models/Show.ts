@@ -4,7 +4,7 @@
  * The rest of the app should NOT know what provider sourced this data.
  */
 export interface Show {
-  /** Unique internal identifier (e.g., "tvmaze-123", "tmdb-456"). */
+  /** Unique internal identifier (e.g., "tvmaze-123", "animeschedule-abc"). */
   id: string
 
   /** The official title of the show. */
@@ -33,6 +33,21 @@ export interface Show {
 
   /** Content type hint (e.g., "anime", "tv", "web series"). */
   type?: string
+
+  /** Source provider name shown in the UI (e.g., "TVMaze", "AnimeSchedule"). */
+  source?: string
+
+  /**
+   * Provider-specific external identifier (e.g., "355" for TVMaze show 355,
+   * "swallowed-star" for an AnimeSchedule route).
+   *
+   * Workers call provider.getEpisodes(show.externalId) instead of parsing the
+   * internal `id` with regex, making the system provider-agnostic.
+   *
+   * When unset, callers fall back to stripping the prefix from `id` for
+   * backward compatibility (e.g., "tvmaze-355" → "355").
+   */
+  externalId?: string
 
   /** When this record was first saved. */
   createdAt: Date

@@ -13,6 +13,7 @@ const DEFAULTS: Omit<AppSettings, 'id' | 'subreddit' | 'createdAt' | 'updatedAt'
   schedulingEnabled: true,
   defaultTitleTemplate: '[Episode Discussion] {title} S{season}E{episode}',
   stickyCommentEnabled: false,
+  timezone: 'UTC',
 }
 
 export class SettingsService {

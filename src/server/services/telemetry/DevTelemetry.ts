@@ -1,5 +1,5 @@
 /**
- * Development telemetry service that tracks internal app state for the Dev Panel.
+ * Development telemetry service that tracks internal app state.
  * Only active during playtesting. Provides real-time diagnostics without needing logs.
  */
 export interface TelemetryEvent {
@@ -22,16 +22,6 @@ export interface SchedulerState {
   nextJob: string | null
   showsProcessed: number
   postsCreated: number
-}
-
-export interface DevPanelData {
-  lastApiCall: ApiCallRecord | null
-  scheduler: SchedulerState
-  redisConnected: boolean
-  events: TelemetryEvent[]
-  trackedShowsCount: number
-  scheduledPostsCount: number
-  postedCount: number
 }
 
 class DevTelemetryService {
@@ -93,18 +83,6 @@ class DevTelemetryService {
 
   incrementPosted(): void {
     this._postedCount++
-  }
-
-  getData(): DevPanelData {
-    return {
-      lastApiCall: this._lastApiCall,
-      scheduler: this._scheduler,
-      redisConnected: this._redisConnected,
-      events: [...this.events],
-      trackedShowsCount: this._trackedShowsCount,
-      scheduledPostsCount: this._scheduledPostsCount,
-      postedCount: this._postedCount,
-    }
   }
 
   clearEvents(): void {

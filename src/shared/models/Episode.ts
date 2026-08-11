@@ -26,6 +26,10 @@ export interface Episode {
   /** The air time if available (e.g., "21:00"). */
   airTime?: string
 
+  /** Precise air date+time as a UTC ISO string, when timezone is known.
+   * Prefer this over airDate+airTime for scheduling comparisons. */
+  airDateTimeUtc?: string
+
   /** A brief summary or synopsis of the episode. */
   summary?: string
 
