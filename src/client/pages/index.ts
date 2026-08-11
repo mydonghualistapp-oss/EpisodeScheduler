@@ -451,7 +451,7 @@ export class CountdownPage {
       'America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles',
       'Europe/London', 'Europe/Paris', 'Europe/Berlin',
       'Asia/Tokyo', 'Asia/Seoul', 'Asia/Shanghai',
-      'Africa/Nairobi', 'Australia/Sydney',
+      'Africa/Nairobi', 'Africa/Kampala', 'Australia/Sydney',
     ]
     // Normalize both to use spaces for comparison (browser may return "America/New_York" or "America/New York")
     const normalizedTz = this.tz.replace(/_/g, ' ')
