@@ -1,0 +1,88 @@
+/* ---------- Episode actions bottom sheet ---------- */
+/* Replaces the floating popover menu with a slide-up sheet — easier to tap
+   on mobile, never overlaps neighboring rows or clips at screen edges. */
+
+.ep-actions-sheet-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  z-index: 100000;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  animation: sheetFadeIn 0.15s ease;
+}
+@keyframes sheetFadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+.ep-actions-sheet {
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-bottom: none;
+  border-radius: var(--radius) var(--radius) 0 0;
+  width: 100%;
+  max-width: 480px;
+  box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.5);
+  animation: sheetSlideUp 0.2s ease;
+  overflow: hidden;
+}
+@keyframes sheetSlideUp {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+.ep-actions-sheet-handle {
+  width: 36px;
+  height: 4px;
+  background: var(--border-strong);
+  border-radius: 999px;
+  margin: 10px auto 4px;
+}
+
+.ep-actions-sheet-title {
+  padding: 8px 20px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font-mono);
+}
+
+.ep-actions-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 15px 20px;
+  font-size: 15px;
+  font-family: var(--font-body);
+  cursor: pointer;
+  border: none;
+  background: none;
+  text-align: left;
+  color: var(--text);
+  border-bottom: 1px solid var(--border);
+  transition: background 0.15s;
+}
+.ep-actions-item:last-child { border-bottom: none; }
+.ep-actions-item:active { background: var(--bg-elevated); }
+.ep-actions-item svg { flex-shrink: 0; opacity: 0.8; }
+
+.ep-actions-delete { color: var(--danger) !important; }
+.ep-actions-delete svg { opacity: 1; }
+
+.ep-actions-cancel {
+  margin-top: 8px;
+  border-top: 8px solid var(--bg);
+  color: var(--text-secondary);
+  font-weight: 600;
+  justify-content: center;
+}
+
+/* Safe-area padding for phones with a home-indicator (notch devices) */
+@supports (padding: max(0px)) {
+  .ep-actions-sheet {
+    padding-bottom: max(0px, env(safe-area-inset-bottom));
+  }
+}

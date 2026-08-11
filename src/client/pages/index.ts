@@ -9,6 +9,7 @@ import {useApiClient} from '../hooks/useApiClient.ts'
 import type {ApiClient} from '../services/apiClient.ts'
 import {Icons} from '../components/Icons.ts'
 import {navigateToRedditPost} from '../utils/navigation.ts'
+import {openEpisodeActionsSheet} from '../components/EpisodeActionsSheet.ts'
 import {TrackConfigDialog} from '../components/TrackConfigDialog.ts'
 import type {TrackConfig} from '../components/TrackConfigDialog.ts'
 import {TimezoneSelectorUtils} from '../utils/TimezoneSelectorUtils.ts'
@@ -260,107 +261,43 @@ export class ShowDetailPage {
     }).join('')
     this.gridEl.innerHTML = `<div class="episode-grid-items">${rows}</div>`
 
-    // Wire ⋮ buttons — show action dialog
+    // Wire ⋮ buttons — show bottom sheet
     this.gridEl.querySelectorAll<HTMLElement>('.ep-grid-menu-btn').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation()
         const pid = (btn as HTMLElement).dataset.pid
         if (!pid) return
-        this.showPostActions(pid)
+        const episodeNumber = btn.closest('.episode-grid-item')?.querySelector('.ep-grid-number')?.textContent || '?'
+        openEpisodeActionsSheet({
+          episodeLabel: `Episode ${episodeNumber}`,
+          hasPost: true,
+          onView: () => navigateToRedditPost(pid),
+          onEdit: () => this.showEditPrompt(pid),
+          onDelete: () => this.showDeleteConfirm(pid),
+        })
       })
     })
   }
 
-  private showPostActions(postId: string): void {
-    const overlay = document.createElement('div')
-    Object.assign(overlay.style, {
-      position: 'fixed', top: '0', right: '0', bottom: '0', left: '0',
-      background: 'rgba(0,0,0,0.4)', zIndex: '100001',
-      display: 'flex', alignItems: 'center', justifyContent: 'center',
-    })
-    overlay.innerHTML = `
-      <div class="ep-actions-dialog" style="background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius);min-width:260px;box-shadow:0 4px 16px rgba(0,0,0,0.15);">
-        <div class="ep-actions-body" style="padding:20px 20px 12px;">
-          <button class="ep-actions-item" data-action="view">View Post</button>
-          <button class="ep-actions-item" data-action="edit">Edit</button>
-          <button class="ep-actions-item ep-actions-delete" data-action="delete">Delete</button>
-          <button class="ep-actions-item" data-action="cancel" style="color:var(--text-secondary);">Cancel</button>
-        </div>
-      </div>
-    `
-    document.documentElement.appendChild(overlay)
-
-    const close = () => overlay.remove()
-    overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) close() })
-    document.addEventListener('keydown', function onEsc(e: KeyboardEvent) { if (e.key === 'Escape') { close(); document.removeEventListener('keydown', onEsc) } })
-
-    overlay.addEventListener('click', (e) => {
-      const btn = (e.target as HTMLElement).closest('[data-action]') as HTMLElement | null
-      if (!btn) return
-      const action = btn.dataset.action
-      if (action === 'cancel') { close(); return }
-      if (action === 'view') { navigateToRedditPost(postId); close(); return }
-      if (action === 'edit') {
-        this.showEditDialog(overlay, postId)
-        return
-      }
-      if (action === 'delete') {
-        this.showDeleteConfirm(overlay, postId)
-        return
-      }
-    })
+  private showEditPrompt(postId: string): void {
+    const currentBody = prompt('Enter new Reddit markdown for this post:')
+    if (currentBody === null) return
+    const newBody = currentBody.trim()
+    if (!newBody) return
+    const saveBtn = document.activeElement as HTMLElement | null
+    if (saveBtn) saveBtn.textContent = 'Saving...'
+    this.apiClient.editPost(postId, newBody).then((ok) => {
+      if (ok) this.loadShow(this.currentTrackedId!, this.titleEl?.textContent ?? '')
+      else { alert('Edit failed.'); if (saveBtn) saveBtn.textContent = 'Edit' }
+    }).catch(() => { alert('Edit failed.'); if (saveBtn) saveBtn.textContent = 'Edit' })
   }
 
-  private showEditDialog(overlay: HTMLElement, postId: string): void {
-    const dialog = overlay.querySelector('.ep-actions-dialog')!
-    const body = dialog.querySelector('.ep-actions-body')!
-    body.innerHTML = `
-      <div style="font-size:14px;font-weight:600;margin-bottom:10px;">Edit Post Body</div>
-      <textarea id="edit-body-input" style="width:100%;min-height:120px;padding:10px;border:1px solid var(--border);border-radius:6px;font-size:13px;resize:vertical;background:var(--bg);color:var(--text);" placeholder="Enter new Reddit markdown..."></textarea>
-      <div style="display:flex;gap:8px;margin-top:12px;">
-        <button class="ep-actions-item" id="edit-cancel" style="flex:1;">Cancel</button>
-        <button class="ep-actions-item" id="edit-save" style="flex:1;color:var(--primary);font-weight:600;">Save</button>
-      </div>
-    `
-    const textarea = body.querySelector('#edit-body-input') as HTMLTextAreaElement
-    const close = () => overlay.remove()
-    body.querySelector('#edit-cancel')?.addEventListener('click', close)
-    body.querySelector('#edit-save')?.addEventListener('click', () => {
-      const newBody = textarea.value.trim()
-      if (!newBody) return
-      const saveBtn = body.querySelector('#edit-save') as HTMLElement
-      saveBtn.textContent = 'Saving...'
-      ;(saveBtn as HTMLButtonElement).disabled = true
-      this.apiClient.editPost(postId, newBody).then((ok) => {
-        if (ok) { close(); this.loadShow(this.currentTrackedId!, this.titleEl?.textContent ?? '') }
-        else { alert('Edit failed.'); saveBtn.textContent = 'Save'; (saveBtn as HTMLButtonElement).disabled = false }
-      }).catch(() => { alert('Edit failed.'); saveBtn.textContent = 'Save'; (saveBtn as HTMLButtonElement).disabled = false })
-    })
-    textarea.focus()
-  }
-
-  private showDeleteConfirm(overlay: HTMLElement, postId: string): void {
-    const dialog = overlay.querySelector('.ep-actions-dialog')!
-    const body = dialog.querySelector('.ep-actions-body')!
-    body.innerHTML = `
-      <div style="font-size:14px;margin-bottom:10px;">Delete this Reddit discussion thread?</div>
-      <div style="font-size:12px;color:var(--text-secondary);margin-bottom:16px;">This action cannot be undone.</div>
-      <div style="display:flex;gap:8px;">
-        <button class="ep-actions-item" id="del-cancel" style="flex:1;">Cancel</button>
-        <button class="ep-actions-item ep-actions-delete" id="del-confirm" style="flex:1;">Delete</button>
-      </div>
-    `
-    const close = () => overlay.remove()
-    body.querySelector('#del-cancel')?.addEventListener('click', close)
-    body.querySelector('#del-confirm')?.addEventListener('click', () => {
-      const delBtn = body.querySelector('#del-confirm') as HTMLElement
-      delBtn.textContent = 'Deleting...'
-      ;(delBtn as HTMLButtonElement).disabled = true
-      this.apiClient.deletePost(postId).then((ok) => {
-        if (ok) { close(); this.loadShow(this.currentTrackedId!, this.titleEl?.textContent ?? '') }
-        else { alert('Delete failed.'); delBtn.textContent = 'Delete'; (delBtn as HTMLButtonElement).disabled = false }
-      }).catch(() => { alert('Delete failed.'); delBtn.textContent = 'Delete'; (delBtn as HTMLButtonElement).disabled = false })
-    })
+  private showDeleteConfirm(postId: string): void {
+    if (!confirm('Delete this Reddit discussion thread?\n\nThis action cannot be undone.')) return
+    this.apiClient.deletePost(postId).then((ok) => {
+      if (ok) this.loadShow(this.currentTrackedId!, this.titleEl?.textContent ?? '')
+      else alert('Delete failed.')
+    }).catch(() => alert('Delete failed.'))
   }
 
   private esc(text: string): string { const div = document.createElement('div'); div.textContent = text; return div.innerHTML }
