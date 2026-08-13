@@ -21,6 +21,10 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.2",
+    "@devvit/protos": "0.13.9",
+    "@devvit/public-api": "0.13.9",
+    "@devvit/reddit": "0.13.9",
+    "@devvit/shared-types": "0.13.9",
     "@devvit/web": "0.13.9",
     "@types/node": "22.20.1",
     "concurrently": "^10.0.4",

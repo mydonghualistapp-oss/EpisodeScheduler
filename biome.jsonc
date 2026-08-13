@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.5.1/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.5.2/schema.json",
   "css": {"formatter": {"enabled": true, "quoteStyle": "single"}},
   "files": {"includes": ["**", "!dist/", "!public/*.js*"]},
   "formatter": {
@@ -24,13 +24,31 @@
         // which reports false positives for `@devvit/web/client` named exports.
         "noUnresolvedImports": "off"
       },
+      "complexity": {
+        // The dev harness (public/splash.html, dev/styles.css) uses `!important`
+        // intentionally to override app styles with higher specificity.
+        "noImportantStyles": "off",
+        // TimezoneSelectorUtils is intentionally a static utility class.
+        "noStaticOnlyClass": "off"
+      },
       "nursery": {
         "noFloatingPromises": "error",
         "noMisusedPromises": "error",
-        "recommended": true
+        "preset": "recommended"
       },
-      "style": {"noInferrableTypes": "off"},
-      "suspicious": {"noImplicitAnyLet": "off"}
+      "style": {
+        "noInferrableTypes": "off",
+        // Non-null assertions are used deliberately for DOM elements and module
+        // singletons that are guaranteed present by construction (e.g. the
+        // TrackConfigDialog overlay, which is always set before use).
+        "noNonNullAssertion": "off"
+      },
+      "suspicious": {
+        "noImplicitAnyLet": "off",
+        // Explicit `any` is used deliberately for test mocks and external API
+        // response shapes that aren't worth fully modeling.
+        "noExplicitAny": "off"
+      }
     }
   },
   "vcs": {"enabled": true, "clientKind": "git", "useIgnoreFile": true}

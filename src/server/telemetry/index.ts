@@ -40,7 +40,11 @@ export class Tracer {
   }
 
   /** Add an event to the current span. */
-  addSpanEvent(span: Span, eventName: string, eventAttributes?: Record<string, unknown>): void {
+  addSpanEvent(
+    span: Span,
+    eventName: string,
+    eventAttributes?: Record<string, unknown>,
+  ): void {
     // Store as a child span with zero duration
     span.children.push({
       name: `event:${eventName}`,

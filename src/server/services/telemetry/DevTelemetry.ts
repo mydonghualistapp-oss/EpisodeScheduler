@@ -27,7 +27,6 @@ export interface SchedulerState {
 class DevTelemetryService {
   private events: TelemetryEvent[] = []
   private maxEvents = 50
-  private _lastApiCall: ApiCallRecord | null = null
   private _scheduler: SchedulerState = {
     running: false,
     lastTick: null,
@@ -35,10 +34,6 @@ class DevTelemetryService {
     showsProcessed: 0,
     postsCreated: 0,
   }
-  private _redisConnected = true
-  private _trackedShowsCount = 0
-  private _scheduledPostsCount = 0
-  private _postedCount = 0
 
   trackEvent(type: string, details?: string): void {
     this.events.unshift({
@@ -51,38 +46,8 @@ class DevTelemetryService {
     }
   }
 
-  trackApiCall(endpoint: string, method: string, status: number, durationMs: number): void {
-    this._lastApiCall = {
-      endpoint,
-      method,
-      status,
-      duration: `${durationMs}ms`,
-      timestamp: new Date().toISOString(),
-    }
-  }
-
   setSchedulerState(state: Partial<SchedulerState>): void {
     this._scheduler = {...this._scheduler, ...state}
-  }
-
-  setRedisConnected(connected: boolean): void {
-    this._redisConnected = connected
-  }
-
-  setTrackedShowsCount(count: number): void {
-    this._trackedShowsCount = count
-  }
-
-  setScheduledPostsCount(count: number): void {
-    this._scheduledPostsCount = count
-  }
-
-  setPostedCount(count: number): void {
-    this._postedCount = count
-  }
-
-  incrementPosted(): void {
-    this._postedCount++
   }
 
   clearEvents(): void {

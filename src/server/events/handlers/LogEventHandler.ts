@@ -17,6 +17,9 @@ export function createLogEventHandler() {
   return async (event: AppEvent): Promise<void> => {
     // TODO: Format event as structured log entry
     // TODO: Write to log file or external logging service
-    console.log(`[EVENT] ${event.timestamp} | ${event.name} | ${event.correlationId}`, event.payload)
+    console.log(
+      `[EVENT] ${event.timestamp} | ${event.name} | ${event.correlationId}`,
+      event.payload,
+    )
   }
 }

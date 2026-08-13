@@ -12,14 +12,14 @@
  *   - Existing episodes are updated in-place via upsert (metadata refresh)
  *     but no duplicate ScheduledPost is created.
  */
-import type {TrackedShow} from '../../shared/models/TrackedShow.ts'
-import type {Episode} from '../../shared/models/Episode.ts'
+
 import type {ScheduledPost} from '../../shared/models/ScheduledPost.ts'
+import type {TrackedShow} from '../../shared/models/TrackedShow.ts'
+import {TitleFormatter} from '../formatters/TitleFormatter.ts'
 import {providerRegistry} from '../providers/ProviderRegistry.ts'
 import {EpisodeRepository} from '../repositories/EpisodeRepository.ts'
 import {PostRepository} from '../repositories/PostRepository.ts'
-import {TitleFormatter} from '../formatters/TitleFormatter.ts'
-import {StorageService} from '../services/storage/StorageService.ts'
+import type {StorageService} from '../services/storage/StorageService.ts'
 import {enrichEpisodesAirTimeFromAnimeSchedule} from '../utils/airTimeEnrichment.ts'
 
 /**
@@ -52,7 +52,9 @@ export class EpisodeWorker {
    * Existing episodes are updated in-place (metadata refresh) but no duplicate
    * ScheduledPost is created.
    */
-  async discoverNewEpisodesForShow(trackedShow: TrackedShow): Promise<ScheduledPost[]> {
+  async discoverNewEpisodesForShow(
+    trackedShow: TrackedShow,
+  ): Promise<ScheduledPost[]> {
     const created: ScheduledPost[] = []
 
     const show = trackedShow.show
@@ -61,14 +63,20 @@ export class EpisodeWorker {
     // Guard: a corrupted show id (e.g. "simkl-undefined") would make the
     // provider hit a garbage endpoint — skip discovery entirely.
     if (!externalId || externalId === 'undefined' || externalId === 'null') {
-      console.warn(`[EpisodeWorker] Invalid externalId "${externalId}" for tracked show "${trackedShow.show.title}" (${trackedShow.id}) — skipping discovery`)
+      console.warn(
+        `[EpisodeWorker] Invalid externalId "${externalId}" for tracked show "${trackedShow.show.title}" (${trackedShow.id}) — skipping discovery`,
+      )
       return created
     }
 
     // Only call the provider that sourced this show — avoid 404s from
     // running TVMaze IDs against AnimeSchedule APIs and vice versa.
-    const sourceProvider = show.source ? providerRegistry.getProvider(show.source) : null
-    const providers = sourceProvider ? [sourceProvider] : providerRegistry.getAllProviders()
+    const sourceProvider = show.source
+      ? providerRegistry.getProvider(show.source)
+      : null
+    const providers = sourceProvider
+      ? [sourceProvider]
+      : providerRegistry.getAllProviders()
 
     for (const provider of providers) {
       try {
@@ -85,13 +93,13 @@ export class EpisodeWorker {
         // AnimeSchedule knows the actual weekly slot. Without this the 15-min
         // discovery tick would re-persist the placeholder dates and wipe the
         // real air time the sync computed.
-        if (episodes.some((ep) => !ep.airTime)) {
+        if (episodes.some(ep => !ep.airTime)) {
           // Carry forward already-enriched air times from storage before
           // hitting AnimeSchedule again — SIMKL never provides times, so the
           // fresh fetch is always empty; this keeps the API call to a
           // one-time enrichment per episode instead of every tick.
           const stored = await this.episodeRepo.getByShowId(show.id)
-          const storedById = new Map(stored.map((s) => [s.externalId, s]))
+          const storedById = new Map(stored.map(s => [s.externalId, s]))
           for (const ep of episodes) {
             if (ep.airTime) continue
             const prev = storedById.get(ep.externalId)
@@ -101,21 +109,29 @@ export class EpisodeWorker {
             }
           }
         }
-        if (episodes.some((ep) => !ep.airTime)) {
+        if (episodes.some(ep => !ep.airTime)) {
           await enrichEpisodesAirTimeFromAnimeSchedule(trackedShow, episodes)
           // The util may have backfilled the broadcast timezone.
-          await this.storage.set(`tracked:${trackedShow.id}`, JSON.stringify(trackedShow))
-          await this.storage.set(`show:${trackedShow.show.id}`, JSON.stringify(trackedShow.show))
+          await this.storage.set(
+            `tracked:${trackedShow.id}`,
+            JSON.stringify(trackedShow),
+          )
+          await this.storage.set(
+            `show:${trackedShow.show.id}`,
+            JSON.stringify(trackedShow.show),
+          )
         }
 
         // Filter to tracked season only
-        const seasonEpisodes = episodes.filter((ep) => ep.seasonNumber === trackedShow.season)
+        const seasonEpisodes = episodes.filter(
+          ep => ep.seasonNumber === trackedShow.season,
+        )
         if (seasonEpisodes.length === 0) return []
 
         // Determine which episodes are genuinely new using the repository's
         // O(1) external-ID index instead of the fragile lastProcessedEpisode counter.
-        const providerName = provider.name.toLowerCase() // "tvmaze", "animeschedule"
-        const titleTemplate = trackedShow.titleTemplate ?? this.titleFormatter.defaultTemplate
+        const titleTemplate =
+          trackedShow.titleTemplate ?? this.titleFormatter.defaultTemplate
 
         for (const ep of seasonEpisodes) {
           // Upsert episode first — this is always safe. For existing episodes,
@@ -141,9 +157,14 @@ export class EpisodeWorker {
           // for this episode and must NOT be created again.
           // (This previously only blocked pending/scheduled, which let the next
           // tick create a duplicate as soon as a post reached "posted".)
-          const existingPosts = await this.postRepo.getByTrackedShowId(trackedShow.id)
+          const existingPosts = await this.postRepo.getByTrackedShowId(
+            trackedShow.id,
+          )
           const hasPost = existingPosts.some(
-            (p) => p.episodeId === saved.id && p.status !== 'cancelled' && p.status !== 'archived',
+            p =>
+              p.episodeId === saved.id &&
+              p.status !== 'cancelled' &&
+              p.status !== 'archived',
           )
 
           if (hasPost) {
@@ -151,7 +172,12 @@ export class EpisodeWorker {
           }
 
           // No active post — create one.
-          const title = this.titleFormatter.formatTitle(titleTemplate, saved, show, trackedShow.titleSeason)
+          const title = this.titleFormatter.formatTitle(
+            titleTemplate,
+            saved,
+            show,
+            trackedShow.titleSeason,
+          )
 
           // Prefer the precomputed UTC timestamp (from TVMaze's timezone-
           // aware mapping) so downstream scheduling and comparison logic
@@ -162,13 +188,17 @@ export class EpisodeWorker {
           const scheduledAt = saved.airDateTimeUtc
             ? saved.airDateTimeUtc
             : saved.airDate
-              ? new Date(saved.airTime ? `${saved.airDate}T${saved.airTime}` : saved.airDate).toISOString()
+              ? new Date(
+                  saved.airTime
+                    ? `${saved.airDate}T${saved.airTime}`
+                    : saved.airDate,
+                ).toISOString()
               : new Date().toISOString()
 
           console.log(
             `[EpisodeWorker] NEW post: show="${show.title}" ` +
-            `S${saved.seasonNumber}E${saved.episodeNumber} ` +
-            `airDate=${saved.airDate || 'N/A'} scheduledAt=${scheduledAt}`,
+              `S${saved.seasonNumber}E${saved.episodeNumber} ` +
+              `airDate=${saved.airDate || 'N/A'} scheduledAt=${scheduledAt}`,
           )
 
           const post: ScheduledPost = {
@@ -193,16 +223,16 @@ export class EpisodeWorker {
         }
 
         return created
-      } catch {
-        continue // Try next provider
-      }
+      } catch {}
     }
 
     return created
   }
 
   /** Check all active tracked shows for new episodes. */
-  async discoverNewEpisodes(trackedShows: TrackedShow[]): Promise<ScheduledPost[]> {
+  async discoverNewEpisodes(
+    trackedShows: TrackedShow[],
+  ): Promise<ScheduledPost[]> {
     const all: ScheduledPost[] = []
     for (const show of trackedShows) {
       if (!show.isActive) continue

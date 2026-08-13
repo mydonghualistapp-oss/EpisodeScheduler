@@ -80,11 +80,11 @@ export interface ScheduledPost {
  * Follows a state machine with retry capability.
  */
 export type ScheduledPostStatus =
-  | 'pending'        // Initial state — discovered but not yet scheduled
-  | 'scheduled'      // Queued for posting at a specific time
-  | 'posting'        // Currently being posted (in-flight)
-  | 'posted'         // Successfully posted to Reddit
-  | 'retrying'       // Posting failed, will retry
-  | 'failed'         // Posting failed after exhausting retries
-  | 'cancelled'      // Cancelled by user or admin
-  | 'archived'       // Past post, kept for history
+  | 'pending' // Initial state — discovered but not yet scheduled
+  | 'scheduled' // Queued for posting at a specific time
+  | 'posting' // Currently being posted (in-flight)
+  | 'posted' // Successfully posted to Reddit
+  | 'retrying' // Posting failed, will retry
+  | 'failed' // Posting failed after exhausting retries
+  | 'cancelled' // Cancelled by user or admin
+  | 'archived' // Past post, kept for history

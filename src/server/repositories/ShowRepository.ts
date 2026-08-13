@@ -7,7 +7,7 @@
  *   shows:all — Hash of {id -> '1'} for listing/searching
  */
 import type {Show} from '../../shared/models/Show.ts'
-import {StorageService} from '../services/storage/StorageService.ts'
+import type {StorageService} from '../services/storage/StorageService.ts'
 
 export class ShowRepository {
   private storage: StorageService
@@ -31,8 +31,10 @@ export class ShowRepository {
 
   /** Get all shows by a list of IDs. */
   async getByIds(ids: string[]): Promise<Show[]> {
-    const raw = await this.storage.mget(ids.map((id) => `show:${id}`))
-    return raw.filter((r): r is string => r !== null).map((r) => JSON.parse(r) as Show)
+    const raw = await this.storage.mget(ids.map(id => `show:${id}`))
+    return raw
+      .filter((r): r is string => r !== null)
+      .map(r => JSON.parse(r) as Show)
   }
 
   /** Search shows by title (case-insensitive contains). */
@@ -40,7 +42,7 @@ export class ShowRepository {
     const ids = await this.storage.hkeys('shows:all')
     const shows = await this.getByIds(ids)
     const q = query.toLowerCase()
-    return shows.filter((s) => s.title.toLowerCase().includes(q))
+    return shows.filter(s => s.title.toLowerCase().includes(q))
   }
 
   /** Get all shows. */

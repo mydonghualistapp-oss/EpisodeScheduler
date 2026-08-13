@@ -14,9 +14,7 @@ export function setMockApiClient(mock: object): void {
 
 export function useApiClient(): ApiClient {
   if (!client) {
-    client = injectMock
-      ? (injectMock as unknown as ApiClient)
-      : new ApiClient()
+    client = injectMock ? (injectMock as unknown as ApiClient) : new ApiClient()
   }
   return client
 }

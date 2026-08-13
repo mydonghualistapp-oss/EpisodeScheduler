@@ -63,7 +63,13 @@ export function formatTimeInTimezone(
     if (airTime) {
       // If we have the air time separately, use the date part and combine with time
       const [h, m] = airTime.split(':').map(Number)
-      const combined = new Date(date.getFullYear(), date.getMonth(), date.getDate(), h ?? 0, m ?? 0)
+      const combined = new Date(
+        date.getFullYear(),
+        date.getMonth(),
+        date.getDate(),
+        h ?? 0,
+        m ?? 0,
+      )
       return combined.toLocaleTimeString('en-US', {
         hour: 'numeric',
         minute: '2-digit',

@@ -56,7 +56,11 @@ export class RedditPostService {
    *
    * @throws {RedditApiError} on rate limits, permission issues, invalid subreddit
    */
-  async createDiscussionPost(subreddit: string, title: string, body: string): Promise<string> {
+  async createDiscussionPost(
+    subreddit: string,
+    title: string,
+    body: string,
+  ): Promise<string> {
     try {
       const post = await this.redditApiClient.submitPost({
         subredditName: subreddit,
@@ -86,7 +90,9 @@ export class RedditPostService {
    * @throws {RedditApiError} if stickying fails
    */
   async setStickyPost(postId: string): Promise<void> {
-    const fullPostId = (postId.startsWith('t3_') ? postId : `t3_${postId}`) as `t3_${string}`
+    const fullPostId = (
+      postId.startsWith('t3_') ? postId : `t3_${postId}`
+    ) as `t3_${string}`
 
     try {
       const post = await this.redditApiClient.getPostById(fullPostId)
@@ -120,7 +126,9 @@ export class RedditPostService {
    * @throws {RedditApiError} if the call fails
    */
   async setContestMode(postId: string): Promise<void> {
-    const fullPostId = (postId.startsWith('t3_') ? postId : `t3_${postId}`) as `t3_${string}`
+    const fullPostId = (
+      postId.startsWith('t3_') ? postId : `t3_${postId}`
+    ) as `t3_${string}`
 
     try {
       const post = await this.redditApiClient.getPostById(fullPostId)
@@ -151,7 +159,9 @@ export class RedditPostService {
    * @throws {RedditApiError} if the call fails
    */
   async lockPost(postId: string): Promise<void> {
-    const fullPostId = (postId.startsWith('t3_') ? postId : `t3_${postId}`) as `t3_${string}`
+    const fullPostId = (
+      postId.startsWith('t3_') ? postId : `t3_${postId}`
+    ) as `t3_${string}`
 
     try {
       const post = await this.redditApiClient.getPostById(fullPostId)
@@ -180,7 +190,9 @@ export class RedditPostService {
    * @throws {RedditApiError} if the comment or stickying fails
    */
   async postStickyComment(postId: string, commentText: string): Promise<void> {
-    const fullPostId = (postId.startsWith('t3_') ? postId : `t3_${postId}`) as `t3_${string}`
+    const fullPostId = (
+      postId.startsWith('t3_') ? postId : `t3_${postId}`
+    ) as `t3_${string}`
 
     try {
       const comment = await this.redditApiClient.submitComment({
@@ -212,8 +224,13 @@ export class RedditPostService {
    * @param flairTemplateId - The flair template ID to apply
    * @throws {RedditApiError} if the flair template ID is invalid or the call fails
    */
-  async assignPostFlair(postId: string, flairTemplateId: string): Promise<void> {
-    const fullPostId = (postId.startsWith('t3_') ? postId : `t3_${postId}`) as `t3_${string}`
+  async assignPostFlair(
+    postId: string,
+    flairTemplateId: string,
+  ): Promise<void> {
+    const fullPostId = (
+      postId.startsWith('t3_') ? postId : `t3_${postId}`
+    ) as `t3_${string}`
 
     try {
       const post = await this.redditApiClient.getPostById(fullPostId)
@@ -246,7 +263,9 @@ export class RedditPostService {
    * @throws {RedditApiError} if the post cannot be found or fetched
    */
   async getPostContent(postId: string): Promise<RedditPostContent> {
-    const fullPostId = (postId.startsWith('t3_') ? postId : `t3_${postId}`) as `t3_${string}`
+    const fullPostId = (
+      postId.startsWith('t3_') ? postId : `t3_${postId}`
+    ) as `t3_${string}`
 
     try {
       const post = await this.redditApiClient.getPostById(fullPostId)
@@ -275,12 +294,21 @@ export class RedditPostService {
    *   mutated, so nothing is half-applied.
    * @throws {RedditApiError} if the post cannot be found or edited
    */
-  async editPost(postId: string, newBody: string, newTitle?: string): Promise<void> {
-    const fullPostId = (postId.startsWith('t3_') ? postId : `t3_${postId}`) as `t3_${string}`
+  async editPost(
+    postId: string,
+    newBody: string,
+    newTitle?: string,
+  ): Promise<void> {
+    const fullPostId = (
+      postId.startsWith('t3_') ? postId : `t3_${postId}`
+    ) as `t3_${string}`
 
     try {
       const post = await this.redditApiClient.getPostById(fullPostId)
-      if (newTitle !== undefined && newTitle.trim() !== (post.title ?? '').trim()) {
+      if (
+        newTitle !== undefined &&
+        newTitle.trim() !== (post.title ?? '').trim()
+      ) {
         throw new RedditApiError(
           'Reddit does not allow changing the title of an already-published post. The title change was not saved.',
           'editPost',
@@ -306,7 +334,9 @@ export class RedditPostService {
    * @throws {RedditApiError} if the post cannot be found or deleted
    */
   async deletePost(postId: string): Promise<void> {
-    const fullPostId = (postId.startsWith('t3_') ? postId : `t3_${postId}`) as `t3_${string}`
+    const fullPostId = (
+      postId.startsWith('t3_') ? postId : `t3_${postId}`
+    ) as `t3_${string}`
 
     try {
       const post = await this.redditApiClient.getPostById(fullPostId)
@@ -329,11 +359,14 @@ export class RedditPostService {
   private inferErrorCode(message: string): string | undefined {
     const lower = message.toLowerCase()
     if (lower.includes('rate') && lower.includes('limit')) return 'RATE_LIMITED'
-    if (lower.includes('forbidden') || lower.includes('permission')) return 'FORBIDDEN'
+    if (lower.includes('forbidden') || lower.includes('permission'))
+      return 'FORBIDDEN'
     if (lower.includes('not found') || lower.includes('404')) return 'NOT_FOUND'
-    if (lower.includes('subreddit') && lower.includes('invalid')) return 'INVALID_SUBREDDIT'
+    if (lower.includes('subreddit') && lower.includes('invalid'))
+      return 'INVALID_SUBREDDIT'
     if (lower.includes('flair')) return 'FLAIR_ERROR'
-    if (lower.includes('timeout') || lower.includes('timed out')) return 'TIMEOUT'
+    if (lower.includes('timeout') || lower.includes('timed out'))
+      return 'TIMEOUT'
     return undefined
   }
 }

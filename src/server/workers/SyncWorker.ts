@@ -10,9 +10,9 @@
  */
 import type {TrackedShow} from '../../shared/models/TrackedShow.ts'
 import {providerRegistry} from '../providers/ProviderRegistry.ts'
-import {ShowRepository} from '../repositories/ShowRepository.ts'
 import {EpisodeRepository} from '../repositories/EpisodeRepository.ts'
-import {StorageService} from '../services/storage/StorageService.ts'
+import {ShowRepository} from '../repositories/ShowRepository.ts'
+import type {StorageService} from '../services/storage/StorageService.ts'
 import {enrichEpisodesAirTimeFromAnimeSchedule} from '../utils/airTimeEnrichment.ts'
 import {enrichShowLinksFromAniList} from '../utils/anilistLinkEnrichment.ts'
 
@@ -50,14 +50,20 @@ export class SyncWorker {
     // of "undefined" which SIMKL answers with a garbage 200 — skip entirely so
     // the corrupted state can never be refreshed further.
     if (!externalId || externalId === 'undefined' || externalId === 'null') {
-      console.warn(`[Sync] Invalid externalId "${externalId}" for tracked show "${trackedShow.show.title}" (${trackedShow.id}) — skipping sync`)
+      console.warn(
+        `[Sync] Invalid externalId "${externalId}" for tracked show "${trackedShow.show.title}" (${trackedShow.id}) — skipping sync`,
+      )
       return
     }
 
     // Only call the provider that sourced this show — avoid 404s from
     // running TVMaze IDs against AnimeSchedule APIs and vice versa.
-    const sourceProvider = show.source ? providerRegistry.getProvider(show.source) : null
-    const providers = sourceProvider ? [sourceProvider] : providerRegistry.getAllProviders()
+    const sourceProvider = show.source
+      ? providerRegistry.getProvider(show.source)
+      : null
+    const providers = sourceProvider
+      ? [sourceProvider]
+      : providerRegistry.getAllProviders()
 
     for (const provider of providers) {
       try {
@@ -75,7 +81,7 @@ export class SyncWorker {
           if (!idOk || !freshShow.title) {
             console.warn(
               `[Sync] getShow(${externalId}) returned an invalid show ` +
-              `(id="${freshShow.id}", title="${freshShow.title}") — keeping existing tracked show data`,
+                `(id="${freshShow.id}", title="${freshShow.title}") — keeping existing tracked show data`,
             )
           } else {
             freshShow.createdAt = trackedShow.show.createdAt
@@ -83,15 +89,21 @@ export class SyncWorker {
             // Preserve a previously-backfilled broadcast timezone and the
             // AniList external/streaming links when the fresh detail doesn't
             // carry them (e.g. SIMKL has no country and no link data).
-            if (!freshShow.timezone) freshShow.timezone = trackedShow.show.timezone
-            if (!freshShow.externalLinks?.length) freshShow.externalLinks = trackedShow.show.externalLinks
-            if (!freshShow.streamingLinks?.length) freshShow.streamingLinks = trackedShow.show.streamingLinks
+            if (!freshShow.timezone)
+              freshShow.timezone = trackedShow.show.timezone
+            if (!freshShow.externalLinks?.length)
+              freshShow.externalLinks = trackedShow.show.externalLinks
+            if (!freshShow.streamingLinks?.length)
+              freshShow.streamingLinks = trackedShow.show.streamingLinks
             await this.showRepo.save(freshShow)
             // Persist the enriched show back into the tracked show too, so the
             // posting flow (which reads trackedShow.show) picks up metadata the
             // search result didn't have (e.g. SIMKL studios/producers).
             trackedShow.show = freshShow
-            await this.storage.set(`tracked:${trackedShow.id}`, JSON.stringify(trackedShow))
+            await this.storage.set(
+              `tracked:${trackedShow.id}`,
+              JSON.stringify(trackedShow),
+            )
           }
         }
 
@@ -99,8 +111,14 @@ export class SyncWorker {
         // links (Tencent, WeTV, Bilibili, Weibo…) into shows that don't have
         // them — regardless of which provider sourced the show.
         if (await enrichShowLinksFromAniList(trackedShow)) {
-          await this.storage.set(`tracked:${trackedShow.id}`, JSON.stringify(trackedShow))
-          await this.storage.set(`show:${trackedShow.show.id}`, JSON.stringify(trackedShow.show))
+          await this.storage.set(
+            `tracked:${trackedShow.id}`,
+            JSON.stringify(trackedShow),
+          )
+          await this.storage.set(
+            `show:${trackedShow.show.id}`,
+            JSON.stringify(trackedShow.show),
+          )
         }
 
         // Refresh episodes — upsert instead of delete+save so existing
@@ -117,9 +135,11 @@ export class SyncWorker {
           // air time; AnimeSchedule knows the actual weekly slot. Carry
           // forward already-enriched times from storage so the AnimeSchedule
           // call happens only once per episode, not on every sync.
-          if (episodes.some((ep) => !ep.airTime)) {
-            const stored = await this.episodeRepo.getByShowId(trackedShow.show.id)
-            const storedById = new Map(stored.map((s) => [s.externalId, s]))
+          if (episodes.some(ep => !ep.airTime)) {
+            const stored = await this.episodeRepo.getByShowId(
+              trackedShow.show.id,
+            )
+            const storedById = new Map(stored.map(s => [s.externalId, s]))
             for (const ep of episodes) {
               if (ep.airTime) continue
               const prev = storedById.get(ep.externalId)
@@ -129,20 +149,24 @@ export class SyncWorker {
               }
             }
           }
-          if (episodes.some((ep) => !ep.airTime)) {
+          if (episodes.some(ep => !ep.airTime)) {
             await enrichEpisodesAirTimeFromAnimeSchedule(trackedShow, episodes)
             // The util may have backfilled the broadcast timezone.
-            await this.storage.set(`tracked:${trackedShow.id}`, JSON.stringify(trackedShow))
-            await this.storage.set(`show:${trackedShow.show.id}`, JSON.stringify(trackedShow.show))
+            await this.storage.set(
+              `tracked:${trackedShow.id}`,
+              JSON.stringify(trackedShow),
+            )
+            await this.storage.set(
+              `show:${trackedShow.show.id}`,
+              JSON.stringify(trackedShow.show),
+            )
           }
 
           await this.episodeRepo.upsertMany(episodes)
         }
 
         return // Successfully synced with this provider
-      } catch {
-        continue // Try next provider
-      }
+      } catch {}
     }
   }
 

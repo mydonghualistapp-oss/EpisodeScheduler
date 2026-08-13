@@ -13,11 +13,14 @@ import {SIMKLProvider} from './SIMKLProvider.ts'
 
 /** Stub global fetch to return a JSON body. */
 function mockFetchJson(body: unknown): void {
-  mock.method(globalThis, 'fetch', async () =>
-    new Response(JSON.stringify(body), {
-      status: 200,
-      headers: {'Content-Type': 'application/json'},
-    }),
+  mock.method(
+    globalThis,
+    'fetch',
+    async () =>
+      new Response(JSON.stringify(body), {
+        status: 200,
+        headers: {'Content-Type': 'application/json'},
+      }),
   )
 }
 

@@ -10,8 +10,9 @@
  * Never throws — a failure simply leaves the episodes as the source provider
  * returned them. Callers persist `trackedShow` and the episodes themselves.
  */
-import type {TrackedShow} from '../../shared/models/TrackedShow.ts'
+
 import type {Episode} from '../../shared/models/Episode.ts'
+import type {TrackedShow} from '../../shared/models/TrackedShow.ts'
 import {providerRegistry} from '../providers/ProviderRegistry.ts'
 
 /** Extract the bare provider ID from the internal show ID (backward compat). */
@@ -35,10 +36,12 @@ export async function enrichEpisodesAirTimeFromAnimeSchedule(
     const results = await asProvider.searchShows(showTitle)
     // Prefer an exact title match; fall back to the first result.
     const match =
-      results.find((r) => r.show.title?.toLowerCase() === showTitle.toLowerCase()) ??
-      results[0]
+      results.find(
+        r => r.show.title?.toLowerCase() === showTitle.toLowerCase(),
+      ) ?? results[0]
     if (!match) return
-    const route = match.show.externalId ?? extractExternalIdFromShowId(match.show.id)
+    const route =
+      match.show.externalId ?? extractExternalIdFromShowId(match.show.id)
     if (!route) return
 
     const asEpisodes = await asProvider.getEpisodes(route)
@@ -54,7 +57,8 @@ export async function enrichEpisodesAirTimeFromAnimeSchedule(
       if (day && /^\d{4}-\d{2}-\d{2}$/.test(day)) {
         try {
           const utc = new Date(`${day}T${slot.airTime}:00Z`)
-          if (!Number.isNaN(utc.getTime())) ep.airDateTimeUtc = utc.toISOString()
+          if (!Number.isNaN(utc.getTime()))
+            ep.airDateTimeUtc = utc.toISOString()
         } catch {
           // keep whatever we had
         }
@@ -72,12 +76,12 @@ export async function enrichEpisodesAirTimeFromAnimeSchedule(
 
     console.log(
       `[AirTime] Enriched "${showTitle}": ${changed} episode(s) with slot ${slot.airTime} ` +
-      `(from AnimeSchedule "${match.show.title}", tz=${match.show.timezone ?? 'none'})`,
+        `(from AnimeSchedule "${match.show.title}", tz=${match.show.timezone ?? 'none'})`,
     )
   } catch (err) {
     console.warn(
       `[AirTime] Enrichment skipped for "${showTitle}": ` +
-      (err instanceof Error ? err.message : String(err)),
+        (err instanceof Error ? err.message : String(err)),
     )
   }
 }

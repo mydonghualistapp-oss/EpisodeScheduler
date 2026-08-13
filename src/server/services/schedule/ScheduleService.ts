@@ -3,25 +3,35 @@
  * Evaluates tracked shows, determines when upcoming episodes air,
  * and schedules Reddit posts to be created at the appropriate time.
  */
-import type {TrackedShow} from '../../../shared/models/TrackedShow.ts'
-import type {Episode} from '../../../shared/models/Episode.ts'
-import type {Show} from '../../../shared/models/Show.ts'
-import type {AppSettings} from '../../../shared/models/AppSettings.ts'
-import type {ScheduledPost, ScheduledPostStatus} from '../../../shared/models/ScheduledPost.ts'
-import type {EpisodeWithStatus, ScheduledPostStatusForUI} from '../../../shared/api.ts'
+
 import {reddit} from '@devvit/web/server'
-import {StorageService} from '../storage/StorageService.ts'
-import {EpisodeRepository} from '../../repositories/EpisodeRepository.ts'
-import {ShowRepository} from '../../repositories/ShowRepository.ts'
-import {PostRepository, indexLatestPosts} from '../../repositories/PostRepository.ts'
-import {EpisodeWorker} from '../../workers/EpisodeWorker.ts'
-import {TitleFormatter} from '../../formatters/TitleFormatter.ts'
-import {DiscussionFormatter} from '../../formatters/DiscussionFormatter.ts'
-import {RedditPostService} from '../reddit/RedditPostService.ts'
-import {SettingsService} from '../SettingsService.ts'
-import {providerRegistry} from '../../providers/ProviderRegistry.ts'
-import {enrichShowLinksFromAniList} from '../../utils/anilistLinkEnrichment.ts'
+import type {
+  EpisodeWithStatus,
+  ScheduledPostStatusForUI,
+} from '../../../shared/api.ts'
+import type {AppSettings} from '../../../shared/models/AppSettings.ts'
+import type {Episode} from '../../../shared/models/Episode.ts'
+import type {
+  ScheduledPost,
+  ScheduledPostStatus,
+} from '../../../shared/models/ScheduledPost.ts'
+import type {Show} from '../../../shared/models/Show.ts'
+import type {TrackedShow} from '../../../shared/models/TrackedShow.ts'
 import {detectSeasonFromTitle} from '../../../shared/utils/seasonDetection.ts'
+import {DiscussionFormatter} from '../../formatters/DiscussionFormatter.ts'
+import {TitleFormatter} from '../../formatters/TitleFormatter.ts'
+import {providerRegistry} from '../../providers/ProviderRegistry.ts'
+import {EpisodeRepository} from '../../repositories/EpisodeRepository.ts'
+import {
+  indexLatestPosts,
+  PostRepository,
+} from '../../repositories/PostRepository.ts'
+import {ShowRepository} from '../../repositories/ShowRepository.ts'
+import {enrichShowLinksFromAniList} from '../../utils/anilistLinkEnrichment.ts'
+import {EpisodeWorker} from '../../workers/EpisodeWorker.ts'
+import type {RedditPostService} from '../reddit/RedditPostService.ts'
+import {SettingsService} from '../SettingsService.ts'
+import type {StorageService} from '../storage/StorageService.ts'
 
 const DEFAULT_LEAD_TIME_MINUTES = 60
 const MAX_POSTS_PER_TICK = 5
@@ -96,8 +106,8 @@ export class ScheduleService {
     // Step 2: Find pending posts and calculate if they should be scheduled.
     // Sort by scheduledAt then season/episode so backfill batches are processed
     // episode-by-episode (keeps "Previous Episode" links resolvable).
-    const pending = (await this.postRepo.getByStatus('pending'))
-      .sort((a, b) => {
+    const pending = (await this.postRepo.getByStatus('pending')).sort(
+      (a, b) => {
         const ta = new Date(a.scheduledAt).getTime()
         const tb = new Date(b.scheduledAt).getTime()
         if (ta !== tb) return ta - tb
@@ -105,7 +115,8 @@ export class ScheduleService {
         const sb = b.seasonNumber ?? 0
         if (sa !== sb) return sa - sb
         return (a.episodeNumber ?? 0) - (b.episodeNumber ?? 0)
-      })
+      },
+    )
     const postsToSchedule = pending.slice(0, MAX_POSTS_PER_TICK)
 
     for (const post of postsToSchedule) {
@@ -113,8 +124,8 @@ export class ScheduleService {
 
       console.log(
         `[ScheduleService] processing pending post: id="${post.id}" ` +
-        `title="${post.title}" episodeId="${post.episodeId}" ` +
-        `trackedShowId="${post.trackedShowId}" airDate="${post.scheduledAt}"`,
+          `title="${post.title}" episodeId="${post.episodeId}" ` +
+          `trackedShowId="${post.trackedShowId}" airDate="${post.scheduledAt}"`,
       )
 
       // Calculate scheduled time (air date minus per-show lead time,
@@ -131,25 +142,26 @@ export class ScheduleService {
         if (!tracked?.backfillAiredEpisodes) {
           console.log(
             `[ScheduleService] CANCELLED (air date in past): id="${post.id}" ` +
-            `airDate="${post.scheduledAt}"`,
+              `airDate="${post.scheduledAt}"`,
           )
           await this.postRepo.updateStatus(post.id, 'cancelled')
           continue
         }
         console.log(
           `[ScheduleService] BACKFILL (air date in past, backfill enabled): id="${post.id}" ` +
-          `airDate="${post.scheduledAt}"`,
+            `airDate="${post.scheduledAt}"`,
         )
       }
 
-      const leadTimeMinutes = await this.getLeadTimeForPost(post) ?? DEFAULT_LEAD_TIME_MINUTES
+      const leadTimeMinutes =
+        (await this.getLeadTimeForPost(post)) ?? DEFAULT_LEAD_TIME_MINUTES
       const postTime = new Date(airDate.getTime() - leadTimeMinutes * 60_000)
 
       post.scheduledAt = postTime.toISOString()
       await this.postRepo.updateStatus(post.id, 'scheduled')
       console.log(
         `[ScheduleService] SCHEDULED: id="${post.id}" ` +
-        `postAt="${post.scheduledAt}" leadTimeMin=${leadTimeMinutes}`,
+          `postAt="${post.scheduledAt}" leadTimeMin=${leadTimeMinutes}`,
       )
       scheduled++
     }
@@ -206,13 +218,13 @@ export class ScheduleService {
         if (!claimed) {
           console.log(
             `[ScheduleService] SKIP (already claimed/posted): id="${post.id}" ` +
-            `episodeId="${post.episodeId}" ${instance}`,
+              `episodeId="${post.episodeId}" ${instance}`,
           )
           continue
         }
         console.log(
           `[ScheduleService] CLAIMED: id="${post.id}" episodeId="${post.episodeId}" ` +
-          `trackedShowId="${post.trackedShowId}" ${instance}`,
+            `trackedShowId="${post.trackedShowId}" ${instance}`,
         )
 
         // Load the real episode and show data so the generated thread is
@@ -226,16 +238,20 @@ export class ScheduleService {
         if (trackedShow) {
           await this.ensureShowSummary(trackedShow)
         }
-        const show: Show | null = trackedShow ? trackedShow.show : await this.loadShowByEpisode(episode)
+        const show: Show | null = trackedShow
+          ? trackedShow.show
+          : await this.loadShowByEpisode(episode)
 
-        const title = episode && trackedShow
-          ? this.titleFormatter.formatTitle(
-              trackedShow.titleTemplate ?? this.titleFormatter.defaultTemplate,
-              episode,
-              show ?? trackedShow.show,
-              trackedShow.titleSeason,
-            )
-          : post.title
+        const title =
+          episode && trackedShow
+            ? this.titleFormatter.formatTitle(
+                trackedShow.titleTemplate ??
+                  this.titleFormatter.defaultTemplate,
+                episode,
+                show ?? trackedShow.show,
+                trackedShow.titleSeason,
+              )
+            : post.title
 
         // Fail fast if episode data is missing — a null episode means the
         // repository can't find it, which is a data integrity problem.
@@ -245,8 +261,8 @@ export class ScheduleService {
         if (!episode) {
           throw new Error(
             `Episode ${post.episodeId} not found in repository when creating Reddit post ${post.id}. ` +
-            `This indicates a data integrity issue — the episode may have been deleted ` +
-            `or the repository's id index is broken. Run a full sync to rebuild indexes.`,
+              `This indicates a data integrity issue — the episode may have been deleted ` +
+              `or the repository's id index is broken. Run a full sync to rebuild indexes.`,
           )
         }
 
@@ -260,18 +276,25 @@ export class ScheduleService {
         const hubUrl = trackedShow?.hubPostId
           ? `https://reddit.com/comments/${cleanPostId(trackedShow.hubPostId)}`
           : undefined
-        const previousPostUrl = await this.getPreviousPostUrl(trackedShow, episode)
-        const body = this.discussionFormatter.formatDiscussionBody(episode, show, {
-          timezone: await this.getSubredditTimezone(post.subreddit),
-          hubUrl,
-          previousPostUrl,
-          seasonOverride: trackedShow?.titleSeason,
-        })
+        const previousPostUrl = await this.getPreviousPostUrl(
+          trackedShow,
+          episode,
+        )
+        const body = this.discussionFormatter.formatDiscussionBody(
+          episode,
+          show,
+          {
+            timezone: await this.getSubredditTimezone(post.subreddit),
+            hubUrl,
+            previousPostUrl,
+            seasonOverride: trackedShow?.titleSeason,
+          },
+        )
 
         console.log(
           `[ScheduleService] POSTING TO REDDIT: id="${post.id}" ` +
-          `title="${title}" subreddit="${post.subreddit}" ` +
-          `episodeId="${post.episodeId}" ${instance}`,
+            `title="${title}" subreddit="${post.subreddit}" ` +
+            `episodeId="${post.episodeId}" ${instance}`,
         )
 
         // Belt-and-braces: if another instance finished posting while we were
@@ -281,20 +304,21 @@ export class ScheduleService {
         if (freshCheck?.redditPostId) {
           console.log(
             `[ScheduleService] SKIP — post already posted by another instance ` +
-            `(redditPostId="${freshCheck.redditPostId}") ${instance}`,
+              `(redditPostId="${freshCheck.redditPostId}") ${instance}`,
           )
           continue
         }
 
         if (this.redditPostService) {
-          const redditPostId = await this.redditPostService.createDiscussionPost(
-            post.subreddit,
-            title,
-            body,
-          )
+          const redditPostId =
+            await this.redditPostService.createDiscussionPost(
+              post.subreddit,
+              title,
+              body,
+            )
           console.log(
             `[ScheduleService] POSTED SUCCESS: id="${post.id}" ` +
-            `redditPostId="${redditPostId}" ${instance}`,
+              `redditPostId="${redditPostId}" ${instance}`,
           )
 
           post.redditPostId = redditPostId
@@ -313,27 +337,43 @@ export class ScheduleService {
               post.lockAfterDays = tracked.lockAfterDays
             }
           } catch (postOptErr) {
-            console.error(`[Schedule] Post ${post.id} created but post options failed:`, postOptErr)
+            console.error(
+              `[Schedule] Post ${post.id} created but post options failed:`,
+              postOptErr,
+            )
           }
 
           // Post-creation steps: sticky comment and flair
           // These are best-effort: if they fail, the post is still considered
           // posted but we log the error.
           try {
-            const settings: AppSettings = await this.settingsService.getSettings(post.subreddit)
+            const settings: AppSettings =
+              await this.settingsService.getSettings(post.subreddit)
 
             // Post a sticky comment if enabled
-            if (settings.stickyCommentEnabled && settings.stickyCommentTemplate) {
-              await this.redditPostService.postStickyComment(redditPostId, settings.stickyCommentTemplate)
+            if (
+              settings.stickyCommentEnabled &&
+              settings.stickyCommentTemplate
+            ) {
+              await this.redditPostService.postStickyComment(
+                redditPostId,
+                settings.stickyCommentTemplate,
+              )
             }
 
             // Assign flair if a template ID is configured
             if (settings.postFlairTemplateId) {
-              await this.redditPostService.assignPostFlair(redditPostId, settings.postFlairTemplateId)
+              await this.redditPostService.assignPostFlair(
+                redditPostId,
+                settings.postFlairTemplateId,
+              )
             }
           } catch (postProcessErr) {
             // Post was created successfully; post-processing failure is non-fatal
-            console.error(`[Schedule] Post ${post.id} created but post-processing failed:`, postProcessErr)
+            console.error(
+              `[Schedule] Post ${post.id} created but post-processing failed:`,
+              postProcessErr,
+            )
           }
 
           // Persist post-creation fields before the status transition, since
@@ -359,7 +399,8 @@ export class ScheduleService {
         console.error(`[Schedule] Failed to post ${post.id}:`, err)
         // Increment retry count and set to retrying
         post.retryCount++
-        const newStatus: ScheduledPostStatus = post.retryCount >= post.maxRetries ? 'failed' : 'retrying'
+        const newStatus: ScheduledPostStatus =
+          post.retryCount >= post.maxRetries ? 'failed' : 'retrying'
         await this.postRepo.updateStatus(post.id, newStatus)
       }
     }
@@ -395,15 +436,21 @@ export class ScheduleService {
       const detected = detectSeasonFromTitle(show.title)
       if (detected) {
         trackedShow.titleSeason = detected
-        await this.storage.set(`tracked:${trackedShow.id}`, JSON.stringify(trackedShow))
-        console.log(`[Schedule] Auto-set titleSeason=${detected} for "${show.title}"`)
+        await this.storage.set(
+          `tracked:${trackedShow.id}`,
+          JSON.stringify(trackedShow),
+        )
+        console.log(
+          `[Schedule] Auto-set titleSeason=${detected} for "${show.title}"`,
+        )
       }
     }
 
     const needsSummary = !show.summary?.trim()
     const needsTimezone = !show.timezone
     const needsLinks =
-      (show.externalLinks?.length ?? 0) === 0 && (show.streamingLinks?.length ?? 0) === 0
+      (show.externalLinks?.length ?? 0) === 0 &&
+      (show.streamingLinks?.length ?? 0) === 0
     if (!needsSummary && !needsTimezone && !needsLinks) return
     const now = Date.now()
     const lastAttempt = this.lastMetadataAttemptAt.get(trackedShow.id) ?? 0
@@ -415,20 +462,31 @@ export class ScheduleService {
     if (needsLinks) {
       const changed = await enrichShowLinksFromAniList(trackedShow)
       if (changed) {
-        await this.storage.set(`tracked:${trackedShow.id}`, JSON.stringify(trackedShow))
-        await this.storage.set(`show:${trackedShow.show.id}`, JSON.stringify(trackedShow.show))
+        await this.storage.set(
+          `tracked:${trackedShow.id}`,
+          JSON.stringify(trackedShow),
+        )
+        await this.storage.set(
+          `show:${trackedShow.show.id}`,
+          JSON.stringify(trackedShow.show),
+        )
       }
     }
 
     const showTitle = trackedShow.show.title?.trim()
-    const externalId = trackedShow.show.externalId ?? extractExternalIdFromShowId(trackedShow.show.id)
+    const externalId =
+      trackedShow.show.externalId ??
+      extractExternalIdFromShowId(trackedShow.show.id)
     // Guard: a corrupted show id (e.g. "simkl-undefined") must never reach a provider.
-    if (!externalId || externalId === 'undefined' || externalId === 'null') return
+    if (!externalId || externalId === 'undefined' || externalId === 'null')
+      return
 
     const sourceProvider = trackedShow.show.source
       ? providerRegistry.getProvider(trackedShow.show.source)
       : null
-    const providers = sourceProvider ? [sourceProvider] : providerRegistry.getAllProviders()
+    const providers = sourceProvider
+      ? [sourceProvider]
+      : providerRegistry.getAllProviders()
 
     for (const provider of providers) {
       try {
@@ -446,20 +504,26 @@ export class ScheduleService {
         // external/streaming links when the fresh detail doesn't carry them
         // (e.g. SIMKL has no country and no link data for this show).
         if (!freshShow.timezone) freshShow.timezone = trackedShow.show.timezone
-        if (!freshShow.externalLinks?.length) freshShow.externalLinks = trackedShow.show.externalLinks
-        if (!freshShow.streamingLinks?.length) freshShow.streamingLinks = trackedShow.show.streamingLinks
+        if (!freshShow.externalLinks?.length)
+          freshShow.externalLinks = trackedShow.show.externalLinks
+        if (!freshShow.streamingLinks?.length)
+          freshShow.streamingLinks = trackedShow.show.streamingLinks
         trackedShow.show = freshShow
-        await this.storage.set(`tracked:${trackedShow.id}`, JSON.stringify(trackedShow))
-        await this.storage.set(`show:${trackedShow.show.id}`, JSON.stringify(trackedShow.show))
+        await this.storage.set(
+          `tracked:${trackedShow.id}`,
+          JSON.stringify(trackedShow),
+        )
+        await this.storage.set(
+          `show:${trackedShow.show.id}`,
+          JSON.stringify(trackedShow.show),
+        )
         console.log(
           `[Schedule] Refreshed show metadata for "${trackedShow.show.title}": ` +
-          `summary=${freshShow.summary ? freshShow.summary.length : 0} chars, ` +
-          `timezone=${freshShow.timezone ?? 'none'}`,
+            `summary=${freshShow.summary ? freshShow.summary.length : 0} chars, ` +
+            `timezone=${freshShow.timezone ?? 'none'}`,
         )
         return
-      } catch {
-        continue // try next provider
-      }
+      } catch {}
     }
 
     // Fallback: if the show's own provider can't supply a description (outage,
@@ -472,17 +536,25 @@ export class ScheduleService {
         if (asProvider) {
           const results = await asProvider.searchShows(showTitle)
           const match =
-            results.find((r) => r.show.title?.toLowerCase() === showTitle.toLowerCase()) ??
-            results[0]
+            results.find(
+              r => r.show.title?.toLowerCase() === showTitle.toLowerCase(),
+            ) ?? results[0]
           if (match?.show?.summary?.trim()) {
             trackedShow.show.summary = match.show.summary
-            if (!trackedShow.show.timezone) trackedShow.show.timezone = match.show.timezone
+            if (!trackedShow.show.timezone)
+              trackedShow.show.timezone = match.show.timezone
             trackedShow.show.updatedAt = new Date()
-            await this.storage.set(`tracked:${trackedShow.id}`, JSON.stringify(trackedShow))
-            await this.storage.set(`show:${trackedShow.show.id}`, JSON.stringify(trackedShow.show))
+            await this.storage.set(
+              `tracked:${trackedShow.id}`,
+              JSON.stringify(trackedShow),
+            )
+            await this.storage.set(
+              `show:${trackedShow.show.id}`,
+              JSON.stringify(trackedShow.show),
+            )
             console.log(
               `[Schedule] Backfilled summary for "${showTitle}" from AnimeSchedule ` +
-              `(${match.show.summary.length} chars, tz=${match.show.timezone ?? 'none'})`,
+                `(${match.show.summary.length} chars, tz=${match.show.timezone ?? 'none'})`,
             )
             return
           }
@@ -490,7 +562,7 @@ export class ScheduleService {
       } catch (err) {
         console.warn(
           `[Schedule] AnimeSchedule summary fallback failed for "${showTitle}": ` +
-          (err instanceof Error ? err.message : String(err)),
+            (err instanceof Error ? err.message : String(err)),
         )
       }
     }
@@ -499,7 +571,7 @@ export class ScheduleService {
     // synopsis or unlabeled air time can be diagnosed from the scheduler logs.
     console.warn(
       `[Schedule] ensureShowSummary: no summary/timezone available for ` +
-      `"${trackedShow.show.title}" (source=${trackedShow.show.source ?? '?'} externalId="${externalId}")`,
+        `"${trackedShow.show.title}" (source=${trackedShow.show.source ?? '?'} externalId="${externalId}")`,
     )
   }
 
@@ -544,12 +616,16 @@ export class ScheduleService {
           if (!episode) continue
 
           const previousPostUrl = await this.getPreviousPostUrl(fresh, episode)
-          const rebuilt = this.discussionFormatter.formatDiscussionBody(episode, fresh.show, {
-            timezone: await this.getSubredditTimezone(fresh.subreddit),
-            hubUrl,
-            previousPostUrl,
-            seasonOverride: fresh.titleSeason,
-          })
+          const rebuilt = this.discussionFormatter.formatDiscussionBody(
+            episode,
+            fresh.show,
+            {
+              timezone: await this.getSubredditTimezone(fresh.subreddit),
+              hubUrl,
+              previousPostUrl,
+              seasonOverride: fresh.titleSeason,
+            },
+          )
           const rebuiltHash = simpleHash(rebuilt)
           if (post.bodyHash === rebuiltHash) continue // already up to date
 
@@ -557,33 +633,49 @@ export class ScheduleService {
           // links, never overwrite a moderator's manual edit.
           let currentBody = ''
           try {
-            const content = await this.redditPostService.getPostContent(post.redditPostId)
+            const content = await this.redditPostService.getPostContent(
+              post.redditPostId,
+            )
             currentBody = content.body ?? ''
           } catch {
             // treat as unknown → repair
           }
           const missingHub = hubUrl.length > 0 && !currentBody.includes(hubUrl)
-          const missingPrev = !!previousPostUrl && !currentBody.includes(previousPostUrl)
+          const missingPrev =
+            !!previousPostUrl && !currentBody.includes(previousPostUrl)
           // A post created while the show summary was still empty never got a
           // synopsis line — backfill it just like a missing link.
           const missingSynopsis =
-            rebuilt.includes('**Synopsis:**') && !currentBody.includes('**Synopsis:**')
+            rebuilt.includes('**Synopsis:**') &&
+            !currentBody.includes('**Synopsis:**')
           // Posts created before the AniList link enrichment never got the
           // Watch section — backfill it too.
           const missingWatch =
-            rebuilt.includes('**Watch:**') && !currentBody.includes('**Watch:**')
+            rebuilt.includes('**Watch:**') &&
+            !currentBody.includes('**Watch:**')
           // Likewise, posts created before the air-time enrichment or the
           // broadcast-timezone rendering never got a time/label — repair any
           // Airdate line that differs from the rebuilt one (time added, or
           // re-rendered in the show's timezone, e.g. "3:00 PM" → "6:00 PM GMT+8").
-          const airLine = (body: string): string => (body.match(/\*\*Airdate:\*\*[^\n]*/) ?? [])[0] ?? ''
+          const airLine = (body: string): string =>
+            (body.match(/\*\*Airdate:\*\*[^\n]*/) ?? [])[0] ?? ''
           const rebuiltAir = airLine(rebuilt)
-          const airLineDiffers = rebuiltAir !== airLine(currentBody) && rebuiltAir.includes(' at ')
+          const airLineDiffers =
+            rebuiltAir !== airLine(currentBody) && rebuiltAir.includes(' at ')
           // Posts created before a franchise-season override was set keep a
           // stale "Season 1, Episode N" heading — fix it to match the title.
-          const headingLine = (body: string): string => (body.match(/^# Season \d+, Episode \d+[^\n]*/) ?? [])[0] ?? ''
-          const headingDiffers = headingLine(rebuilt) !== headingLine(currentBody)
-          if (!missingHub && !missingPrev && !missingSynopsis && !missingWatch && !airLineDiffers && !headingDiffers) {
+          const headingLine = (body: string): string =>
+            (body.match(/^# Season \d+, Episode \d+[^\n]*/) ?? [])[0] ?? ''
+          const headingDiffers =
+            headingLine(rebuilt) !== headingLine(currentBody)
+          if (
+            !missingHub &&
+            !missingPrev &&
+            !missingSynopsis &&
+            !missingWatch &&
+            !airLineDiffers &&
+            !headingDiffers
+          ) {
             // Links already present (body differs only for other reasons, e.g.
             // a manual edit) — record the hash so we stop re-checking.
             const record = await this.postRepo.getById(post.id)
@@ -609,22 +701,25 @@ export class ScheduleService {
           repaired++
           console.log(
             `[Schedule] Link repair: ${post.id} (${post.redditPostId}) ` +
-            `hub=${missingHub ? 'added' : 'ok'} previous=${missingPrev ? 'added' : 'ok'} ` +
-            `synopsis=${missingSynopsis ? 'added' : 'ok'} ` +
-            `watch=${missingWatch ? 'added' : 'ok'} ` +
-            `airTime=${airLineDiffers ? 'fixed' : 'ok'} ` +
-            `heading=${headingDiffers ? 'fixed' : 'ok'}`,
+              `hub=${missingHub ? 'added' : 'ok'} previous=${missingPrev ? 'added' : 'ok'} ` +
+              `synopsis=${missingSynopsis ? 'added' : 'ok'} ` +
+              `watch=${missingWatch ? 'added' : 'ok'} ` +
+              `airTime=${airLineDiffers ? 'fixed' : 'ok'} ` +
+              `heading=${headingDiffers ? 'fixed' : 'ok'}`,
           )
         }
       } catch (err) {
         console.error(
           `[Schedule] Link repair failed for trackedShow=${tracked.id}: ` +
-          (err instanceof Error ? err.message : String(err)),
+            (err instanceof Error ? err.message : String(err)),
         )
       }
     }
 
-    if (repaired > 0) console.log(`[Schedule] Link repair complete: ${repaired} post(s) updated`)
+    if (repaired > 0)
+      console.log(
+        `[Schedule] Link repair complete: ${repaired} post(s) updated`,
+      )
   }
 
   /**
@@ -658,7 +753,7 @@ export class ScheduleService {
     try {
       const episodes = await this.episodeRepo.getByShowId(trackedShow.show.id)
       const seasonEps = episodes
-        .filter((ep) => ep.seasonNumber === trackedShow.season)
+        .filter(ep => ep.seasonNumber === trackedShow.season)
         .sort((a, b) => a.episodeNumber - b.episodeNumber)
       if (seasonEps.length === 0) return
 
@@ -666,7 +761,7 @@ export class ScheduleService {
       // Multiple records can exist per episode (legacy duplicate-creation bug) —
       // the hub must show the most recent record's status, not a stale one.
       const latestPostByEpisode = indexLatestPosts(posts)
-      const rows: EpisodeWithStatus[] = seasonEps.map((ep) => {
+      const rows: EpisodeWithStatus[] = seasonEps.map(ep => {
         const post = latestPostByEpisode.get(ep.id)
         return {
           episodeId: ep.id,
@@ -686,16 +781,21 @@ export class ScheduleService {
         }
       })
 
-      const body = this.discussionFormatter.formatHubBody(rows, trackedShow.show, {
-        timezone: await this.getSubredditTimezone(trackedShow.subreddit),
-        botUsername: await this.getBotUsername(),
-      })
+      const body = this.discussionFormatter.formatHubBody(
+        rows,
+        trackedShow.show,
+        {
+          timezone: await this.getSubredditTimezone(trackedShow.subreddit),
+          botUsername: await this.getBotUsername(),
+        },
+      )
       // The show title can occasionally be missing on a freshly-synced tracked
       // record (e.g. a provider detail response that lacked a title) — fall back
       // to the show ID so the hub title never becomes "undefined | ...".
       const rawTitle = trackedShow.show.title?.trim()
       const rawId = trackedShow.show.id
-      const showTitle = rawTitle || (rawId && !rawId.includes('undefined') ? rawId : 'Show')
+      const showTitle =
+        rawTitle || (rawId && !rawId.includes('undefined') ? rawId : 'Show')
       const title = `${showTitle} | Episode Discussion Hub`
       const hash = simpleHash(body)
 
@@ -704,7 +804,11 @@ export class ScheduleService {
 
       const hubPostId = trackedShow.hubPostId
         ? trackedShow.hubPostId
-        : await this.redditPostService.createDiscussionPost(trackedShow.subreddit, title, body)
+        : await this.redditPostService.createDiscussionPost(
+            trackedShow.subreddit,
+            title,
+            body,
+          )
 
       if (trackedShow.hubPostId) {
         await this.redditPostService.editPost(hubPostId, body)
@@ -723,7 +827,7 @@ export class ScheduleService {
     } catch (err) {
       console.error(
         `[Schedule] Hub sync failed for trackedShow=${trackedShow.id}: ` +
-        (err instanceof Error ? err.message : String(err)),
+          (err instanceof Error ? err.message : String(err)),
       )
     }
   }
@@ -734,12 +838,16 @@ export class ScheduleService {
     try {
       await this.redditPostService.setStickyPost(hubPostId)
     } catch (err) {
-      console.error(`[Schedule] Hub stickying failed: ${err instanceof Error ? err.message : String(err)}`)
+      console.error(
+        `[Schedule] Hub stickying failed: ${err instanceof Error ? err.message : String(err)}`,
+      )
     }
     try {
       await this.redditPostService.lockPost(hubPostId)
     } catch (err) {
-      console.error(`[Schedule] Hub locking failed: ${err instanceof Error ? err.message : String(err)}`)
+      console.error(
+        `[Schedule] Hub locking failed: ${err instanceof Error ? err.message : String(err)}`,
+      )
     }
   }
 
@@ -756,14 +864,22 @@ export class ScheduleService {
   /** Persist a TrackedShow back to storage (used after hub fields change). */
   private async saveTrackedShow(trackedShow: TrackedShow): Promise<void> {
     try {
-      await this.storage.set(`tracked:${trackedShow.id}`, JSON.stringify(trackedShow))
+      await this.storage.set(
+        `tracked:${trackedShow.id}`,
+        JSON.stringify(trackedShow),
+      )
     } catch (err) {
-      console.error(`[Schedule] Failed to persist tracked show ${trackedShow.id}:`, err)
+      console.error(
+        `[Schedule] Failed to persist tracked show ${trackedShow.id}:`,
+        err,
+      )
     }
   }
 
   /** Resolve the per-show lead time for a post by loading its TrackedShow. */
-  private async getLeadTimeForPost(post: ScheduledPost): Promise<number | null> {
+  private async getLeadTimeForPost(
+    post: ScheduledPost,
+  ): Promise<number | null> {
     const tracked = await this.loadTrackedShow(post.trackedShowId)
     return tracked?.postLeadTimeMinutes ?? null
   }
@@ -782,7 +898,9 @@ export class ScheduleService {
     try {
       const episodes = await this.episodeRepo.getByShowId(episode.showId)
       const previous = episodes.find(
-        (ep) => ep.seasonNumber === episode.seasonNumber && ep.episodeNumber === episode.episodeNumber - 1,
+        ep =>
+          ep.seasonNumber === episode.seasonNumber &&
+          ep.episodeNumber === episode.episodeNumber - 1,
       )
       if (!previous) return undefined
       const posts = await this.postRepo.getByTrackedShowId(trackedShow.id)
@@ -797,7 +915,9 @@ export class ScheduleService {
   }
 
   /** Load a TrackedShow from storage by id. */
-  private async loadTrackedShow(trackedShowId: string): Promise<TrackedShow | null> {
+  private async loadTrackedShow(
+    trackedShowId: string,
+  ): Promise<TrackedShow | null> {
     try {
       const raw = await this.storage.get(`tracked:${trackedShowId}`)
       if (!raw) return null
@@ -808,7 +928,9 @@ export class ScheduleService {
   }
 
   /** Best-effort: resolve a Show from the episode that owns it. */
-  private async loadShowByEpisode(episode: Episode | null): Promise<Show | null> {
+  private async loadShowByEpisode(
+    episode: Episode | null,
+  ): Promise<Show | null> {
     if (!episode) return null
     try {
       return await this.showRepo.getById(episode.showId)
@@ -845,7 +967,10 @@ export class ScheduleService {
   /** Get a summary of upcoming scheduled posts. */
   async getUpcomingSchedule(limit: number = 20): Promise<ScheduledPost[]> {
     const scheduled = await this.postRepo.getByStatus('scheduled')
-    scheduled.sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime())
+    scheduled.sort(
+      (a, b) =>
+        new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime(),
+    )
     return scheduled.slice(0, limit)
   }
 }

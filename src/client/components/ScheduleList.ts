@@ -23,7 +23,13 @@ export class ScheduleList {
     if (!iso) return ''
     try {
       const d = new Date(iso)
-      return d.toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit'})
+      return d.toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
     } catch {
       return iso
     }
@@ -48,16 +54,25 @@ export class ScheduleList {
 
     // Sort: pending/scheduled first, then by date
     const sorted = [...this.items].sort((a, b) => {
-      const order = {pending: 0, scheduled: 1, posting: 2, posted: 3, retrying: 4, failed: 5}
+      const order = {
+        pending: 0,
+        scheduled: 1,
+        posting: 2,
+        posted: 3,
+        retrying: 4,
+        failed: 5,
+      }
       const sa = order[a.status as keyof typeof order] ?? 9
       const sb = order[b.status as keyof typeof order] ?? 9
       if (sa !== sb) return sa - sb
-      return new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime()
+      return (
+        new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime()
+      )
     })
 
     el.innerHTML = sorted
       .map(
-        (item) => `
+        item => `
       <div class="schedule-item">
         <div class="schedule-main">
           <span class="schedule-title">${this.escapeHtml(item.showTitle)}</span>

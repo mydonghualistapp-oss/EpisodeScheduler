@@ -14,7 +14,8 @@ import type {Show} from '../../shared/models/Show.ts'
 
 export class TitleFormatter {
   /** Default template used when none is configured. */
-  readonly defaultTemplate = '{title} | S{season}E{episode} | Episode Discussion'
+  readonly defaultTemplate =
+    '{title} | S{season}E{episode} | Episode Discussion'
 
   /**
    * Generate a post title from a template string by substituting variables
@@ -50,10 +51,13 @@ export class TitleFormatter {
       network: show.network ?? '',
     }
 
-    return template.replace(/\{(\w+)\}/g, (_match: string, key: string): string => {
-      const val = vars[key]
-      return val !== undefined ? val : _match
-    })
+    return template.replace(
+      /\{(\w+)\}/g,
+      (_match: string, key: string): string => {
+        const val = vars[key]
+        return val !== undefined ? val : _match
+      },
+    )
   }
 
   /**

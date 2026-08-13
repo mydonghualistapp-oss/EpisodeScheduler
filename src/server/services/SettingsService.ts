@@ -2,11 +2,19 @@
  * Service responsible for managing application settings.
  * Stores and retrieves subreddit-specific AppSettings.
  */
-import type {AppSettings} from '../../shared/models/AppSettings.ts'
-import {DEFAULT_POST_LEAD_TIME_MINUTES, DEFAULT_SCHEDULE_CHECK_INTERVAL_MINUTES, MAX_POSTS_PER_TICK} from '../../shared/constants/index.ts'
-import {StorageService} from '../services/storage/StorageService.ts'
 
-const DEFAULTS: Omit<AppSettings, 'id' | 'subreddit' | 'createdAt' | 'updatedAt'> = {
+import {
+  DEFAULT_POST_LEAD_TIME_MINUTES,
+  DEFAULT_SCHEDULE_CHECK_INTERVAL_MINUTES,
+  MAX_POSTS_PER_TICK,
+} from '../../shared/constants/index.ts'
+import type {AppSettings} from '../../shared/models/AppSettings.ts'
+import type {StorageService} from '../services/storage/StorageService.ts'
+
+const DEFAULTS: Omit<
+  AppSettings,
+  'id' | 'subreddit' | 'createdAt' | 'updatedAt'
+> = {
   defaultPostLeadTimeMinutes: DEFAULT_POST_LEAD_TIME_MINUTES,
   maxPostsPerTick: MAX_POSTS_PER_TICK,
   scheduleCheckIntervalMinutes: DEFAULT_SCHEDULE_CHECK_INTERVAL_MINUTES,
@@ -29,7 +37,10 @@ export class SettingsService {
     return this.createDefaults(subreddit)
   }
 
-  async updateSettings(subreddit: string, partial: Partial<AppSettings>): Promise<AppSettings> {
+  async updateSettings(
+    subreddit: string,
+    partial: Partial<AppSettings>,
+  ): Promise<AppSettings> {
     const current = await this.getSettings(subreddit)
     const updated: AppSettings = {...current, ...partial, updatedAt: new Date()}
     await this.storage.set(`settings:${subreddit}`, JSON.stringify(updated))

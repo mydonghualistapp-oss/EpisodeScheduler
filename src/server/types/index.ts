@@ -10,4 +10,8 @@
 export type RouteHandler = (req: unknown, res: unknown) => Promise<void>
 
 /** Middleware function signature. */
-export type MiddlewareFn = (req: unknown, res: unknown, next: () => Promise<void>) => Promise<void>
+export type MiddlewareFn = (
+  req: unknown,
+  res: unknown,
+  next: () => Promise<void>,
+) => Promise<void>

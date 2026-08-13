@@ -8,11 +8,11 @@
  *   3. Cleanup tick (every 2 hours) — archive old posts, remove orphans
  */
 import type {TrackedShow} from '../../shared/models/TrackedShow.ts'
-import {StorageService} from '../services/storage/StorageService.ts'
+import type {RedditPostService} from '../services/reddit/RedditPostService.ts'
 import {ScheduleService} from '../services/schedule/ScheduleService.ts'
-import {SyncWorker} from '../workers/SyncWorker.ts'
+import type {StorageService} from '../services/storage/StorageService.ts'
 import {CleanupWorker} from '../workers/CleanupWorker.ts'
-import {RedditPostService} from '../services/reddit/RedditPostService.ts'
+import {SyncWorker} from '../workers/SyncWorker.ts'
 
 export class SchedulerJob {
   private storage: StorageService
@@ -50,11 +50,11 @@ export class SchedulerJob {
   private async loadTrackedShows(): Promise<TrackedShow[]> {
     const ids = await this.storage.hkeys('tracked:all')
     if (ids.length === 0) return []
-    const raw = await this.storage.mget(ids.map((id) => `tracked:${id}`))
+    const raw = await this.storage.mget(ids.map(id => `tracked:${id}`))
     return raw
       .filter((r): r is string => r !== null)
-      .map((r) => JSON.parse(r) as TrackedShow)
-      .filter((t) => t.isActive !== false)
+      .map(r => JSON.parse(r) as TrackedShow)
+      .filter(t => t.isActive !== false)
   }
 
   /** Run a full provider sync for all tracked shows. */
@@ -72,7 +72,9 @@ export class SchedulerJob {
       this.lastSyncAt = new Date()
       this.lastSyncCount = trackedShows.length
       this.lastSyncError = null
-      console.log(`[Scheduler] Sync complete: ${trackedShows.length} shows refreshed`)
+      console.log(
+        `[Scheduler] Sync complete: ${trackedShows.length} shows refreshed`,
+      )
     } catch (err) {
       this.lastSyncError = err instanceof Error ? err.message : String(err)
       console.error('[Scheduler] Sync failed:', err)
@@ -86,7 +88,8 @@ export class SchedulerJob {
     this.tickInterval = setInterval(async () => {
       try {
         const trackedShows = await this.loadTrackedShows()
-        const result = await this.scheduleService.processScheduleTick(trackedShows)
+        const result =
+          await this.scheduleService.processScheduleTick(trackedShows)
         console.log(
           `[Scheduler] Tick: ${result.discovered} discovered, ${result.scheduled} scheduled, ${result.posted} posted (pid=${process.pid})`,
         )
@@ -118,7 +121,8 @@ export class SchedulerJob {
     // Run initial schedule tick immediately
     try {
       const trackedShows = await this.loadTrackedShows()
-      const initialResult = await this.scheduleService.processScheduleTick(trackedShows)
+      const initialResult =
+        await this.scheduleService.processScheduleTick(trackedShows)
       console.log(
         `[Scheduler] Initial tick: ${initialResult.discovered} discovered, ${initialResult.scheduled} scheduled, ${initialResult.posted} posted (pid=${process.pid})`,
       )

@@ -31,7 +31,7 @@ export class StorageService {
   async mget(keys: string[]): Promise<(string | null)[]> {
     if (keys.length === 0) return []
     const vals = await redis.mGet(keys)
-    return vals.map((v) => v ?? null) as (string | null)[]
+    return vals.map(v => v ?? null) as (string | null)[]
   }
 
   async del(key: string): Promise<void> {
@@ -45,7 +45,9 @@ export class StorageService {
   }
 
   async hget(key: string, field: string): Promise<string | null> {
-    return (redis.hGet(key, field) as Promise<string | undefined>).then((v) => v ?? null)
+    return (redis.hGet(key, field) as Promise<string | undefined>).then(
+      v => v ?? null,
+    )
   }
 
   async hgetall(key: string): Promise<Record<string, string>> {

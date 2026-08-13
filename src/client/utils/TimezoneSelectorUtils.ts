@@ -6,10 +6,19 @@ export class TimezoneSelectorUtils {
   private static cachedZones: string[] | null = null
   private static readonly COMMON_ZONES = [
     'UTC',
-    'America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles',
-    'Europe/London', 'Europe/Paris', 'Europe/Berlin',
-    'Asia/Tokyo', 'Asia/Seoul', 'Asia/Shanghai',
-    'Africa/Nairobi', 'Africa/Kampala', 'Australia/Sydney',
+    'America/New_York',
+    'America/Chicago',
+    'America/Denver',
+    'America/Los_Angeles',
+    'Europe/London',
+    'Europe/Paris',
+    'Europe/Berlin',
+    'Asia/Tokyo',
+    'Asia/Seoul',
+    'Asia/Shanghai',
+    'Africa/Nairobi',
+    'Africa/Kampala',
+    'Australia/Sydney',
   ]
 
   /**
@@ -17,22 +26,27 @@ export class TimezoneSelectorUtils {
    * Uses Intl.supportedValuesOf('timeZone') if available, otherwise falls back to common zones.
    */
   static getAllTimezones(): string[] {
-    if (this.cachedZones) return this.cachedZones
+    if (TimezoneSelectorUtils.cachedZones)
+      return TimezoneSelectorUtils.cachedZones
 
     try {
       // Modern runtime support - provides comprehensive list
-      if (typeof Intl !== 'undefined' && typeof Intl.supportedValuesOf === 'function') {
+      if (
+        typeof Intl !== 'undefined' &&
+        typeof Intl.supportedValuesOf === 'function'
+      ) {
         const zones = Intl.supportedValuesOf('timeZone') as string[]
-        this.cachedZones = this.sortAndFilterTimezones(zones)
-        return this.cachedZones
+        TimezoneSelectorUtils.cachedZones =
+          TimezoneSelectorUtils.sortAndFilterTimezones(zones)
+        return TimezoneSelectorUtils.cachedZones
       }
     } catch {
       // Fallback if Intl.supportedValuesOf is not available
     }
 
     // Fallback: use common zones + known IANA zones
-    this.cachedZones = this.COMMON_ZONES
-    return this.cachedZones
+    TimezoneSelectorUtils.cachedZones = TimezoneSelectorUtils.COMMON_ZONES
+    return TimezoneSelectorUtils.cachedZones
   }
 
   /**
@@ -41,11 +55,22 @@ export class TimezoneSelectorUtils {
   private static sortAndFilterTimezones(zones: string[]): string[] {
     // Filter out known deprecated/legacy zones
     const deprecated = new Set([
-      'US/Eastern', 'US/Central', 'US/Mountain', 'US/Pacific',
-      'US/Alaska', 'US/Hawaii', 'US/Samoa', 'US/Chamorro',
-      'US/Michigan', 'US/Indiana-Starke', 'US/Arizona', 'US/East-Indiana',
+      'US/Eastern',
+      'US/Central',
+      'US/Mountain',
+      'US/Pacific',
+      'US/Alaska',
+      'US/Hawaii',
+      'US/Samoa',
+      'US/Chamorro',
+      'US/Michigan',
+      'US/Indiana-Starke',
+      'US/Arizona',
+      'US/East-Indiana',
       'Europe/Belfast',
-      'Etc/GMT+0', 'Etc/GMT-0', 'Etc/GMT0',
+      'Etc/GMT+0',
+      'Etc/GMT-0',
+      'Etc/GMT0',
     ])
 
     const filtered = zones.filter(z => !deprecated.has(z))
@@ -54,11 +79,11 @@ export class TimezoneSelectorUtils {
     return filtered.sort((a, b) => {
       const [regionA, ...partsA] = a.split('/')
       const [regionB, ...partsB] = b.split('/')
-      
+
       if (regionA! !== regionB!) {
         return regionA!.localeCompare(regionB!)
       }
-      
+
       const cityA = partsA.join('/').replace(/_/g, ' ')
       const cityB = partsB.join('/').replace(/_/g, ' ')
       return cityA.localeCompare(cityB)
@@ -74,10 +99,10 @@ export class TimezoneSelectorUtils {
    */
   static getFriendlyLabel(timezone: string): string {
     if (timezone === 'UTC') return 'UTC'
-    
+
     const parts = timezone.split('/')
     if (parts.length === 1) return timezone.replace(/_/g, ' ')
-    
+
     // Get the last part (city/region name)
     const lastPart = parts[parts.length - 1]
     return lastPart!.replace(/_/g, ' ')
@@ -94,10 +119,10 @@ export class TimezoneSelectorUtils {
         timeZone: timezone,
         timeZoneName: 'longOffset',
       }
-      
+
       const formatter = new Intl.DateTimeFormat('en-US', options)
       const parts = formatter.formatToParts(now)
-      
+
       // Extract offset from timeZoneName part (e.g., "GMT+3" or "GMT+3:00")
       const tzPart = parts.find(p => p.type === 'timeZoneName')
       if (tzPart) {
@@ -106,7 +131,9 @@ export class TimezoneSelectorUtils {
           const offset = match[1]!
           // Ensure format is ±HH:MM
           if (offset.includes(':')) {
-            return offset.startsWith('+') || offset.startsWith('-') ? offset : `+${offset}`
+            return offset.startsWith('+') || offset.startsWith('-')
+              ? offset
+              : `+${offset}`
           }
           // Convert ±HH to ±HH:00
           const sign = offset.startsWith('-') ? '-' : '+'
@@ -114,17 +141,17 @@ export class TimezoneSelectorUtils {
           return `${sign}${hours.padStart(2, '0')}:00`
         }
       }
-      
+
       // Fallback: calculate from getTimezoneOffset
-      const utcDate = new Date(now.toLocaleString('en-US', { timeZone: 'UTC' }))
-      const tzDate = new Date(now.toLocaleString('en-US', { timeZone: timezone }))
+      const utcDate = new Date(now.toLocaleString('en-US', {timeZone: 'UTC'}))
+      const tzDate = new Date(now.toLocaleString('en-US', {timeZone: timezone}))
       const offsetMinutes = (tzDate.getTime() - utcDate.getTime()) / 60_000
-      
+
       const sign = offsetMinutes >= 0 ? '+' : '-'
       const absMinutes = Math.abs(offsetMinutes)
       const hours = Math.floor(absMinutes / 60)
       const minutes = absMinutes % 60
-      
+
       return `${sign}${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}`
     } catch {
       return '+00:00'
@@ -135,6 +162,6 @@ export class TimezoneSelectorUtils {
    * Clear the cached timezone list (useful for testing).
    */
   static clearCache(): void {
-    this.cachedZones = null
+    TimezoneSelectorUtils.cachedZones = null
   }
 }

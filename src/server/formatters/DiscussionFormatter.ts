@@ -3,15 +3,13 @@
  * Generates Reddit markdown with episode info, show details, and discussion prompts.
  * Uses MarkdownFormatter for low-level rendering and dateUtils for timezone-aware dates.
  */
+
+import type {EpisodeWithStatus} from '../../shared/api.ts'
 import type {Episode} from '../../shared/models/Episode.ts'
 import type {Show} from '../../shared/models/Show.ts'
-import type {EpisodeWithStatus} from '../../shared/api.ts'
-import {MarkdownFormatter} from './MarkdownFormatter.ts'
 import {formatDateInTimezone, formatTimeInTimezone} from '../utils/dateUtils.ts'
 
 export class DiscussionFormatter {
-  private md = new MarkdownFormatter()
-
   /**
    * Generate the full Reddit markdown body for an episode discussion post.
    *
@@ -55,10 +53,19 @@ export class DiscussionFormatter {
     // Prefer the precise UTC instant for BOTH date and time so they stay
     // consistent and render correctly in the broadcast timezone.
     if (episode.airDate) {
-      const dateStr = formatDateInTimezone(episode.airDateTimeUtc ?? episode.airDate, displayTimeZone)
-      const timeStr = episode.airTime || episode.airDateTimeUtc
-        ? formatTimeInTimezone(episode.airDate, episode.airTime, displayTimeZone, episode.airDateTimeUtc)
-        : ''
+      const dateStr = formatDateInTimezone(
+        episode.airDateTimeUtc ?? episode.airDate,
+        displayTimeZone,
+      )
+      const timeStr =
+        episode.airTime || episode.airDateTimeUtc
+          ? formatTimeInTimezone(
+              episode.airDate,
+              episode.airTime,
+              displayTimeZone,
+              episode.airDateTimeUtc,
+            )
+          : ''
       const timePart = timeStr ? ` at ${timeStr}` : ''
       sections.push(`**Airdate:** ${dateStr}${timePart}`, '')
     }
@@ -82,19 +89,28 @@ export class DiscussionFormatter {
     // — deduped by URL so the same platform never appears twice.
     const watchLinks: {label: string; url: string}[] = []
     const seenUrls = new Set<string>()
-    for (const l of [...(show.streamingLinks ?? []), ...(show.externalLinks ?? [])]) {
+    for (const l of [
+      ...(show.streamingLinks ?? []),
+      ...(show.externalLinks ?? []),
+    ]) {
       if (!l?.url || seenUrls.has(l.url)) continue
       seenUrls.add(l.url)
       watchLinks.push(l)
     }
     if (watchLinks.length > 0) {
-      const links = watchLinks.slice(0, 6).map((l) => `[${l.label}](${l.url})`).join(' · ')
+      const links = watchLinks
+        .slice(0, 6)
+        .map(l => `[${l.label}](${l.url})`)
+        .join(' · ')
       sections.push(`**Watch:** ${links}`, '')
     }
 
     // Synopsis — inline bold label matching Airdate/Network style
     if (episode.summary || show.summary) {
-      sections.push(`**Synopsis:** ${episode.summary || show.summary || ''}`, '')
+      sections.push(
+        `**Synopsis:** ${episode.summary || show.summary || ''}`,
+        '',
+      )
     }
 
     // Episode Discussion Hub — the label itself is the clickable link
@@ -144,27 +160,47 @@ export class DiscussionFormatter {
     const timeZone = opts.timezone ?? 'UTC'
     const displayTimeZone = show.timezone ?? timeZone
 
-    const rows = episodes.map((ep) => {
-      const airDateStr = ep.airDate
-        ? formatDateInTimezone(ep.airDateTimeUtc ?? ep.airDate, displayTimeZone)
-        : 'TBA'
-      let statusCell: string
+    const rows = episodes
+      .map(ep => {
+        const airDateStr = ep.airDate
+          ? formatDateInTimezone(
+              ep.airDateTimeUtc ?? ep.airDate,
+              displayTimeZone,
+            )
+          : 'TBA'
+        let statusCell: string
 
-      if (ep.redditPostId) {
-        const cleanId = ep.redditPostId.startsWith('t3_') ? ep.redditPostId.slice(3) : ep.redditPostId
-        statusCell = `✅ [Thread](https://reddit.com/comments/${cleanId})`
-      } else if (ep.isAired) {
-        // Aired but no thread — either backfill was off, or it's still pending creation
-        statusCell = ep.postStatus === 'cancelled' ? '⏳ Not covered' : '🕐 Pending'
-      } else {
-        const timeStr = ep.airTime || ep.airDateTimeUtc
-          ? formatTimeInTimezone(ep.airDate, ep.airTime, displayTimeZone, ep.airDateTimeUtc)
-          : ''
-        statusCell = `🕐 Scheduled${timeStr ? ` — ${timeStr}` : ''}`
-      }
+        if (ep.redditPostId) {
+          const cleanId = ep.redditPostId.startsWith('t3_')
+            ? ep.redditPostId.slice(3)
+            : ep.redditPostId
+          statusCell = `✅ [Thread](https://reddit.com/comments/${cleanId})`
+        } else if (ep.isAired) {
+          // Aired but no thread — "Not covered" when nothing was ever queued
+          // (backfill off / cancelled / no post record), "Pending" when a post
+          // is queued but hasn't gone live yet.
+          const queued =
+            ep.postStatus === 'pending' ||
+            ep.postStatus === 'scheduled' ||
+            ep.postStatus === 'posting' ||
+            ep.postStatus === 'retrying'
+          statusCell = queued ? '🕐 Pending' : '⏳ Not covered'
+        } else {
+          const timeStr =
+            ep.airTime || ep.airDateTimeUtc
+              ? formatTimeInTimezone(
+                  ep.airDate,
+                  ep.airTime,
+                  displayTimeZone,
+                  ep.airDateTimeUtc,
+                )
+              : ''
+          statusCell = `🕐 Scheduled${timeStr ? ` — ${timeStr}` : ''}`
+        }
 
-      return `| ${ep.episodeNumber} | ${ep.title} | ${airDateStr} | ${statusCell} |`
-    }).join('\n')
+        return `| ${ep.episodeNumber} | ${ep.title} | ${airDateStr} | ${statusCell} |`
+      })
+      .join('\n')
 
     return [
       `All episode discussion threads for **${show.title}** in one place. Click an episode to jump to its thread.`,
@@ -189,21 +225,5 @@ export class DiscussionFormatter {
       '',
       `*Hub maintained by u/${opts.botUsername} via [Episode Scheduler](https://developers.reddit.com/apps/episodescheduler)*`,
     ].join('\n')
-  }
-
-  /**
-   * Format a readable date string (legacy — prefers timezone-aware version above).
-   */
-  private formatDate(iso: string): string {
-    try {
-      return new Date(iso).toLocaleDateString('en-US', {
-        weekday: 'long',
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-      })
-    } catch {
-      return iso
-    }
   }
 }

@@ -2,13 +2,21 @@
  * Main entry point for the Episode Scheduler WebView app.
  * Handles landing page, expanded mode, and mounts components.
  */
-import {DashboardPage, SearchPage, PostSettingsPage, CountdownPage, TemplatesPage, GeneralSettingsPage} from './pages/index.ts'
+
 import {
   addWebViewModeListener,
   context,
   getWebViewMode,
   requestExpandedMode,
 } from '@devvit/web/client'
+import {
+  CountdownPage,
+  DashboardPage,
+  GeneralSettingsPage,
+  PostSettingsPage,
+  SearchPage,
+  TemplatesPage,
+} from './pages/index.ts'
 
 const OPENED_KEY = 'ep-dash-open'
 const isMobile = context.client != null
@@ -37,9 +45,13 @@ function installModeListener(): void {
   addWebViewModeListener((mode: 'inline' | 'expanded') => {
     if (mode === 'inline') {
       // Returned from fullscreen - reset to landing page
-      try { localStorage.removeItem(OPENED_KEY) } catch { }
+      try {
+        localStorage.removeItem(OPENED_KEY)
+      } catch {}
       document.getElementById('landing-page')?.style.setProperty('display', '')
-      document.getElementById('app-layout-wrapper')?.style.setProperty('display', 'none')
+      document
+        .getElementById('app-layout-wrapper')
+        ?.style.setProperty('display', 'none')
     }
   })
 }
@@ -61,9 +73,11 @@ function init(): void {
 
   // Expand button - DON'T show dashboard in inline webview
   // The expanded webview will skip the landing and show dashboard
-  document.getElementById('btn-open-dashboard')?.addEventListener('click', (e) => {
-    expandView(e)
-  })
+  document
+    .getElementById('btn-open-dashboard')
+    ?.addEventListener('click', e => {
+      expandView(e)
+    })
 
   // Initialize page containers
   const dashboardEl = document.getElementById('page-dashboard')!
@@ -75,8 +89,12 @@ function init(): void {
 
   // If this is an expanded webview, skip the landing page
   if (skipLanding) {
-    document.getElementById('landing-page')?.style.setProperty('display', 'none')
-    document.getElementById('app-layout-wrapper')?.style.setProperty('display', '')
+    document
+      .getElementById('landing-page')
+      ?.style.setProperty('display', 'none')
+    document
+      .getElementById('app-layout-wrapper')
+      ?.style.setProperty('display', '')
   }
 
   // Mount pages
@@ -88,12 +106,16 @@ function init(): void {
   new GeneralSettingsPage(settingsEl)
 
   // Sidebar navigation
-  document.querySelectorAll('.sidebar-item').forEach((item) => {
+  document.querySelectorAll('.sidebar-item').forEach(item => {
     item.addEventListener('click', () => {
       const page = (item as HTMLElement).dataset.page!
-      document.querySelectorAll('.sidebar-item').forEach((t) => t.classList.remove('active'))
+      document.querySelectorAll('.sidebar-item').forEach(t => {
+        t.classList.remove('active')
+      })
       item.classList.add('active')
-      document.querySelectorAll('.page').forEach((p) => p.classList.remove('active'))
+      document.querySelectorAll('.page').forEach(p => {
+        p.classList.remove('active')
+      })
       const target = document.getElementById(`page-${page}`)
       if (target) target.classList.add('active')
     })

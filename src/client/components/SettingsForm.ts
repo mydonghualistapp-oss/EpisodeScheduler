@@ -5,7 +5,10 @@
  */
 import type {ApiClient} from '../services/apiClient.ts'
 
-function showToast(message: string, type: 'success' | 'error' = 'success'): void {
+function showToast(
+  message: string,
+  _type: 'success' | 'error' = 'success',
+): void {
   const container = document.getElementById('toast-container')
   if (!container) return
   const toast = document.createElement('div')
@@ -22,7 +25,8 @@ const previewEpisode = {
   title: 'A Quiet Life',
   airDate: '2026-08-28',
   airTime: '12:00',
-  summary: 'Jason Dessen wakes in a world that is not his own and must find his way back to the family he loves.',
+  summary:
+    'Jason Dessen wakes in a world that is not his own and must find his way back to the family he loves.',
   runtime: 54,
 }
 
@@ -32,7 +36,8 @@ const previewShow = {
   year: 2024,
   network: 'Apple TV',
   genres: ['Sci-Fi', 'Thriller', 'Drama'],
-  summary: 'A physicist is pulled into a multiverse of parallel realities where he must fight to get back to the family he left behind.',
+  summary:
+    'A physicist is pulled into a multiverse of parallel realities where he must fight to get back to the family he left behind.',
 }
 
 function formatTitle(template: string): string {
@@ -53,7 +58,10 @@ function formatDiscussionBody(): string {
   const s = previewShow
   const e = previewEpisode
   const dateStr = new Date(e.airDate).toLocaleDateString('en-US', {
-    weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
   })
 
   return [
@@ -112,7 +120,11 @@ export class SettingsForm {
   private titlePreviewEl: HTMLElement | null = null
   private bodyPreviewEl: HTMLElement | null = null
 
-  constructor(container: HTMLElement, apiClient: ApiClient, section: SettingsSection = 'api') {
+  constructor(
+    container: HTMLElement,
+    apiClient: ApiClient,
+    section: SettingsSection = 'api',
+  ) {
     this.container = container
     this.apiClient = apiClient
     this.section = section
@@ -120,24 +132,15 @@ export class SettingsForm {
   }
 
   private updatePreview(): void {
-    const template = this.templateInput?.value ?? '[Episode Discussion] {title} S{season}E{episode}'
+    const template =
+      this.templateInput?.value ??
+      '[Episode Discussion] {title} S{season}E{episode}'
     if (this.titlePreviewEl) {
       this.titlePreviewEl.textContent = formatTitle(template)
     }
     if (this.bodyPreviewEl) {
       this.bodyPreviewEl.textContent = formatDiscussionBody()
     }
-  }
-
-  private toggleSection(header: HTMLElement): void {
-    const section = header.closest('.settings-section')
-    if (!section) return
-    const body = section.querySelector('.section-body') as HTMLElement
-    const arrow = header.querySelector('.section-arrow') as HTMLElement
-    if (!body || !arrow) return
-    const isOpen = body.style.display !== 'none'
-    body.style.display = isOpen ? 'none' : ''
-    arrow.textContent = isOpen ? '▸' : '▾'
   }
 
   private renderSectionContent(): string {
@@ -231,7 +234,10 @@ export class SettingsForm {
 
     const settings: Record<string, unknown> = {
       postLeadTimeMinutes: parseInt(this.leadTimeInput?.value ?? '60', 10),
-      defaultFlairs: (this.flairsInput?.value ?? '').split(',').map((s) => s.trim()).filter(Boolean),
+      defaultFlairs: (this.flairsInput?.value ?? '')
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean),
       defaultTitleTemplate: this.templateInput?.value ?? '',
     }
 
@@ -239,7 +245,10 @@ export class SettingsForm {
       await this.apiClient.saveSettings(settings)
       showToast('Settings saved successfully!', 'success')
     } catch (err) {
-      showToast(`Error saving: ${err instanceof Error ? err.message : 'Unknown error'}`, 'error')
+      showToast(
+        `Error saving: ${err instanceof Error ? err.message : 'Unknown error'}`,
+        'error',
+      )
     } finally {
       this.saveBtn.disabled = false
       this.saveBtn.textContent = 'Save Settings'

@@ -13,7 +13,7 @@
  *   - AnimeSchedule for anime/donghua
  *   - Results from both paths are merged and deduped by normalized title.
  */
-import {ProviderRegistry} from '../providers/ProviderRegistry.ts'
+import type {ProviderRegistry} from '../providers/ProviderRegistry.ts'
 import type {ProviderSearchResult} from '../providers/types.ts'
 
 const MIN_RELEVANCE = 0.25
@@ -33,7 +33,9 @@ function normalize(text: string): string {
  *  — "The Rookie" should match "Rookie" but "The" alone won't because it's
  *  too short to be a useful standalone query). */
 function words(text: string): string[] {
-  return normalize(text).split(' ').filter((w) => w.length > 0)
+  return normalize(text)
+    .split(' ')
+    .filter(w => w.length > 0)
 }
 
 /**
@@ -65,17 +67,17 @@ function scoreTitleRelevance(query: string, title: string): number {
   const tWords = words(title)
 
   // Tier 3: all query words as whole words in title
-  if (qWords.length > 0 && qWords.every((qw) => tWords.includes(qw))) {
+  if (qWords.length > 0 && qWords.every(qw => tWords.includes(qw))) {
     return 0.8
   }
 
   // Tier 4: all query words appear as substrings
-  if (qWords.length > 0 && qWords.every((qw) => t.includes(qw))) {
+  if (qWords.length > 0 && qWords.every(qw => t.includes(qw))) {
     return 0.6
   }
 
   // Tier 5: at least half the query words appear
-  const matchCount = qWords.filter((qw) => t.includes(qw)).length
+  const matchCount = qWords.filter(qw => t.includes(qw)).length
   const ratio = matchCount / qWords.length
   if (ratio >= 0.5) return 0.4
 
@@ -113,28 +115,70 @@ export class SearchService {
       tvmaze
         ? tvmaze
             .searchShows(query)
-            .then((results): {results: ProviderSearchResult[]; succeeded: number; failed: number} => {
-              console.log(`[SearchService] TVMaze returned ${results.length} results for "${query}"`)
-              return {results, succeeded: 1, failed: 0}
+            .then(
+              (
+                results,
+              ): {
+                results: ProviderSearchResult[]
+                succeeded: number
+                failed: number
+              } => {
+                console.log(
+                  `[SearchService] TVMaze returned ${results.length} results for "${query}"`,
+                )
+                return {results, succeeded: 1, failed: 0}
+              },
+            )
+            .catch(err => {
+              console.error(
+                `[SearchService] TVMaze search failed for "${query}":`,
+                err instanceof Error ? err.message : err,
+              )
+              return {
+                results: [] as ProviderSearchResult[],
+                succeeded: 0,
+                failed: 1,
+              }
             })
-            .catch((err) => {
-              console.error(`[SearchService] TVMaze search failed for "${query}":`, err instanceof Error ? err.message : err)
-              return {results: [] as ProviderSearchResult[], succeeded: 0, failed: 1}
-            })
-        : Promise.resolve({results: [] as ProviderSearchResult[], succeeded: 0, failed: 0}),
+        : Promise.resolve({
+            results: [] as ProviderSearchResult[],
+            succeeded: 0,
+            failed: 0,
+          }),
       this.registry.searchWithFallback('SIMKL', 'AnimeSchedule', query),
       anilist
         ? anilist
             .searchShows(query)
-            .then((results): {results: ProviderSearchResult[]; succeeded: number; failed: number} => {
-              console.log(`[SearchService] AniList returned ${results.length} results for "${query}"`)
-              return {results, succeeded: 1, failed: 0}
+            .then(
+              (
+                results,
+              ): {
+                results: ProviderSearchResult[]
+                succeeded: number
+                failed: number
+              } => {
+                console.log(
+                  `[SearchService] AniList returned ${results.length} results for "${query}"`,
+                )
+                return {results, succeeded: 1, failed: 0}
+              },
+            )
+            .catch(err => {
+              console.error(
+                `[SearchService] AniList search failed for "${query}":`,
+                err instanceof Error ? err.message : err,
+              )
+              return {
+                results: [] as ProviderSearchResult[],
+                succeeded: 0,
+                failed: 1,
+              }
             })
-            .catch((err) => {
-              console.error(`[SearchService] AniList search failed for "${query}":`, err instanceof Error ? err.message : err)
-              return {results: [] as ProviderSearchResult[], succeeded: 0, failed: 1}
-            })
-        : Promise.resolve({results: [] as ProviderSearchResult[], succeeded: 0, failed: 0}),
+        : Promise.resolve({
+            results: [] as ProviderSearchResult[],
+            succeeded: 0,
+            failed: 0,
+          }),
     ])
 
     console.log(
@@ -142,21 +186,30 @@ export class SearchService {
     )
 
     // Score every result by text relevance to the query, not just provider confidence.
-    const scored = [...tvmazeResult.results, ...animeResult.results, ...anilistResult.results].map((r) => ({
+    const scored = [
+      ...tvmazeResult.results,
+      ...animeResult.results,
+      ...anilistResult.results,
+    ].map(r => ({
       result: r,
       textScore: scoreTitleRelevance(query, r.show.title),
     }))
 
     // Log scoring for debug
     if (scored.length > 0) {
-      const sample = scored.slice(0, 5).map((s) => `"${s.result.show.title}"=${s.textScore}`).join(', ')
+      const sample = scored
+        .slice(0, 5)
+        .map(s => `"${s.result.show.title}"=${s.textScore}`)
+        .join(', ')
       console.log(`[SearchService] Text scores: ${sample}`)
     }
 
     // Drop results below the minimum relevance threshold
-    const relevant = scored.filter((s) => s.textScore >= MIN_RELEVANCE)
+    const relevant = scored.filter(s => s.textScore >= MIN_RELEVANCE)
     if (relevant.length < scored.length) {
-      console.log(`[SearchService] Relevance filter: ${scored.length} → ${relevant.length} (threshold ${MIN_RELEVANCE})`)
+      console.log(
+        `[SearchService] Relevance filter: ${scored.length} → ${relevant.length} (threshold ${MIN_RELEVANCE})`,
+      )
     }
 
     // Rank: primary = text relevance (desc), secondary = provider confidence (desc)
@@ -170,13 +223,15 @@ export class SearchService {
     // the ended one is removed and the active one survives dedup.
     // Matches provider-specific status wording: TVMaze ("Ended", "Canceled",
     // "Finished"), SIMKL ("ended", "canceled", "completed"), etc.
-    const active = relevant.filter((s) => {
+    const active = relevant.filter(s => {
       const st = s.result.show.status?.toLowerCase().trim()
       if (!st) return true // unknown status → keep
       return !/ended|finish|cancel|completed/.test(st)
     })
     if (active.length < relevant.length) {
-      console.log(`[SearchService] Status filter: ${relevant.length} → ${active.length} (removed ended/cancelled)`)
+      console.log(
+        `[SearchService] Status filter: ${relevant.length} → ${active.length} (removed ended/cancelled)`,
+      )
     }
 
     // Deduplicate by normalized title (keep highest-scoring)
@@ -202,11 +257,20 @@ export class SearchService {
     }
 
     return {
-      shows: merged.map((r) => r.show),
+      shows: merged.map(r => r.show),
       providerStatus: {
-        total: (tvmaze ? 1 : 0) + animeResult.providerStatus.total + (anilist ? 1 : 0),
-        succeeded: tvmazeResult.succeeded + animeResult.providerStatus.succeeded + anilistResult.succeeded,
-        failed: tvmazeResult.failed + animeResult.providerStatus.failed + anilistResult.failed,
+        total:
+          (tvmaze ? 1 : 0) +
+          animeResult.providerStatus.total +
+          (anilist ? 1 : 0),
+        succeeded:
+          tvmazeResult.succeeded +
+          animeResult.providerStatus.succeeded +
+          anilistResult.succeeded,
+        failed:
+          tvmazeResult.failed +
+          animeResult.providerStatus.failed +
+          anilistResult.failed,
       },
     }
   }

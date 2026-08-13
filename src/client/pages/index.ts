@@ -2,19 +2,23 @@
  * Page-level components for the application.
  * Each page composes multiple components into a full view.
  */
-import {TEST_SUBREDDIT} from '../../shared/api.ts'
+
 import type {SearchShowsResult} from '../../shared/api.ts'
-import {ShowSearch} from '../components/ShowSearch.ts'
+import {TEST_SUBREDDIT} from '../../shared/api.ts'
+import {detectSeasonFromTitle} from '../../shared/utils/seasonDetection.ts'
+import {
+  EditPostDialog,
+  renderRedditMarkdown,
+} from '../components/EditPostDialog.ts'
+import {openEpisodeActionsSheet} from '../components/EpisodeActionsSheet.ts'
 import {EpisodeDashboard} from '../components/EpisodeDashboard.ts'
+import {Icons} from '../components/Icons.ts'
+import {ShowSearch} from '../components/ShowSearch.ts'
+import type {TrackConfig} from '../components/TrackConfigDialog.ts'
+import {TrackConfigDialog} from '../components/TrackConfigDialog.ts'
 import {useApiClient} from '../hooks/useApiClient.ts'
 import type {ApiClient} from '../services/apiClient.ts'
-import {Icons} from '../components/Icons.ts'
 import {navigateToRedditPost, navigateToUrl} from '../utils/navigation.ts'
-import {detectSeasonFromTitle} from '../../shared/utils/seasonDetection.ts'
-import {openEpisodeActionsSheet} from '../components/EpisodeActionsSheet.ts'
-import {EditPostDialog, renderRedditMarkdown} from '../components/EditPostDialog.ts'
-import {TrackConfigDialog} from '../components/TrackConfigDialog.ts'
-import type {TrackConfig} from '../components/TrackConfigDialog.ts'
 import {TimezoneSelectorUtils} from '../utils/TimezoneSelectorUtils.ts'
 
 export class DashboardPage {
@@ -28,8 +32,8 @@ export class DashboardPage {
     this.render()
 
     document.addEventListener('dashboard-refresh', () => {
-      this.episodeDashboard?.load()
-      this.loadSummary()
+      void this.episodeDashboard?.load()
+      void this.loadSummary()
     })
   }
 
@@ -57,28 +61,42 @@ export class DashboardPage {
       </div>
     `
 
-    const searchSection = this.container.querySelector('.dashboard-search-section') as HTMLElement
+    const searchSection = this.container.querySelector(
+      '.dashboard-search-section',
+    ) as HTMLElement
     this.showSearch = new ShowSearch(searchSection, this.apiClient)
     this.showSearch.onSelect(() => {
       document.dispatchEvent(new CustomEvent('dashboard-refresh'))
     })
 
-    const dashSection = this.container.querySelector('.episode-dashboard-section') as HTMLElement
-    this.episodeDashboard = new EpisodeDashboard(dashSection, this.apiClient, (trackedId, title) => {
-      document.querySelectorAll('.sidebar-item').forEach((item) => item.classList.remove('active'))
-      document.querySelectorAll('.page').forEach((p) => p.classList.remove('active'))
-      const detailPage = document.getElementById('page-shows') as HTMLElement
-      if (detailPage) {
-        detailPage.classList.add('active')
-        if (!detailPage.dataset.mounted) {
-          detailPage.dataset.mounted = '1'
-          new ShowDetailPage(detailPage, this.apiClient)
+    const dashSection = this.container.querySelector(
+      '.episode-dashboard-section',
+    ) as HTMLElement
+    this.episodeDashboard = new EpisodeDashboard(
+      dashSection,
+      this.apiClient,
+      (trackedId, title) => {
+        document.querySelectorAll('.sidebar-item').forEach(item => {
+          item.classList.remove('active')
+        })
+        document.querySelectorAll('.page').forEach(p => {
+          p.classList.remove('active')
+        })
+        const detailPage = document.getElementById('page-shows') as HTMLElement
+        if (detailPage) {
+          detailPage.classList.add('active')
+          if (!detailPage.dataset.mounted) {
+            detailPage.dataset.mounted = '1'
+            new ShowDetailPage(detailPage, this.apiClient)
+          }
+          detailPage.dispatchEvent(
+            new CustomEvent('show-detail', {detail: {trackedId, title}}),
+          )
         }
-        detailPage.dispatchEvent(new CustomEvent('show-detail', {detail: {trackedId, title}}))
-      }
-    })
+      },
+    )
 
-    this.loadSummary()
+    void this.loadSummary()
   }
 
   private setVal(id: string, val: string): void {
@@ -89,7 +107,10 @@ export class DashboardPage {
   private async loadSummary(): Promise<void> {
     const data = await this.apiClient.getDashboardSummary()
     if (!data) return
-    this.setVal('val-upcoming', String(data.upcomingCount ?? data.upcoming.length))
+    this.setVal(
+      'val-upcoming',
+      String(data.upcomingCount ?? data.upcoming.length),
+    )
     this.setVal('val-published', String(data.publishedCount))
     this.setVal('val-failed', String(data.failedCount))
     this.setVal('val-shows', String(data.trackedShowsCount))
@@ -110,7 +131,7 @@ export class ShowDetailPage {
     this.apiClient = apiClient
     this.render()
     this.container.addEventListener('show-detail', ((e: CustomEvent) => {
-      this.loadShow(e.detail.trackedId, e.detail.title)
+      void this.loadShow(e.detail.trackedId, e.detail.title)
     }) as EventListener)
   }
 
@@ -141,55 +162,79 @@ export class ShowDetailPage {
     this.gridEl = this.container.querySelector('.episode-grid-container')
     this.actionsEl = this.container.querySelector('#show-actions')
 
-    this.container.querySelector('#btn-back-shows')?.addEventListener('click', () => this.goBack())
-    this.container.querySelector('#btn-untrack-show')?.addEventListener('click', () => this.showUntrackConfirm())
-    this.container.querySelector('#btn-sync-now')?.addEventListener('click', () => this.syncNow())
-    this.container.querySelector('#btn-clear-failed')?.addEventListener('click', () => this.clearFailed())
-    this.container.querySelector('#btn-reset-episodes')?.addEventListener('click', () => this.resetEpisodes())
-    this.container.querySelector('#btn-edit-settings')?.addEventListener('click', async () => {
-      if (!this.currentTrackedId) return
-      const settings = await this.apiClient.getTrackedShowSettings(this.currentTrackedId)
-      if (!settings) return
-      const dialog = new TrackConfigDialog(
-        settings.show as SearchShowsResult,
-        settings.season,
-        async (config: TrackConfig) => {
-          const ok = await this.apiClient.updateTrackedShow(this.currentTrackedId!, {
-            titleTemplate: config.titleTemplate,
-            postLeadTimeMinutes: config.postLeadTimeMinutes,
-            stickyPost: config.stickyPost,
-            contestMode: config.contestMode,
-            lockAfterDays: config.lockAfterDays,
-            backfillAiredEpisodes: config.backfillAiredEpisodes,
-            titleSeason: config.titleSeason ?? null,
-          })
-          if (ok) {
-            document.dispatchEvent(new CustomEvent('dashboard-refresh'))
-            this.loadShow(this.currentTrackedId!, this.titleEl?.textContent ?? '')
-          }
-        },
-        () => {},
-        undefined,
-        undefined,
-        {
-          titleTemplate: settings.titleTemplate,
-          postLeadTimeMinutes: settings.postLeadTimeMinutes,
-          stickyPost: settings.stickyPost,
-          contestMode: settings.contestMode,
-          lockAfterDays: settings.lockAfterDays,
-          backfillAiredEpisodes: settings.backfillAiredEpisodes,
-          titleSeason: settings.titleSeason,
-        },
-      )
-      dialog.open()
-    })
+    this.container
+      .querySelector('#btn-back-shows')
+      ?.addEventListener('click', () => this.goBack())
+    this.container
+      .querySelector('#btn-untrack-show')
+      ?.addEventListener('click', () => this.showUntrackConfirm())
+    this.container
+      .querySelector('#btn-sync-now')
+      ?.addEventListener('click', () => this.syncNow())
+    this.container
+      .querySelector('#btn-clear-failed')
+      ?.addEventListener('click', () => this.clearFailed())
+    this.container
+      .querySelector('#btn-reset-episodes')
+      ?.addEventListener('click', () => this.resetEpisodes())
+    this.container
+      .querySelector('#btn-edit-settings')
+      ?.addEventListener('click', async () => {
+        if (!this.currentTrackedId) return
+        const settings = await this.apiClient.getTrackedShowSettings(
+          this.currentTrackedId,
+        )
+        if (!settings) return
+        const dialog = new TrackConfigDialog(
+          settings.show as SearchShowsResult,
+          settings.season,
+          async (config: TrackConfig) => {
+            const ok = await this.apiClient.updateTrackedShow(
+              this.currentTrackedId!,
+              {
+                titleTemplate: config.titleTemplate,
+                postLeadTimeMinutes: config.postLeadTimeMinutes,
+                stickyPost: config.stickyPost,
+                contestMode: config.contestMode,
+                lockAfterDays: config.lockAfterDays,
+                backfillAiredEpisodes: config.backfillAiredEpisodes,
+                titleSeason: config.titleSeason ?? null,
+              },
+            )
+            if (ok) {
+              document.dispatchEvent(new CustomEvent('dashboard-refresh'))
+              void this.loadShow(
+                this.currentTrackedId!,
+                this.titleEl?.textContent ?? '',
+              )
+            }
+          },
+          () => {},
+          undefined,
+          undefined,
+          {
+            titleTemplate: settings.titleTemplate,
+            postLeadTimeMinutes: settings.postLeadTimeMinutes,
+            stickyPost: settings.stickyPost,
+            contestMode: settings.contestMode,
+            lockAfterDays: settings.lockAfterDays,
+            backfillAiredEpisodes: settings.backfillAiredEpisodes,
+            titleSeason: settings.titleSeason,
+          },
+        )
+        dialog.open()
+      })
   }
 
   private goBack(): void {
-    document.querySelectorAll('.sidebar-item').forEach((item) => item.classList.remove('active'))
+    document.querySelectorAll('.sidebar-item').forEach(item => {
+      item.classList.remove('active')
+    })
     const dashItem = document.querySelector('[data-page="dashboard"]')
     if (dashItem) dashItem.classList.add('active')
-    document.querySelectorAll('.page').forEach((p) => p.classList.remove('active'))
+    document.querySelectorAll('.page').forEach(p => {
+      p.classList.remove('active')
+    })
     const dashPage = document.getElementById('page-dashboard')
     if (dashPage) dashPage.classList.add('active')
   }
@@ -200,57 +245,120 @@ export class ShowDetailPage {
     const overlay = document.createElement('div')
     overlay.className = 'track-dialog-overlay'
     Object.assign(overlay.style, {
-      position: 'fixed', top: '0', right: '0', bottom: '0', left: '0',
-      width: '100vw', height: '100vh',
+      position: 'fixed',
+      top: '0',
+      right: '0',
+      bottom: '0',
+      left: '0',
+      width: '100vw',
+      height: '100vh',
       background: 'rgba(0, 0, 0, 0.55)',
-      display: 'flex', alignItems: 'center', justifyContent: 'center',
-      zIndex: '100000', padding: '20px',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      zIndex: '100000',
+      padding: '20px',
     })
     overlay.innerHTML = `<div class="track-dialog" style="max-width:420px;"><div class="track-dialog-header"><h3>Untrack ${this.esc(title)}?</h3></div><div class="track-dialog-body"><p style="color:var(--text-secondary);font-size:14px;margin-bottom:16px;">This will stop scheduling future episode discussions and remove all episode data.</p><div class="track-dialog-footer" style="border-top:none;padding:0;gap:8px;"><button class="btn" id="confirm-cancel" style="flex:1;">Cancel</button><button class="btn btn-danger" id="confirm-untrack" style="flex:1;">Untrack</button></div></div></div>`
     document.documentElement.appendChild(overlay)
     const closeDialog = () => overlay.remove()
-    overlay.querySelector('#confirm-cancel')?.addEventListener('click', closeDialog)
-    overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) closeDialog() })
-    document.addEventListener('keydown', function onKey(e: KeyboardEvent) { if (e.key === 'Escape') { closeDialog(); document.removeEventListener('keydown', onKey) } })
-    overlay.querySelector('#confirm-untrack')?.addEventListener('click', async () => {
-      closeDialog()
-      if (!this.currentTrackedId) return
-      const subreddit = await this.apiClient.getCurrentSubreddit() || ''
-      const ok = await this.apiClient.untrackShow(this.currentTrackedId, subreddit)
-      if (ok) { document.dispatchEvent(new CustomEvent('dashboard-refresh')); this.goBack() }
+    overlay
+      .querySelector('#confirm-cancel')
+      ?.addEventListener('click', closeDialog)
+    overlay.addEventListener('mousedown', e => {
+      if (e.target === overlay) closeDialog()
     })
+    document.addEventListener('keydown', function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        closeDialog()
+        document.removeEventListener('keydown', onKey)
+      }
+    })
+    overlay
+      .querySelector('#confirm-untrack')
+      ?.addEventListener('click', async () => {
+        closeDialog()
+        if (!this.currentTrackedId) return
+        const subreddit = (await this.apiClient.getCurrentSubreddit()) || ''
+        const ok = await this.apiClient.untrackShow(
+          this.currentTrackedId,
+          subreddit,
+        )
+        if (ok) {
+          document.dispatchEvent(new CustomEvent('dashboard-refresh'))
+          this.goBack()
+        }
+      })
   }
 
   private syncNow(): void {
     if (!this.currentTrackedId) return
-    const btn = this.container.querySelector('#btn-sync-now') as HTMLButtonElement | null
-    if (btn) { btn.disabled = true; btn.textContent = 'Syncing...' }
-    this.apiClient.syncShow(this.currentTrackedId)
-      .then((found) => { if (this.currentTrackedId && this.titleEl) this.loadShow(this.currentTrackedId, this.titleEl.textContent ?? ''); document.dispatchEvent(new CustomEvent('dashboard-refresh')) })
+    const btn = this.container.querySelector(
+      '#btn-sync-now',
+    ) as HTMLButtonElement | null
+    if (btn) {
+      btn.disabled = true
+      btn.textContent = 'Syncing...'
+    }
+    this.apiClient
+      .syncShow(this.currentTrackedId)
+      .then(() => {
+        if (this.currentTrackedId && this.titleEl)
+          void this.loadShow(
+            this.currentTrackedId,
+            this.titleEl.textContent ?? '',
+          )
+        document.dispatchEvent(new CustomEvent('dashboard-refresh'))
+      })
       .catch(() => {})
-      .finally(() => { if (btn) { btn.disabled = false; btn.textContent = 'Sync Now' } })
+      .finally(() => {
+        if (btn) {
+          btn.disabled = false
+          btn.textContent = 'Sync Now'
+        }
+      })
   }
 
   /** Delete every failed post record for this show (they are pure metadata — no Reddit thread exists). */
   private clearFailed(): void {
     if (!this.currentTrackedId) return
     if (!confirm('Delete all failed post records for this show?')) return
-    this.apiClient.clearFailedPosts(this.currentTrackedId, false).then(({cleared}) => {
-      if (this.currentTrackedId && this.titleEl) this.loadShow(this.currentTrackedId, this.titleEl.textContent ?? '')
-      document.dispatchEvent(new CustomEvent('dashboard-refresh'))
-      if (cleared === 0) alert('No failed posts to clear.')
-    }).catch(() => alert('Clear failed posts failed.'))
+    this.apiClient
+      .clearFailedPosts(this.currentTrackedId, false)
+      .then(({cleared}) => {
+        if (this.currentTrackedId && this.titleEl)
+          void this.loadShow(
+            this.currentTrackedId,
+            this.titleEl.textContent ?? '',
+          )
+        document.dispatchEvent(new CustomEvent('dashboard-refresh'))
+        if (cleared === 0) alert('No failed posts to clear.')
+      })
+      .catch(() => alert('Clear failed posts failed.'))
   }
 
   /** Wipe this show's episode records and re-sync them from the provider (purges contaminated data). */
   private resetEpisodes(): void {
     if (!this.currentTrackedId) return
-    if (!confirm('Delete ALL episode records for this show and re-sync from the provider?\n\nUse this if the dashboard shows episodes from other shows (data contamination).')) return
-    this.apiClient.clearFailedPosts(this.currentTrackedId, true).then(({episodesReset}) => {
-      if (this.currentTrackedId && this.titleEl) this.loadShow(this.currentTrackedId, this.titleEl.textContent ?? '')
-      document.dispatchEvent(new CustomEvent('dashboard-refresh'))
-      if (episodesReset === 0) alert('Episodes re-synced (no new posts scheduled).')
-    }).catch(() => alert('Reset failed.'))
+    if (
+      !confirm(
+        'Delete ALL episode records for this show and re-sync from the provider?\n\nUse this if the dashboard shows episodes from other shows (data contamination).',
+      )
+    )
+      return
+    this.apiClient
+      .clearFailedPosts(this.currentTrackedId, true)
+      .then(({episodesReset}) => {
+        if (this.currentTrackedId && this.titleEl)
+          void this.loadShow(
+            this.currentTrackedId,
+            this.titleEl.textContent ?? '',
+          )
+        document.dispatchEvent(new CustomEvent('dashboard-refresh'))
+        if (episodesReset === 0)
+          alert('Episodes re-synced (no new posts scheduled).')
+      })
+      .catch(() => alert('Reset failed.'))
   }
 
   private async loadShow(trackedId: string, title: string): Promise<void> {
@@ -259,79 +367,135 @@ export class ShowDetailPage {
     if (this.subtitleEl) this.subtitleEl.textContent = ''
     if (this.actionsEl) this.actionsEl.style.display = 'flex'
     if (!this.gridEl) return
-    this.gridEl.innerHTML = '<div class="episode-grid-loading">Loading episodes...</div>'
+    this.gridEl.innerHTML =
+      '<div class="episode-grid-loading">Loading episodes...</div>'
     try {
       const [episodes, settings] = await Promise.all([
         this.apiClient.getTrackedEpisodes(trackedId),
         this.apiClient.getTrackedShowSettings(trackedId),
       ])
       this.renderGrid(episodes, title, settings?.titleSeason ?? undefined)
+    } catch (err) {
+      this.gridEl.innerHTML = `<div class="search-error">Failed to load: ${err instanceof Error ? err.message : ''}</div>`
     }
-    catch (err) { this.gridEl.innerHTML = `<div class="search-error">Failed to load: ${err instanceof Error ? err.message : ''}</div>` }
   }
 
   private formatDate(iso: string): string {
     if (!iso) return ''
-    try { return new Date(iso).toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'}) }
-    catch { return iso }
+    try {
+      return new Date(iso).toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      })
+    } catch {
+      return iso
+    }
   }
 
-  private renderGrid(episodes: any[], title: string, titleSeason?: number): void {
+  private renderGrid(
+    episodes: any[],
+    title: string,
+    titleSeason?: number,
+  ): void {
     if (episodes.length > 0 && this.subtitleEl) {
-      const displaySeason = titleSeason ?? detectSeasonFromTitle(title) ?? episodes[0].seasonNumber
+      const displaySeason =
+        titleSeason ?? detectSeasonFromTitle(title) ?? episodes[0].seasonNumber
       this.subtitleEl.textContent = `Season ${displaySeason}`
     }
     if (!this.gridEl) return
     const STATUS_ICONS: Record<string, string> = {
-      pending: Icons.statusPending, scheduled: Icons.statusScheduled, posting: Icons.statusPending, posted: Icons.statusPosted,
-      retrying: Icons.statusPending, failed: Icons.statusFailed, cancelled: Icons.statusCancelled, archived: Icons.statusArchived,
+      pending: Icons.statusPending,
+      scheduled: Icons.statusScheduled,
+      posting: Icons.statusPending,
+      posted: Icons.statusPosted,
+      retrying: Icons.statusPending,
+      failed: Icons.statusFailed,
+      cancelled: Icons.statusCancelled,
+      archived: Icons.statusArchived,
     }
     const STATUS_LABELS: Record<string, string> = {
-      pending: 'Pending', scheduled: 'Scheduled', posting: 'Posting...', posted: 'Posted',
-      retrying: 'Retrying', failed: 'Failed', cancelled: 'Cancelled', archived: 'Archived',
+      pending: 'Pending',
+      scheduled: 'Scheduled',
+      posting: 'Posting...',
+      posted: 'Posted',
+      retrying: 'Retrying',
+      failed: 'Failed',
+      cancelled: 'Cancelled',
+      archived: 'Archived',
     }
-    if (episodes.length === 0) { this.gridEl.innerHTML = '<div class="empty-state">No episodes found.</div>'; return }
-    const hasFailed = episodes.some((ep: any) => ep.postStatus === 'failed' || ep.postStatus === 'retrying')
-    const clearFailedBtn = this.container.querySelector<HTMLElement>('#btn-clear-failed')
+    if (episodes.length === 0) {
+      this.gridEl.innerHTML =
+        '<div class="empty-state">No episodes found.</div>'
+      return
+    }
+    const hasFailed = episodes.some(
+      (ep: any) => ep.postStatus === 'failed' || ep.postStatus === 'retrying',
+    )
+    const clearFailedBtn =
+      this.container.querySelector<HTMLElement>('#btn-clear-failed')
     if (clearFailedBtn) clearFailedBtn.hidden = !hasFailed
-    const resetEpisodesBtn = this.container.querySelector<HTMLElement>('#btn-reset-episodes')
+    const resetEpisodesBtn = this.container.querySelector<HTMLElement>(
+      '#btn-reset-episodes',
+    )
     if (resetEpisodesBtn) resetEpisodesBtn.hidden = false
-    const rows = episodes.map((ep: any) => {
-      const rawStatus = ep.postStatus || 'none'
-      const displayStatus = (rawStatus === 'cancelled' && ep.isAired) || (rawStatus === 'none' && ep.isAired) ? 'aired' : rawStatus
-      const icon = displayStatus === 'aired' ? Icons.statusPosted : (STATUS_ICONS[displayStatus] || '')
-      const label = displayStatus === 'aired' ? 'Aired' : (STATUS_LABELS[displayStatus] || 'No post')
-      const redditId = ep.redditPostId
-      const cleanId = redditId?.startsWith('t3_') ? redditId.slice(3) : redditId
-      const canEdit = ep.postStatus === 'posted'
-      const actionsBtn = redditId
-        ? `<button class="ep-grid-menu-btn" data-pid="${ep.postId ?? ''}" data-reddit-pid="${cleanId ?? ''}" data-can-edit="${canEdit ? '1' : '0'}" title="Actions">⋮</button>`
-        : ''
-      const error = ep.errorMessage ? `<div class="ep-grid-error">${this.esc(ep.errorMessage)}</div>` : ''
-      return `<div class="episode-grid-item status-${displayStatus}"><span class="ep-grid-number">${ep.episodeNumber}</span><span class="ep-grid-title">${this.esc(ep.title)}</span><span class="ep-grid-date">${this.formatDate(ep.airDate)}${ep.airTime ? ' ' + ep.airTime : ''}</span><span class="ep-grid-status">${icon}<span class="ep-grid-status-label">${label}</span></span>${actionsBtn}${error}</div>`
-    }).join('')
+    const rows = episodes
+      .map((ep: any) => {
+        const rawStatus = ep.postStatus || 'none'
+        const displayStatus =
+          (rawStatus === 'cancelled' && ep.isAired) ||
+          (rawStatus === 'none' && ep.isAired)
+            ? 'aired'
+            : rawStatus
+        const icon =
+          displayStatus === 'aired'
+            ? Icons.statusPosted
+            : STATUS_ICONS[displayStatus] || ''
+        const label =
+          displayStatus === 'aired'
+            ? 'Aired'
+            : STATUS_LABELS[displayStatus] || 'No post'
+        const redditId = ep.redditPostId
+        const cleanId = redditId?.startsWith('t3_')
+          ? redditId.slice(3)
+          : redditId
+        const canEdit = ep.postStatus === 'posted'
+        const actionsBtn = redditId
+          ? `<button class="ep-grid-menu-btn" data-pid="${ep.postId ?? ''}" data-reddit-pid="${cleanId ?? ''}" data-can-edit="${canEdit ? '1' : '0'}" title="Actions">⋮</button>`
+          : ''
+        const error = ep.errorMessage
+          ? `<div class="ep-grid-error">${this.esc(ep.errorMessage)}</div>`
+          : ''
+        return `<div class="episode-grid-item status-${displayStatus}"><span class="ep-grid-number">${ep.episodeNumber}</span><span class="ep-grid-title">${this.esc(ep.title)}</span><span class="ep-grid-date">${this.formatDate(ep.airDate)}${ep.airTime ? ` ${ep.airTime}` : ''}</span><span class="ep-grid-status">${icon}<span class="ep-grid-status-label">${label}</span></span>${actionsBtn}${error}</div>`
+      })
+      .join('')
     this.gridEl.innerHTML = `<div class="episode-grid-items">${rows}</div>`
 
     // Wire ⋮ buttons — show bottom sheet
-    this.gridEl.querySelectorAll<HTMLElement>('.ep-grid-menu-btn').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation()
-        // `data-pid` is the ScheduledPost ID (what the edit/delete endpoints
-        // expect); `data-reddit-pid` is the Reddit post ID used for View Post.
-        const pid = (btn as HTMLElement).dataset.pid
-        const rid = (btn as HTMLElement).dataset.redditPid
-        if (!pid) return
-        const episodeNumber = btn.closest('.episode-grid-item')?.querySelector('.ep-grid-number')?.textContent || '?'
-        openEpisodeActionsSheet({
-          episodeLabel: `Episode ${episodeNumber}`,
-          hasPost: !!rid,
-          canEdit: (btn as HTMLElement).dataset.canEdit === '1',
-          onView: () => navigateToRedditPost(rid ?? ''),
-          onEdit: () => this.openEditPostDialog(pid, `Episode ${episodeNumber}`),
-          onDelete: () => this.showDeleteConfirm(pid),
+    this.gridEl
+      .querySelectorAll<HTMLElement>('.ep-grid-menu-btn')
+      .forEach(btn => {
+        btn.addEventListener('click', e => {
+          e.stopPropagation()
+          // `data-pid` is the ScheduledPost ID (what the edit/delete endpoints
+          // expect); `data-reddit-pid` is the Reddit post ID used for View Post.
+          const pid = (btn as HTMLElement).dataset.pid
+          const rid = (btn as HTMLElement).dataset.redditPid
+          if (!pid) return
+          const episodeNumber =
+            btn.closest('.episode-grid-item')?.querySelector('.ep-grid-number')
+              ?.textContent || '?'
+          openEpisodeActionsSheet({
+            episodeLabel: `Episode ${episodeNumber}`,
+            hasPost: !!rid,
+            canEdit: (btn as HTMLElement).dataset.canEdit === '1',
+            onView: () => navigateToRedditPost(rid ?? ''),
+            onEdit: () =>
+              this.openEditPostDialog(pid, `Episode ${episodeNumber}`),
+            onDelete: () => this.showDeleteConfirm(pid),
+          })
         })
       })
-    })
   }
 
   private openEditPostDialog(postId: string, episodeLabel: string): void {
@@ -339,20 +503,37 @@ export class ShowDetailPage {
       postId,
       episodeLabel,
       this.apiClient,
-      () => this.loadShow(this.currentTrackedId!, this.titleEl?.textContent ?? ''),
+      () =>
+        this.loadShow(this.currentTrackedId!, this.titleEl?.textContent ?? ''),
     )
     dialog.open()
   }
 
   private showDeleteConfirm(postId: string): void {
-    if (!confirm('Delete this Reddit discussion thread?\n\nThis action cannot be undone.')) return
-    this.apiClient.deletePost(postId).then((ok) => {
-      if (ok) this.loadShow(this.currentTrackedId!, this.titleEl?.textContent ?? '')
-      else alert('Delete failed.')
-    }).catch(() => alert('Delete failed.'))
+    if (
+      !confirm(
+        'Delete this Reddit discussion thread?\n\nThis action cannot be undone.',
+      )
+    )
+      return
+    this.apiClient
+      .deletePost(postId)
+      .then(ok => {
+        if (ok)
+          void this.loadShow(
+            this.currentTrackedId!,
+            this.titleEl?.textContent ?? '',
+          )
+        else alert('Delete failed.')
+      })
+      .catch(() => alert('Delete failed.'))
   }
 
-  private esc(text: string): string { const div = document.createElement('div'); div.textContent = text; return div.innerHTML }
+  private esc(text: string): string {
+    const div = document.createElement('div')
+    div.textContent = text
+    return div.innerHTML
+  }
 }
 
 /**
@@ -360,19 +541,20 @@ export class ShowDetailPage {
  */
 export function generateTimezoneOptions(selectedTz: string): string {
   const zones = TimezoneSelectorUtils.getAllTimezones()
-  
-  return zones.map(z => {
-    const offset = TimezoneSelectorUtils.getUtcOffset(z)
-    const label = TimezoneSelectorUtils.getFriendlyLabel(z)
-    const displayText = `${label} (UTC${offset})`
-    return `<option value="${z}"${z === selectedTz ? ' selected' : ''}>${displayText}</option>`
-  }).join('')
+
+  return zones
+    .map(z => {
+      const offset = TimezoneSelectorUtils.getUtcOffset(z)
+      const label = TimezoneSelectorUtils.getFriendlyLabel(z)
+      const displayText = `${label} (UTC${offset})`
+      return `<option value="${z}"${z === selectedTz ? ' selected' : ''}>${displayText}</option>`
+    })
+    .join('')
 }
 
 export class CountdownPage {
   private container: HTMLElement
   private tz: string
-  private tickTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(container: HTMLElement) {
     this.container = container
@@ -400,18 +582,22 @@ export class CountdownPage {
       </div>
     `
 
-    const select = this.container.querySelector('#countdown-tz-select') as HTMLSelectElement | null
+    const select = this.container.querySelector(
+      '#countdown-tz-select',
+    ) as HTMLSelectElement | null
     if (select) {
       select.value = this.tz
-      
+
       select.addEventListener('change', () => {
         this.tz = select.value
-        this.load()
+        void this.load()
       })
     }
 
     // Add search functionality
-    const searchInput = this.container.querySelector('#countdown-tz-search') as HTMLInputElement | null
+    const searchInput = this.container.querySelector(
+      '#countdown-tz-search',
+    ) as HTMLInputElement | null
     if (searchInput && select) {
       searchInput.addEventListener('input', () => {
         const query = searchInput.value.toLowerCase()
@@ -419,33 +605,41 @@ export class CountdownPage {
       })
     }
 
-    this.load()
-    this.tickTimer = setInterval(() => this.tick(), 1000)
+    void this.load()
+    setInterval(() => this.tick(), 1000)
   }
 
-  private filterTimezoneOptions(select: HTMLSelectElement, query: string): void {
+  private filterTimezoneOptions(
+    select: HTMLSelectElement,
+    query: string,
+  ): void {
     const options = select.querySelectorAll('option')
     let hasVisible = false
-    
+
     options.forEach(option => {
       const value = option.value.toLowerCase()
       const text = option.textContent?.toLowerCase() || ''
-      const label = TimezoneSelectorUtils.getFriendlyLabel(option.value).toLowerCase()
-      
-      const matches = value.includes(query) || text.includes(query) || label.includes(query)
+      const label = TimezoneSelectorUtils.getFriendlyLabel(
+        option.value,
+      ).toLowerCase()
+
+      const matches =
+        value.includes(query) || text.includes(query) || label.includes(query)
       option.style.display = matches ? '' : 'none'
-      
+
       if (matches) hasVisible = true
     })
 
     // If only one option matches, auto-select it
     if (hasVisible && query.length > 0) {
-      const visibleOptions = Array.from(options).filter(o => o.style.display !== 'none')
+      const visibleOptions = Array.from(options).filter(
+        o => o.style.display !== 'none',
+      )
       if (visibleOptions.length === 1) {
         const selectedOption = visibleOptions[0]!
         select.value = selectedOption.value
         this.tz = select.value
-        this.load()
+        void this.load()
       }
     }
   }
@@ -455,30 +649,36 @@ export class CountdownPage {
   }
 
   private async load(): Promise<void> {
-    const listEl = this.container.querySelector('#countdown-list') as HTMLElement
+    const listEl = this.container.querySelector(
+      '#countdown-list',
+    ) as HTMLElement
     if (!listEl) return
 
     try {
       const rsp = await fetch('/api/v1/countdowns')
       const json = await rsp.json()
       if (!json.success || !json.data || json.data.length === 0) {
-        listEl.innerHTML = '<div class="empty-state">No upcoming episodes found — track some shows first!</div>'
+        listEl.innerHTML =
+          '<div class="empty-state">No upcoming episodes found — track some shows first!</div>'
         return
       }
 
-      const html = json.data.map((d: any) => {
-        const targetMs = new Date(d.airDateTimeUtc).getTime()
-        // Type/release badge text
-        const releaseType = d.type ? d.type.charAt(0).toUpperCase() + d.type.slice(1) : 'TV'
-        const network = d.network || ''
-        const badge = network
-          ? `EP ${d.episodeNumber} • ${releaseType} (${network})`
-          : `EP ${d.episodeNumber} • ${releaseType}`
+      const html = json.data
+        .map((d: any) => {
+          const targetMs = new Date(d.airDateTimeUtc).getTime()
+          // Type/release badge text
+          const releaseType = d.type
+            ? d.type.charAt(0).toUpperCase() + d.type.slice(1)
+            : 'TV'
+          const network = d.network || ''
+          const badge = network
+            ? `EP ${d.episodeNumber} • ${releaseType} (${network})`
+            : `EP ${d.episodeNumber} • ${releaseType}`
 
-        // Formatted air date in selected timezone
-        const airDate = this.formatAirDate(d.airDateTimeUtc)
+          // Formatted air date in selected timezone
+          const airDate = this.formatAirDate(d.airDateTimeUtc)
 
-        return `
+          return `
         <div class="countdown-block" data-target="${targetMs}">
           <div class="countdown-info">
             <span class="countdown-badge">${this.esc(badge)}</span>
@@ -494,18 +694,21 @@ export class CountdownPage {
             <div class="digit-group"><span class="digit-value" data-unit="secs">0</span><span class="digit-label">SEC</span></div>
           </div>
         </div>`
-      }).join('')
+        })
+        .join('')
 
       listEl.innerHTML = html
       this.tick() // Update digits immediately
     } catch {
-      listEl.innerHTML = '<div class="empty-state">Failed to load countdowns</div>'
+      listEl.innerHTML =
+        '<div class="empty-state">Failed to load countdowns</div>'
     }
   }
 
   /** Live-update digit blocks without re-fetching. */
   private tick(): void {
-    const blocks = this.container.querySelectorAll<HTMLElement>('.countdown-block')
+    const blocks =
+      this.container.querySelectorAll<HTMLElement>('.countdown-block')
     if (blocks.length === 0) return
 
     const now = Date.now()
@@ -541,9 +744,20 @@ export class CountdownPage {
   private formatAirDate(utcIso: string): string {
     try {
       const d = new Date(utcIso)
-      const weekday = d.toLocaleDateString('en-US', { timeZone: this.tz, weekday: 'long' })
-      const datePart = d.toLocaleDateString('en-US', { timeZone: this.tz, month: 'long', day: 'numeric' })
-      const timePart = d.toLocaleTimeString('en-US', { timeZone: this.tz, hour: 'numeric', minute: '2-digit' })
+      const weekday = d.toLocaleDateString('en-US', {
+        timeZone: this.tz,
+        weekday: 'long',
+      })
+      const datePart = d.toLocaleDateString('en-US', {
+        timeZone: this.tz,
+        month: 'long',
+        day: 'numeric',
+      })
+      const timePart = d.toLocaleTimeString('en-US', {
+        timeZone: this.tz,
+        hour: 'numeric',
+        minute: '2-digit',
+      })
       return `${weekday}, ${datePart} at ${timePart}`
     } catch {
       return utcIso
@@ -559,7 +773,6 @@ export class CountdownPage {
   /**
    * Generate timezone options HTML using the comprehensive IANA timezone list.
    */
-
 }
 
 export class SearchPage {
@@ -569,49 +782,101 @@ export class SearchPage {
   private trackedShows: SearchShowsResult[] = []
   private onTrackedChange: ((shows: SearchShowsResult[]) => void) | null = null
 
-  constructor(container: HTMLElement) { this.container = container; this.render() }
-  getTrackedShows(): SearchShowsResult[] { return this.trackedShows }
-  onTrackedChangeCallback(callback: (shows: SearchShowsResult[]) => void): void { this.onTrackedChange = callback }
+  constructor(container: HTMLElement) {
+    this.container = container
+    this.render()
+  }
+  getTrackedShows(): SearchShowsResult[] {
+    return this.trackedShows
+  }
+  onTrackedChangeCallback(
+    callback: (shows: SearchShowsResult[]) => void,
+  ): void {
+    this.onTrackedChange = callback
+  }
 
   private render(): void {
     this.container.innerHTML = `<div class="page-inner search-inner"><div class="page-header"><h2>Search & Track Shows</h2><p class="page-subtitle">Find shows and add them to your tracking list</p></div><div class="search-section"></div><div class="tracked-section"><h3 class="section-title">Tracked Shows <span class="tracked-count"></span></h3><div class="tracked-list"></div></div></div>`
-    const searchSection = this.container.querySelector('.search-section') as HTMLElement
-    this.trackedContainer = this.container.querySelector('.tracked-list') as HTMLElement
+    const searchSection = this.container.querySelector(
+      '.search-section',
+    ) as HTMLElement
+    this.trackedContainer = this.container.querySelector(
+      '.tracked-list',
+    ) as HTMLElement
     this.showSearch = new ShowSearch(searchSection, useApiClient())
-    this.showSearch.onSelect((show) => this.addShow(show))
+    this.showSearch.onSelect(show => this.addShow(show))
     this.renderTracked()
   }
 
   private addShow(show: SearchShowsResult): void {
-    if (!this.trackedShows.find((s) => s.id === show.id)) { this.trackedShows.push(show); this.showSearch?.markTracked(show.id); this.renderTracked(); this.onTrackedChange?.(this.trackedShows) }
+    if (!this.trackedShows.find(s => s.id === show.id)) {
+      this.trackedShows.push(show)
+      this.showSearch?.markTracked(show.id)
+      this.renderTracked()
+      this.onTrackedChange?.(this.trackedShows)
+    }
   }
 
-  removeShow(id: string): void { this.trackedShows = this.trackedShows.filter((s) => s.id !== id); this.renderTracked(); this.onTrackedChange?.(this.trackedShows) }
+  removeShow(id: string): void {
+    this.trackedShows = this.trackedShows.filter(s => s.id !== id)
+    this.renderTracked()
+    this.onTrackedChange?.(this.trackedShows)
+  }
 
   private renderTracked(): void {
     if (!this.trackedContainer) return
-    const countEl = this.container.querySelector('.tracked-count'); if (countEl) countEl.textContent = `(${this.trackedShows.length})`
-    if (this.trackedShows.length === 0) { this.trackedContainer.innerHTML = `<div class="empty-state">${Icons.tv} No shows tracked yet. Search above and click <strong>+ Track</strong> to add some!</div>`; return }
-    this.trackedContainer.innerHTML = this.trackedShows.map((show) => `<div class="tracked-item" data-id="${show.id}"><div class="tracked-info"><strong>${show.title}</strong>${show.year ? `<span style="color:var(--text-secondary)"> (${show.year})</span>` : ''}${show.network ? `<span style="color:var(--text-secondary);font-size:12px;display:block;">${Icons.network} ${show.network}</span>` : ''}</div><button class="btn-remove" data-id="${show.id}" title="Remove from tracking">${Icons.remove}</button></div>`).join('')
-    this.trackedContainer.querySelectorAll('.btn-remove').forEach((btn) => { btn.addEventListener('click', () => { const id = (btn as HTMLElement).dataset.id!; this.removeShow(id) }) })
+    const countEl = this.container.querySelector('.tracked-count')
+    if (countEl) countEl.textContent = `(${this.trackedShows.length})`
+    if (this.trackedShows.length === 0) {
+      this.trackedContainer.innerHTML = `<div class="empty-state">${Icons.tv} No shows tracked yet. Search above and click <strong>+ Track</strong> to add some!</div>`
+      return
+    }
+    this.trackedContainer.innerHTML = this.trackedShows
+      .map(
+        show =>
+          `<div class="tracked-item" data-id="${show.id}"><div class="tracked-info"><strong>${show.title}</strong>${show.year ? `<span style="color:var(--text-secondary)"> (${show.year})</span>` : ''}${show.network ? `<span style="color:var(--text-secondary);font-size:12px;display:block;">${Icons.network} ${show.network}</span>` : ''}</div><button class="btn-remove" data-id="${show.id}" title="Remove from tracking">${Icons.remove}</button></div>`,
+      )
+      .join('')
+    this.trackedContainer.querySelectorAll('.btn-remove').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = (btn as HTMLElement).dataset.id!
+        this.removeShow(id)
+      })
+    })
   }
 }
 
 export class PostSettingsPage {
   private container: HTMLElement
-  constructor(container: HTMLElement) { this.container = container; this.render() }
+  constructor(container: HTMLElement) {
+    this.container = container
+    void this.render()
+  }
 
   private async render(): Promise<void> {
     const detectedTz = Intl.DateTimeFormat().resolvedOptions().timeZone
     const tzOptions = generateTimezoneOptions(detectedTz)
     this.container.innerHTML = `<div class="page-inner postsettings-inner"><div class="page-header"><h2>Post Settings</h2><p class="page-subtitle">Configure how episode discussion posts are created</p></div><div class="form-group"><label for="lead-time">Post Lead Time (minutes before airing)</label><input type="number" id="lead-time" class="form-input" value="0" min="0" max="1440" /><span>How many minutes before the episode airs should the post go live?</span></div><div class="form-group"><label for="flairs">Default Post Flair</label><select id="flairs" class="form-input"><option value="">None</option></select><span>Choose from the community's available flairs</span></div><div class="form-group"><label for="timezone">Timezone</label><div class="timezone-select-wrapper"><input type="text" class="timezone-search" id="timezone-search" placeholder="Search timezone..." autocomplete="off" /><select id="timezone" class="form-input">${tzOptions}</select></div><span>Auto-detected from your browser</span></div><button class="btn btn-primary" id="save-post-settings" style="margin-top:20px;width:100%;">Save Post Settings</button></div>`
     const btn = this.container.querySelector('#save-post-settings')!
-    btn.addEventListener('click', () => { const toast = document.getElementById('toast-container'); if (toast) { const el = document.createElement('div'); el.className = 'toast'; el.textContent = 'Post settings saved!'; toast.appendChild(el); setTimeout(() => el.remove(), 2500) } })
-    this.loadFlairs()
-    
+    btn.addEventListener('click', () => {
+      const toast = document.getElementById('toast-container')
+      if (toast) {
+        const el = document.createElement('div')
+        el.className = 'toast'
+        el.textContent = 'Post settings saved!'
+        toast.appendChild(el)
+        setTimeout(() => el.remove(), 2500)
+      }
+    })
+    void this.loadFlairs()
+
     // Add search functionality for timezone selector
-    const tzSearch = this.container.querySelector('#timezone-search') as HTMLInputElement | null
-    const tzSelect = this.container.querySelector('#timezone') as HTMLSelectElement | null
+    const tzSearch = this.container.querySelector(
+      '#timezone-search',
+    ) as HTMLInputElement | null
+    const tzSelect = this.container.querySelector(
+      '#timezone',
+    ) as HTMLSelectElement | null
     if (tzSearch && tzSelect) {
       tzSearch.addEventListener('input', () => {
         this.filterTimezoneOptions(tzSelect, tzSearch.value)
@@ -620,21 +885,45 @@ export class PostSettingsPage {
   }
 
   private async loadFlairs(): Promise<void> {
-    const select = this.container.querySelector('#flairs') as HTMLSelectElement | null
+    const select = this.container.querySelector(
+      '#flairs',
+    ) as HTMLSelectElement | null
     if (!select) return
-    try { const rsp = await fetch('/api/v1/flairs'); if (!rsp.ok) return; const data = await rsp.json() as {success: boolean; flairs: {id: string; text: string}[]}; if (data.success && data.flairs.length > 0) for (const flair of data.flairs) { const opt = document.createElement('option'); opt.value = flair.id; opt.textContent = flair.text; select.appendChild(opt) } } catch {}
+    try {
+      const rsp = await fetch('/api/v1/flairs')
+      if (!rsp.ok) return
+      const data = (await rsp.json()) as {
+        success: boolean
+        flairs: {id: string; text: string}[]
+      }
+      if (data.success && data.flairs.length > 0)
+        for (const flair of data.flairs) {
+          const opt = document.createElement('option')
+          opt.value = flair.id
+          opt.textContent = flair.text
+          select.appendChild(opt)
+        }
+    } catch {}
   }
 
-  private filterTimezoneOptions(select: HTMLSelectElement, query: string): void {
+  private filterTimezoneOptions(
+    select: HTMLSelectElement,
+    query: string,
+  ): void {
     const options = select.querySelectorAll('option')
     const lowerQuery = query.toLowerCase()
-    
+
     options.forEach(option => {
       const value = option.value.toLowerCase()
       const text = option.textContent?.toLowerCase() || ''
-      const label = TimezoneSelectorUtils.getFriendlyLabel(option.value).toLowerCase()
-      
-      const matches = value.includes(lowerQuery) || text.includes(lowerQuery) || label.includes(lowerQuery)
+      const label = TimezoneSelectorUtils.getFriendlyLabel(
+        option.value,
+      ).toLowerCase()
+
+      const matches =
+        value.includes(lowerQuery) ||
+        text.includes(lowerQuery) ||
+        label.includes(lowerQuery)
       option.style.display = matches ? '' : 'none'
     })
   }
@@ -646,12 +935,27 @@ export class TemplatesPage {
   private titlePreviewEl: HTMLElement | null = null
   private bodyPreviewEl: HTMLElement | null = null
 
-  constructor(container: HTMLElement) { this.container = container; this.render() }
+  constructor(container: HTMLElement) {
+    this.container = container
+    this.render()
+  }
 
   private updatePreview(): void {
-    const template = this.templateInput?.value ?? '{title} | S{season}E{episode}{episodeTitle} | Episode Discussion'
-    const vars: Record<string, string> = { title: 'Dark Matter', season: '2', episode: '1', episodeTitle: ' "A Quiet Life"', year: '2024', network: 'Apple TV' }
-    const title = template.replace(/\{(\w+)\}/g, (_: string, key: string) => vars[key] ?? `{${key}}`)
+    const template =
+      this.templateInput?.value ??
+      '{title} | S{season}E{episode}{episodeTitle} | Episode Discussion'
+    const vars: Record<string, string> = {
+      title: 'Dark Matter',
+      season: '2',
+      episode: '1',
+      episodeTitle: ' "A Quiet Life"',
+      year: '2024',
+      network: 'Apple TV',
+    }
+    const title = template.replace(
+      /\{(\w+)\}/g,
+      (_: string, key: string) => vars[key] ?? `{${key}}`,
+    )
     if (this.titlePreviewEl) this.titlePreviewEl.textContent = title
     // Render the generated body as markdown so links (network, hub, previous
     // episode) are actually clickable in the preview.
@@ -672,7 +976,8 @@ export class TemplatesPage {
       '',
       'Hello everyone, this is the discussion thread for episode 1 of Dark Matter. Please do not post any spoilers for future episodes.',
     ].join('\n')
-    if (this.bodyPreviewEl) this.bodyPreviewEl.innerHTML = renderRedditMarkdown(bodyMarkdown)
+    if (this.bodyPreviewEl)
+      this.bodyPreviewEl.innerHTML = renderRedditMarkdown(bodyMarkdown)
   }
 
   private render(): void {
@@ -685,7 +990,7 @@ export class TemplatesPage {
 
     // Links in the rendered preview navigate through the native container
     // (regular <a target="_blank"> is blocked in the sandboxed webview).
-    this.bodyPreviewEl?.addEventListener('click', (e) => {
+    this.bodyPreviewEl?.addEventListener('click', e => {
       const target = e.target as HTMLElement | null
       const anchor = target?.closest?.('a')
       if (anchor?.href) {
@@ -695,32 +1000,91 @@ export class TemplatesPage {
     })
 
     // Hub tab preview (mirrors the server's formatHubBody output for the mock show)
-    const hubPreviewEl = this.container.querySelector('#hub-preview') as HTMLElement | null
-    if (hubPreviewEl) hubPreviewEl.innerHTML = renderRedditMarkdown(buildHubPreviewMarkdown())
-    const hubTitlePreviewEl = this.container.querySelector('#hub-title-preview') as HTMLElement | null
-    if (hubTitlePreviewEl) hubTitlePreviewEl.textContent = 'Dark Matter | Episode Discussion Hub'
+    const hubPreviewEl = this.container.querySelector(
+      '#hub-preview',
+    ) as HTMLElement | null
+    if (hubPreviewEl)
+      hubPreviewEl.innerHTML = renderRedditMarkdown(buildHubPreviewMarkdown())
+    const hubTitlePreviewEl = this.container.querySelector(
+      '#hub-title-preview',
+    ) as HTMLElement | null
+    if (hubTitlePreviewEl)
+      hubTitlePreviewEl.textContent = 'Dark Matter | Episode Discussion Hub'
 
     // Episode / Hub tab switching
-    this.container.querySelector('#template-tab-episode')?.addEventListener('click', () => this.showTemplateTab('episode'))
-    this.container.querySelector('#template-tab-hub')?.addEventListener('click', () => this.showTemplateTab('hub'))
+    this.container
+      .querySelector('#template-tab-episode')
+      ?.addEventListener('click', () => this.showTemplateTab('episode'))
+    this.container
+      .querySelector('#template-tab-hub')
+      ?.addEventListener('click', () => this.showTemplateTab('hub'))
 
-    useApiClient().getSettings().then((settings) => { if (settings && typeof settings === 'object' && 'defaultTitleTemplate' in settings) { const saved = (settings as Record<string, unknown>).defaultTitleTemplate as string; if (saved && this.templateInput) { this.templateInput.value = saved; this.updatePreview() } } }).catch(() => {})
+    useApiClient()
+      .getSettings()
+      .then(settings => {
+        if (
+          settings &&
+          typeof settings === 'object' &&
+          'defaultTitleTemplate' in settings
+        ) {
+          const saved = (settings as Record<string, unknown>)
+            .defaultTitleTemplate as string
+          if (saved && this.templateInput) {
+            this.templateInput.value = saved
+            this.updatePreview()
+          }
+        }
+      })
+      .catch(() => {})
 
-    const btn = this.container.querySelector('#save-template') as HTMLButtonElement
+    const btn = this.container.querySelector(
+      '#save-template',
+    ) as HTMLButtonElement
     btn.addEventListener('click', async () => {
-      const template = this.templateInput?.value ?? ''; const apiClient = useApiClient(); btn.disabled = true; btn.textContent = 'Saving...'
-      try { await apiClient.saveSettings({defaultTitleTemplate: template}); const toast = document.getElementById('toast-container'); if (toast) { const el = document.createElement('div'); el.className = 'toast'; el.textContent = 'Template saved!'; toast.appendChild(el); setTimeout(() => el.remove(), 2500) } }
-      catch { const toast = document.getElementById('toast-container'); if (toast) { const el = document.createElement('div'); el.className = 'toast'; el.textContent = 'Save failed'; toast.appendChild(el); setTimeout(() => el.remove(), 2500) } }
-      finally { btn.disabled = false; btn.textContent = 'Save Template' }
+      const template = this.templateInput?.value ?? ''
+      const apiClient = useApiClient()
+      btn.disabled = true
+      btn.textContent = 'Saving...'
+      try {
+        await apiClient.saveSettings({defaultTitleTemplate: template})
+        const toast = document.getElementById('toast-container')
+        if (toast) {
+          const el = document.createElement('div')
+          el.className = 'toast'
+          el.textContent = 'Template saved!'
+          toast.appendChild(el)
+          setTimeout(() => el.remove(), 2500)
+        }
+      } catch {
+        const toast = document.getElementById('toast-container')
+        if (toast) {
+          const el = document.createElement('div')
+          el.className = 'toast'
+          el.textContent = 'Save failed'
+          toast.appendChild(el)
+          setTimeout(() => el.remove(), 2500)
+        }
+      } finally {
+        btn.disabled = false
+        btn.textContent = 'Save Template'
+      }
     })
   }
 
   /** Toggle between the Episode and Hub template panels. */
   private showTemplateTab(tab: 'episode' | 'hub'): void {
-    this.container.querySelector('#template-tab-episode')?.classList.toggle('active', tab === 'episode')
-    this.container.querySelector('#template-tab-hub')?.classList.toggle('active', tab === 'hub')
-    const epPanel = this.container.querySelector('#template-panel-episode') as HTMLElement | null
-    const hubPanel = this.container.querySelector('#template-panel-hub') as HTMLElement | null
+    this.container
+      .querySelector('#template-tab-episode')
+      ?.classList.toggle('active', tab === 'episode')
+    this.container
+      .querySelector('#template-tab-hub')
+      ?.classList.toggle('active', tab === 'hub')
+    const epPanel = this.container.querySelector(
+      '#template-panel-episode',
+    ) as HTMLElement | null
+    const hubPanel = this.container.querySelector(
+      '#template-panel-hub',
+    ) as HTMLElement | null
     if (epPanel) epPanel.hidden = tab !== 'episode'
     if (hubPanel) hubPanel.hidden = tab !== 'hub'
   }
@@ -759,7 +1123,10 @@ function buildHubPreviewMarkdown(): string {
 
 export class GeneralSettingsPage {
   private container: HTMLElement
-  constructor(container: HTMLElement) { this.container = container; this.render() }
+  constructor(container: HTMLElement) {
+    this.container = container
+    void this.render()
+  }
 
   private async render(): Promise<void> {
     const detectedTz = Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -770,7 +1137,8 @@ export class GeneralSettingsPage {
     // (and in local dev/playtest, where the current subreddit resolves to '')
     // so it never appears in other subreddits once the app is published.
     const currentSubreddit = (await apiClient.getCurrentSubreddit()) || ''
-    const isTestSubreddit = currentSubreddit === TEST_SUBREDDIT || currentSubreddit === ''
+    const isTestSubreddit =
+      currentSubreddit === TEST_SUBREDDIT || currentSubreddit === ''
     const deleteTestPostsHtml = isTestSubreddit
       ? `
       <label class="settings-row">
@@ -785,21 +1153,75 @@ export class GeneralSettingsPage {
 
     this.container.innerHTML = `<div class="page-inner settings-inner"><div class="page-header"><h2>General Settings</h2><p class="page-subtitle">Manage app behavior and preferences</p></div><div class="settings-section"><div class="settings-section-title">Scheduling</div><label class="settings-row"><div class="settings-row-text"><span>Automatic Scheduling</span><span class="settings-label">Auto-create discussion posts on schedule</span></div><input type="checkbox" id="scheduling-toggle" checked /></label><label class="settings-row"><div class="settings-row-text"><span>Auto Sync Episode Data</span><span class="settings-label">Every</span></div><select class="form-input" id="sync-interval" style="width:auto;min-width:130px;"><option value="1">1 hour</option><option value="3">3 hours</option><option value="6" selected>6 hours</option><option value="12">12 hours</option><option value="24">24 hours</option></select></label></div><div class="settings-section"><div class="settings-section-title">Defaults</div><div class="form-group"><label for="default-tz">Default Time Zone</label><div class="timezone-select-wrapper"><input type="text" class="timezone-search" id="default-tz-search" placeholder="Search timezone..." autocomplete="off" /><select id="default-tz" class="form-input">${tzOptions}</select></div></div><div class="form-group"><label for="default-lead">Default Post Lead Time</label><select id="default-lead" class="form-input"><option value="0">At air time</option><option value="5">5 minutes before</option><option value="15">15 minutes before</option><option value="30" selected>30 minutes before</option><option value="60">1 hour before</option><option value="120">2 hours before</option></select></div><div class="form-group"><label for="default-flair">Default Post Flair</label><select id="default-flair" class="form-input"><option value="">None</option></select></div></div><div class="settings-section"><div class="settings-section-title">Notifications</div><label class="settings-row"><div class="settings-row-text"><span>Failed posts</span></div><input type="checkbox" id="notify-failed" checked /></label><label class="settings-row"><div class="settings-row-text"><span>Episode schedule changes</span></div><input type="checkbox" id="notify-schedule" checked /></label><label class="settings-row"><div class="settings-row-text"><span>Provider outages</span></div><input type="checkbox" id="notify-outage" /></label></div><div class="settings-section"><div class="settings-section-title">Maintenance</div><div style="display:flex;gap:10px;"><button class="btn" id="btn-sync-all" style="flex:1;">Sync All Shows</button><button class="btn" id="btn-refresh-cache" style="flex:1;">Refresh Cache</button></div></div><div class="settings-section danger"><div class="settings-section-title">Danger Zone</div><label class="settings-row"><div class="settings-row-text"><span>Pause Automatic Posting</span></div><input type="checkbox" id="pause-posting" /></label>${deleteTestPostsHtml}</div><button class="btn btn-primary" id="save-general" style="margin-top:20px;width:100%;">Save Settings</button></div>`
     const btn = this.container.querySelector('#save-general')!
-    btn.addEventListener('click', () => { const toast = document.getElementById('toast-container'); if (toast) { const el = document.createElement('div'); el.className = 'toast'; el.textContent = 'Settings saved!'; toast.appendChild(el); setTimeout(() => el.remove(), 2500) } })
-    this.container.querySelector('#btn-sync-all')?.addEventListener('click', async () => {
-      const syncBtn = this.container.querySelector('#btn-sync-all') as HTMLButtonElement | null
-      if (syncBtn) { syncBtn.disabled = true; syncBtn.textContent = 'Syncing...' }
-      try { const apiClient = useApiClient(); const result = await apiClient.syncAll(); const toast = document.getElementById('toast-container'); if (toast) { const el = document.createElement('div'); el.className = 'toast'; el.textContent = `Sync complete — ${result.showsSynced} shows refreshed`; toast.appendChild(el); setTimeout(() => el.remove(), 2500) } }
-      catch { const toast = document.getElementById('toast-container'); if (toast) { const el = document.createElement('div'); el.className = 'toast'; el.textContent = 'Sync failed'; toast.appendChild(el); setTimeout(() => el.remove(), 2500) } }
-      finally { if (syncBtn) { syncBtn.disabled = false; syncBtn.textContent = 'Sync All Shows' } }
+    btn.addEventListener('click', () => {
+      const toast = document.getElementById('toast-container')
+      if (toast) {
+        const el = document.createElement('div')
+        el.className = 'toast'
+        el.textContent = 'Settings saved!'
+        toast.appendChild(el)
+        setTimeout(() => el.remove(), 2500)
+      }
     })
-    this.container.querySelector('#btn-refresh-cache')?.addEventListener('click', () => { const toast = document.getElementById('toast-container'); if (toast) { const el = document.createElement('div'); el.className = 'toast'; el.textContent = 'Cache refreshed!'; toast.appendChild(el); setTimeout(() => el.remove(), 2500) } })
-    this.loadFlairs()
+    this.container
+      .querySelector('#btn-sync-all')
+      ?.addEventListener('click', async () => {
+        const syncBtn = this.container.querySelector(
+          '#btn-sync-all',
+        ) as HTMLButtonElement | null
+        if (syncBtn) {
+          syncBtn.disabled = true
+          syncBtn.textContent = 'Syncing...'
+        }
+        try {
+          const apiClient = useApiClient()
+          const result = await apiClient.syncAll()
+          const toast = document.getElementById('toast-container')
+          if (toast) {
+            const el = document.createElement('div')
+            el.className = 'toast'
+            el.textContent = `Sync complete — ${result.showsSynced} shows refreshed`
+            toast.appendChild(el)
+            setTimeout(() => el.remove(), 2500)
+          }
+        } catch {
+          const toast = document.getElementById('toast-container')
+          if (toast) {
+            const el = document.createElement('div')
+            el.className = 'toast'
+            el.textContent = 'Sync failed'
+            toast.appendChild(el)
+            setTimeout(() => el.remove(), 2500)
+          }
+        } finally {
+          if (syncBtn) {
+            syncBtn.disabled = false
+            syncBtn.textContent = 'Sync All Shows'
+          }
+        }
+      })
+    this.container
+      .querySelector('#btn-refresh-cache')
+      ?.addEventListener('click', () => {
+        const toast = document.getElementById('toast-container')
+        if (toast) {
+          const el = document.createElement('div')
+          el.className = 'toast'
+          el.textContent = 'Cache refreshed!'
+          toast.appendChild(el)
+          setTimeout(() => el.remove(), 2500)
+        }
+      })
+    void this.loadFlairs()
     this.wireDeleteTestPosts(apiClient)
 
     // Add search functionality for timezone selector
-    const tzSearch = this.container.querySelector('#default-tz-search') as HTMLInputElement | null
-    const tzSelect = this.container.querySelector('#default-tz') as HTMLSelectElement | null
+    const tzSearch = this.container.querySelector(
+      '#default-tz-search',
+    ) as HTMLInputElement | null
+    const tzSelect = this.container.querySelector(
+      '#default-tz',
+    ) as HTMLSelectElement | null
     if (tzSearch && tzSelect) {
       tzSearch.addEventListener('input', () => {
         this.filterTimezoneOptions(tzSelect, tzSearch.value)
@@ -814,8 +1236,12 @@ export class GeneralSettingsPage {
    * test-subreddit guard independently).
    */
   private wireDeleteTestPosts(apiClient: ApiClient): void {
-    const btn = this.container.querySelector('#btn-delete-test-posts') as HTMLButtonElement | null
-    const statusEl = this.container.querySelector('#cleanup-status') as HTMLElement | null
+    const btn = this.container.querySelector(
+      '#btn-delete-test-posts',
+    ) as HTMLButtonElement | null
+    const statusEl = this.container.querySelector(
+      '#cleanup-status',
+    ) as HTMLElement | null
     if (!btn) return
 
     const showStatus = (message: string, ok: boolean): void => {
@@ -836,7 +1262,8 @@ export class GeneralSettingsPage {
         delete btn.dataset.armed
         btn.textContent = 'Delete Test Posts'
         if (!result || !('success' in result)) {
-          const detail = result && 'error' in result ? result.error : 'request failed'
+          const detail =
+            result && 'error' in result ? result.error : 'request failed'
           showStatus(`Delete failed: ${detail}`, false)
           return
         }
@@ -853,7 +1280,8 @@ export class GeneralSettingsPage {
       const preview = await apiClient.previewDevCleanup()
       btn.disabled = false
       if (!preview || !('success' in preview)) {
-        const detail = preview && 'error' in preview ? preview.error : 'request failed'
+        const detail =
+          preview && 'error' in preview ? preview.error : 'request failed'
         showStatus(`Could not run cleanup: ${detail}`, false)
         btn.textContent = 'Delete Test Posts'
         return
@@ -866,9 +1294,10 @@ export class GeneralSettingsPage {
       }
       const fromDb = preview.fromDb ?? 0
       const fromReddit = preview.fromReddit ?? 0
-      const source = fromReddit > 0
-        ? `${fromDb} in records, ${fromReddit} live on Reddit`
-        : `${fromDb} in records, none live on Reddit`
+      const source =
+        fromReddit > 0
+          ? `${fromDb} in records, ${fromReddit} live on Reddit`
+          : `${fromDb} in records, none live on Reddit`
       showStatus(
         `Found ${count} test post${count === 1 ? '' : 's'} (${source}). Click again to permanently delete them.`,
         false,
@@ -878,18 +1307,46 @@ export class GeneralSettingsPage {
     })
   }
 
-  private async loadFlairs(): Promise<void> { const select = this.container.querySelector('#default-flair') as HTMLSelectElement | null; if (!select) return; try { const rsp = await fetch('/api/v1/flairs'); if (!rsp.ok) return; const data = await rsp.json() as {success: boolean; flairs: {id: string; text: string}[]}; if (data.success && data.flairs.length > 0) for (const flair of data.flairs) { const opt = document.createElement('option'); opt.value = flair.id; opt.textContent = flair.text; select.appendChild(opt) } } catch {} }
+  private async loadFlairs(): Promise<void> {
+    const select = this.container.querySelector(
+      '#default-flair',
+    ) as HTMLSelectElement | null
+    if (!select) return
+    try {
+      const rsp = await fetch('/api/v1/flairs')
+      if (!rsp.ok) return
+      const data = (await rsp.json()) as {
+        success: boolean
+        flairs: {id: string; text: string}[]
+      }
+      if (data.success && data.flairs.length > 0)
+        for (const flair of data.flairs) {
+          const opt = document.createElement('option')
+          opt.value = flair.id
+          opt.textContent = flair.text
+          select.appendChild(opt)
+        }
+    } catch {}
+  }
 
-  private filterTimezoneOptions(select: HTMLSelectElement, query: string): void {
+  private filterTimezoneOptions(
+    select: HTMLSelectElement,
+    query: string,
+  ): void {
     const options = select.querySelectorAll('option')
     const lowerQuery = query.toLowerCase()
-    
+
     options.forEach(option => {
       const value = option.value.toLowerCase()
       const text = option.textContent?.toLowerCase() || ''
-      const label = TimezoneSelectorUtils.getFriendlyLabel(option.value).toLowerCase()
-      
-      const matches = value.includes(lowerQuery) || text.includes(lowerQuery) || label.includes(lowerQuery)
+      const label = TimezoneSelectorUtils.getFriendlyLabel(
+        option.value,
+      ).toLowerCase()
+
+      const matches =
+        value.includes(lowerQuery) ||
+        text.includes(lowerQuery) ||
+        label.includes(lowerQuery)
       option.style.display = matches ? '' : 'none'
     })
   }

@@ -44,7 +44,9 @@ const ICONS = {
 /** Prevents two sheets from ever being open at once (e.g. rapid double-tap on the menu button). */
 let activeSheet: HTMLElement | null = null
 
-export function openEpisodeActionsSheet(opts: EpisodeActionsSheetOptions): void {
+export function openEpisodeActionsSheet(
+  opts: EpisodeActionsSheetOptions,
+): void {
   if (activeSheet) closeSheet(activeSheet, () => {})
 
   const overlay = document.createElement('div')
@@ -52,13 +54,19 @@ export function openEpisodeActionsSheet(opts: EpisodeActionsSheetOptions): void 
 
   const items: string[] = []
   if (opts.hasPost && opts.onView) {
-    items.push(`<button class="ep-actions-item" data-action="view">${ICONS.view}<span>View Post</span></button>`)
+    items.push(
+      `<button class="ep-actions-item" data-action="view">${ICONS.view}<span>View Post</span></button>`,
+    )
   }
   if (opts.hasPost && opts.onEdit && (opts.canEdit ?? opts.hasPost)) {
-    items.push(`<button class="ep-actions-item" data-action="edit">${ICONS.edit}<span>Edit</span></button>`)
+    items.push(
+      `<button class="ep-actions-item" data-action="edit">${ICONS.edit}<span>Edit</span></button>`,
+    )
   }
   if (opts.hasPost && opts.onDelete) {
-    items.push(`<button class="ep-actions-item ep-actions-delete" data-action="delete">${ICONS.delete}<span>Delete</span></button>`)
+    items.push(
+      `<button class="ep-actions-item ep-actions-delete" data-action="delete">${ICONS.delete}<span>Delete</span></button>`,
+    )
   }
 
   overlay.innerHTML = `
@@ -73,10 +81,13 @@ export function openEpisodeActionsSheet(opts: EpisodeActionsSheetOptions): void 
   document.documentElement.appendChild(overlay)
   activeSheet = overlay
 
-  const close = () => closeSheet(overlay, () => { activeSheet = null })
+  const close = () =>
+    closeSheet(overlay, () => {
+      activeSheet = null
+    })
 
   // Tap backdrop to dismiss (but not the sheet itself)
-  overlay.addEventListener('mousedown', (e) => {
+  overlay.addEventListener('mousedown', e => {
     if (e.target === overlay) close()
   })
 
@@ -90,19 +101,21 @@ export function openEpisodeActionsSheet(opts: EpisodeActionsSheetOptions): void 
   document.addEventListener('keydown', onKey)
 
   // Wire action buttons
-  overlay.querySelectorAll<HTMLButtonElement>('.ep-actions-item').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const action = btn.dataset.action
-      close()
-      // Defer callback slightly so the sheet's close animation isn't
-      // interrupted by whatever the callback does (e.g. opening a prompt/confirm).
-      setTimeout(() => {
-        if (action === 'view') opts.onView?.()
-        else if (action === 'edit') opts.onEdit?.()
-        else if (action === 'delete') opts.onDelete?.()
-      }, 180)
+  overlay
+    .querySelectorAll<HTMLButtonElement>('.ep-actions-item')
+    .forEach(btn => {
+      btn.addEventListener('click', () => {
+        const action = btn.dataset.action
+        close()
+        // Defer callback slightly so the sheet's close animation isn't
+        // interrupted by whatever the callback does (e.g. opening a prompt/confirm).
+        setTimeout(() => {
+          if (action === 'view') opts.onView?.()
+          else if (action === 'edit') opts.onEdit?.()
+          else if (action === 'delete') opts.onDelete?.()
+        }, 180)
+      })
     })
-  })
 }
 
 function closeSheet(overlay: HTMLElement, onDone: () => void): void {

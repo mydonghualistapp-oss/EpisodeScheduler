@@ -14,10 +14,13 @@
 import type {TrackedShow} from '../../shared/models/TrackedShow.ts'
 import {providerRegistry} from '../providers/ProviderRegistry.ts'
 
-export async function enrichShowLinksFromAniList(trackedShow: TrackedShow): Promise<boolean> {
+export async function enrichShowLinksFromAniList(
+  trackedShow: TrackedShow,
+): Promise<boolean> {
   const show = trackedShow.show
   const hasLinks =
-    (show.externalLinks?.length ?? 0) > 0 || (show.streamingLinks?.length ?? 0) > 0
+    (show.externalLinks?.length ?? 0) > 0 ||
+    (show.streamingLinks?.length ?? 0) > 0
   if (hasLinks) return false
   const showTitle = show.title?.trim()
   if (!showTitle) return false
@@ -29,16 +32,23 @@ export async function enrichShowLinksFromAniList(trackedShow: TrackedShow): Prom
     const results = await provider.searchShows(showTitle)
     // Prefer an exact title match; fall back to the first result.
     const match =
-      results.find((r) => r.show.title?.toLowerCase() === showTitle.toLowerCase()) ??
-      results[0]
+      results.find(
+        r => r.show.title?.toLowerCase() === showTitle.toLowerCase(),
+      ) ?? results[0]
     if (!match) return false
 
     let changed = false
-    if ((show.externalLinks?.length ?? 0) === 0 && match.show.externalLinks?.length) {
+    if (
+      (show.externalLinks?.length ?? 0) === 0 &&
+      match.show.externalLinks?.length
+    ) {
       show.externalLinks = match.show.externalLinks
       changed = true
     }
-    if ((show.streamingLinks?.length ?? 0) === 0 && match.show.streamingLinks?.length) {
+    if (
+      (show.streamingLinks?.length ?? 0) === 0 &&
+      match.show.streamingLinks?.length
+    ) {
       show.streamingLinks = match.show.streamingLinks
       changed = true
     }
@@ -55,15 +65,15 @@ export async function enrichShowLinksFromAniList(trackedShow: TrackedShow): Prom
       show.updatedAt = new Date()
       console.log(
         `[AniListLinks] Enriched "${show.title}": ` +
-        `${show.externalLinks?.length ?? 0} external, ` +
-        `${show.streamingLinks?.length ?? 0} streaming link(s)`,
+          `${show.externalLinks?.length ?? 0} external, ` +
+          `${show.streamingLinks?.length ?? 0} streaming link(s)`,
       )
     }
     return changed
   } catch (err) {
     console.warn(
       `[AniListLinks] Enrichment failed for "${showTitle}": ` +
-      (err instanceof Error ? err.message : String(err)),
+        (err instanceof Error ? err.message : String(err)),
     )
     return false
   }

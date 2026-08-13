@@ -48,13 +48,7 @@
  *    exists for an episode before creating a duplicate.
  */
 import type {Episode} from '../../shared/models/Episode.ts'
-import {StorageService} from '../services/storage/StorageService.ts'
-
-/** Extract the provider prefix from an internal episode ID (e.g. "tvmaze-ep-12345" → "tvmaze"). */
-function extractProviderFromEpisodeId(id: string): string {
-  const idx = id.indexOf('-ep-')
-  return idx > 0 ? id.slice(0, idx) : id
-}
+import type {StorageService} from '../services/storage/StorageService.ts'
 
 /** Extract the provider prefix from an internal show ID (e.g. "tvmaze-355" → "tvmaze").
  *  Uses indexOf (first hyphen) — NOT lastIndexOf — because AnimeSchedule
@@ -84,18 +78,32 @@ export class EpisodeRepository {
     const externalId = episode.externalId
 
     // Primary storage: episodes:{showId} hash, field = externalId
-    await this.storage.hset(`episodes:${showId}`, externalId, JSON.stringify(episode))
+    await this.storage.hset(
+      `episodes:${showId}`,
+      externalId,
+      JSON.stringify(episode),
+    )
 
     // Index 1: id → {showId}|{externalId}
-    await this.storage.set(`episodes:index:id:${episode.id}`, `${showId}|${externalId}`)
+    await this.storage.set(
+      `episodes:index:id:${episode.id}`,
+      `${showId}|${externalId}`,
+    )
 
     // Index 2: provider:externalId → episodeId
     const provider = extractProviderFromShowId(showId)
-    await this.storage.set(`episodes:index:ext:${provider}:${externalId}`, episode.id)
+    await this.storage.set(
+      `episodes:index:ext:${provider}:${externalId}`,
+      episode.id,
+    )
 
     // Index 3: airdate:{YYYY-MM-DD} hash, field = episodeId → "1"
     if (episode.airDate) {
-      await this.storage.hset(`episodes:airdate:${episode.airDate}`, episode.id, '1')
+      await this.storage.hset(
+        `episodes:airdate:${episode.airDate}`,
+        episode.id,
+        '1',
+      )
     }
   }
 
@@ -140,7 +148,7 @@ export class EpisodeRepository {
       // Recreate the episode fresh so the index gets cleaned up.
       console.warn(
         `[EpisodeRepo] upsert ORPHAN INDEX: external index ${indexKey} points to ${existingId} ` +
-        `but getById returned null — overwriting with new episode`,
+          `but getById returned null — overwriting with new episode`,
       )
     }
 
@@ -193,8 +201,13 @@ export class EpisodeRepository {
    * @param provider - Provider name (e.g. "tvmaze", "animeschedule")
    * @param externalId - The provider's episode ID (e.g. "12345", "swallowed-star-193")
    */
-  async getByExternalId(provider: string, externalId: string): Promise<Episode | null> {
-    const episodeId = await this.storage.get(`episodes:index:ext:${provider}:${externalId}`)
+  async getByExternalId(
+    provider: string,
+    externalId: string,
+  ): Promise<Episode | null> {
+    const episodeId = await this.storage.get(
+      `episodes:index:ext:${provider}:${externalId}`,
+    )
     if (!episodeId) return null
     return this.getById(episodeId)
   }
@@ -204,7 +217,9 @@ export class EpisodeRepository {
    * O(1) — reads the external index only.
    */
   async exists(provider: string, externalId: string): Promise<boolean> {
-    const episodeId = await this.storage.get(`episodes:index:ext:${provider}:${externalId}`)
+    const episodeId = await this.storage.get(
+      `episodes:index:ext:${provider}:${externalId}`,
+    )
     return episodeId !== null
   }
 
@@ -214,9 +229,10 @@ export class EpisodeRepository {
    */
   async getByShowId(showId: string): Promise<Episode[]> {
     const raw = await this.storage.hgetall(`episodes:${showId}`)
-    const episodes = Object.values(raw).map((r) => JSON.parse(r) as Episode)
+    const episodes = Object.values(raw).map(r => JSON.parse(r) as Episode)
     episodes.sort((a, b) => {
-      if (a.seasonNumber !== b.seasonNumber) return a.seasonNumber - b.seasonNumber
+      if (a.seasonNumber !== b.seasonNumber)
+        return a.seasonNumber - b.seasonNumber
       return a.episodeNumber - b.episodeNumber
     })
     return episodes
@@ -228,7 +244,9 @@ export class EpisodeRepository {
   async getUpcomingByShowId(showId: string): Promise<Episode[]> {
     const all = await this.getByShowId(showId)
     const now = new Date()
-    return all.filter((e) => !e.isAired || (e.airDate && new Date(e.airDate) > now))
+    return all.filter(
+      e => !e.isAired || (e.airDate && new Date(e.airDate) > now),
+    )
   }
 
   /**
@@ -238,7 +256,9 @@ export class EpisodeRepository {
   async getNextEpisode(showId: string): Promise<Episode | null> {
     const upcoming = await this.getUpcomingByShowId(showId)
     if (upcoming.length === 0) return null
-    upcoming.sort((a, b) => new Date(a.airDate).getTime() - new Date(b.airDate).getTime())
+    upcoming.sort(
+      (a, b) => new Date(a.airDate).getTime() - new Date(b.airDate).getTime(),
+    )
     return upcoming[0] ?? null
   }
 
@@ -263,7 +283,10 @@ export class EpisodeRepository {
    * Iterates day-by-day through the range, reading the airdate index for each day.
    * Limited to ~31 days max to avoid performance issues.
    */
-  async getByAirDateRange(fromDate: string, toDate: string): Promise<Episode[]> {
+  async getByAirDateRange(
+    fromDate: string,
+    toDate: string,
+  ): Promise<Episode[]> {
     const episodes: Episode[] = []
     const from = new Date(fromDate)
     const to = new Date(toDate)
@@ -284,7 +307,10 @@ export class EpisodeRepository {
    * Update specific fields on an existing episode.
    * O(1) — getById then save (which re-writes indexes).
    */
-  async updateEpisode(id: string, patch: Partial<Episode>): Promise<Episode | null> {
+  async updateEpisode(
+    id: string,
+    patch: Partial<Episode>,
+  ): Promise<Episode | null> {
     const existing = await this.getById(id)
     if (!existing) return null
 
@@ -307,7 +333,7 @@ export class EpisodeRepository {
    */
   async deleteByShowId(showId: string): Promise<void> {
     const all = await this.storage.hgetall(`episodes:${showId}`)
-    const episodes = Object.values(all).map((r) => JSON.parse(r) as Episode)
+    const episodes = Object.values(all).map(r => JSON.parse(r) as Episode)
     const provider = extractProviderFromShowId(showId)
 
     // Clean all indexes for each episode

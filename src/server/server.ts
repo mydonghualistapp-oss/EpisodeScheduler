@@ -1,16 +1,44 @@
-import {once} from 'node:events'
 import type {IncomingMessage, ServerResponse} from 'node:http'
 import {context, reddit} from '@devvit/web/server'
-import type {PartialJsonValue, TriggerResponse, UiResponse} from '@devvit/web/shared'
+import type {
+  PartialJsonValue,
+  TriggerResponse,
+  UiResponse,
+} from '@devvit/web/shared'
 import {Endpoint, EndpointMethod, type ErrorRsp} from '../shared/api.ts'
-import {handleSearchShows, handleTrackShow, handleListTracked, handleUntrackShow, handleGetSeasons, handleGetSubreddit, handleGetUpcomingEpisode, handleGetTrackedEpisodes, handleSyncShow, handleGetShowSettings, handleUpdateShowSettings, ensureProvidersInitialized} from './api/v1/shows.ts'
-import {handleGetSchedule, handleTriggerSchedule, handleRetryPost, handleDeletePost, handleEditPost, handleGetPostContent, handleClearFailedPosts} from './api/v1/schedule.ts'
-import {handleGetSettings, handleUpdateSettings, handleGetFlairs} from './api/v1/settings.ts'
-import {handleDevCleanup} from './workers/DevCleanupAction.ts'
+import {
+  handleClearFailedPosts,
+  handleDeletePost,
+  handleEditPost,
+  handleGetPostContent,
+  handleGetSchedule,
+  handleRetryPost,
+  handleTriggerSchedule,
+} from './api/v1/schedule.ts'
+import {
+  handleGetFlairs,
+  handleGetSettings,
+  handleUpdateSettings,
+} from './api/v1/settings.ts'
+import {
+  ensureProvidersInitialized,
+  handleGetSeasons,
+  handleGetShowSettings,
+  handleGetSubreddit,
+  handleGetTrackedEpisodes,
+  handleGetUpcomingEpisode,
+  handleListTracked,
+  handleSearchShows,
+  handleSyncShow,
+  handleTrackShow,
+  handleUntrackShow,
+  handleUpdateShowSettings,
+} from './api/v1/shows.ts'
 import {SchedulerJob} from './jobs/SchedulerJob.ts'
-import {StorageService} from './services/storage/StorageService.ts'
 import {RedditPostService} from './services/reddit/RedditPostService.ts'
+import {StorageService} from './services/storage/StorageService.ts'
 import {devTelemetry} from './services/telemetry/DevTelemetry.ts'
+import {handleDevCleanup} from './workers/DevCleanupAction.ts'
 
 type AnyRsp = UiResponse | TriggerResponse | ErrorRsp
 
@@ -27,12 +55,12 @@ async function startSchedulerOnce(): Promise<void> {
     const ids = await storage.hkeys('tracked:all')
     if (ids.length === 0) {
       console.log('[Scheduler] No tracked shows yet — tick idle')
-      scheduler.start()
+      await scheduler.start()
       return
     }
     console.log('[Scheduler] Starting...')
     devTelemetry.setSchedulerState({running: true})
-    scheduler.start()
+    await scheduler.start()
   } catch (err) {
     console.error('[Scheduler] Failed to start:', err)
   }
@@ -274,7 +302,8 @@ async function handleSyncStatus(rspMsg: ServerResponse): Promise<void> {
  *  and failed post counts plus sync status. */
 async function handleDashboardSummary(rspMsg: ServerResponse): Promise<void> {
   try {
-    const PostRepository = (await import('./repositories/PostRepository.ts')).PostRepository
+    const PostRepository = (await import('./repositories/PostRepository.ts'))
+      .PostRepository
     const postRepo = new PostRepository(storage)
 
     const [scheduled, pending, posted, failed, retrying] = await Promise.all([
@@ -289,18 +318,21 @@ async function handleDashboardSummary(rspMsg: ServerResponse): Promise<void> {
     // id in case a post transitioned and appears in both status indexes.
     const seen = new Set<string>()
     const upcoming = [...scheduled, ...pending]
-      .filter((p) => {
+      .filter(p => {
         if (seen.has(p.id)) return false
         seen.add(p.id)
         return true
       })
-      .sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime())
+      .sort(
+        (a, b) =>
+          new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime(),
+      )
 
     const data = {
       success: true as const,
       data: {
         upcomingCount: upcoming.length,
-        upcoming: upcoming.slice(0, 10).map((p) => ({
+        upcoming: upcoming.slice(0, 10).map(p => ({
           id: p.id,
           title: p.title,
           scheduledAt: p.scheduledAt,
@@ -309,7 +341,7 @@ async function handleDashboardSummary(rspMsg: ServerResponse): Promise<void> {
         })),
         publishedCount: posted.length,
         failedCount: failed.length + retrying.length,
-        failedPosts: [...failed, ...retrying].slice(0, 10).map((p) => ({
+        failedPosts: [...failed, ...retrying].slice(0, 10).map(p => ({
           id: p.id,
           title: p.title,
           error: p.errorMessage ?? 'Unknown error',
@@ -342,13 +374,22 @@ async function handleNextEpisode(rspMsg: ServerResponse): Promise<void> {
       return
     }
 
-    const raw = await storage.mget(ids.map((id) => `tracked:${id}`))
-    const shows = raw.filter((r): r is string => r !== null).map((r) => JSON.parse(r))
+    const raw = await storage.mget(ids.map(id => `tracked:${id}`))
+    const shows = raw
+      .filter((r): r is string => r !== null)
+      .map(r => JSON.parse(r))
 
-    let best: {showTitle: string; episodeTitle: string; seasonNumber: number; episodeNumber: number; airDateTimeUtc: string} | null = null
+    let best: {
+      showTitle: string
+      episodeTitle: string
+      seasonNumber: number
+      episodeNumber: number
+      airDateTimeUtc: string
+    } | null = null
 
     for (const tracked of shows) {
-      const episodeRepo = (await import('./repositories/EpisodeRepository.ts')).EpisodeRepository
+      const episodeRepo = (await import('./repositories/EpisodeRepository.ts'))
+        .EpisodeRepository
       const repo = new episodeRepo(storage)
       const next = await repo.getNextEpisode(tracked.show.id)
       if (!next) continue
@@ -356,11 +397,16 @@ async function handleNextEpisode(rspMsg: ServerResponse): Promise<void> {
       const airTime = next.airDateTimeUtc
         ? next.airDateTimeUtc
         : next.airDate
-          ? new Date(next.airTime ? `${next.airDate}T${next.airTime}` : next.airDate).toISOString()
+          ? new Date(
+              next.airTime ? `${next.airDate}T${next.airTime}` : next.airDate,
+            ).toISOString()
           : null
       if (!airTime) continue
 
-      if (!best || new Date(airTime).getTime() < new Date(best.airDateTimeUtc).getTime()) {
+      if (
+        !best ||
+        new Date(airTime).getTime() < new Date(best.airDateTimeUtc).getTime()
+      ) {
         best = {
           showTitle: tracked.show.title,
           episodeTitle: next.title,
@@ -387,13 +433,25 @@ async function handleCountdowns(rspMsg: ServerResponse): Promise<void> {
       return
     }
 
-    const raw = await storage.mget(ids.map((id) => `tracked:${id}`))
-    const shows = raw.filter((r): r is string => r !== null).map((r) => JSON.parse(r))
+    const raw = await storage.mget(ids.map(id => `tracked:${id}`))
+    const shows = raw
+      .filter((r): r is string => r !== null)
+      .map(r => JSON.parse(r))
 
-    const results: {showTitle: string; showYear: number; network: string; type: string; seasonNumber: number; episodeNumber: number; episodeTitle: string; airDateTimeUtc: string}[] = []
+    const results: {
+      showTitle: string
+      showYear: number
+      network: string
+      type: string
+      seasonNumber: number
+      episodeNumber: number
+      episodeTitle: string
+      airDateTimeUtc: string
+    }[] = []
 
     for (const tracked of shows) {
-      const episodeRepo = (await import('./repositories/EpisodeRepository.ts')).EpisodeRepository
+      const episodeRepo = (await import('./repositories/EpisodeRepository.ts'))
+        .EpisodeRepository
       const repo = new episodeRepo(storage)
       const next = await repo.getNextEpisode(tracked.show.id)
       if (!next) continue
@@ -401,7 +459,9 @@ async function handleCountdowns(rspMsg: ServerResponse): Promise<void> {
       const airTime = next.airDateTimeUtc
         ? next.airDateTimeUtc
         : next.airDate
-          ? new Date(next.airTime ? `${next.airDate}T${next.airTime}` : next.airDate).toISOString()
+          ? new Date(
+              next.airTime ? `${next.airDate}T${next.airTime}` : next.airDate,
+            ).toISOString()
           : null
       if (!airTime) continue
 
@@ -417,7 +477,11 @@ async function handleCountdowns(rspMsg: ServerResponse): Promise<void> {
       })
     }
 
-    results.sort((a, b) => new Date(a.airDateTimeUtc).getTime() - new Date(b.airDateTimeUtc).getTime())
+    results.sort(
+      (a, b) =>
+        new Date(a.airDateTimeUtc).getTime() -
+        new Date(b.airDateTimeUtc).getTime(),
+    )
     writeJson(200, {success: true, data: results}, rspMsg)
   } catch (err) {
     console.error('[countdowns] Error:', err)
@@ -425,20 +489,29 @@ async function handleCountdowns(rspMsg: ServerResponse): Promise<void> {
   }
 }
 
-async function handleImageProxy(reqMsg: IncomingMessage, rspMsg: ServerResponse): Promise<void> {
-  const url = new URL(reqMsg.url ?? '', `http://${reqMsg.headers.host ?? 'localhost'}`)
+async function handleImageProxy(
+  reqMsg: IncomingMessage,
+  rspMsg: ServerResponse,
+): Promise<void> {
+  const url = new URL(
+    reqMsg.url ?? '',
+    `http://${reqMsg.headers.host ?? 'localhost'}`,
+  )
   const targetUrl = url.searchParams.get('url')
 
   // Only allow proxy for approved external image domains, plus Reddit CDN
   // URLs (i.redd.it, preview.redd.it) as a fallback in case ImageUploadService
   // couldn't upload and returned the original external URL.
-  if (!targetUrl || !(
-    targetUrl.startsWith('https://static.tvmaze.com/') ||
-    targetUrl.startsWith('https://img.animeschedule.net/') ||
-    targetUrl.startsWith('https://simkl.in/') ||
-    targetUrl.startsWith('https://i.redd.it/') ||
-    targetUrl.startsWith('https://preview.redd.it/')
-  )) {
+  if (
+    !targetUrl ||
+    !(
+      targetUrl.startsWith('https://static.tvmaze.com/') ||
+      targetUrl.startsWith('https://img.animeschedule.net/') ||
+      targetUrl.startsWith('https://simkl.in/') ||
+      targetUrl.startsWith('https://i.redd.it/') ||
+      targetUrl.startsWith('https://preview.redd.it/')
+    )
+  ) {
     console.warn(`[image-proxy] Rejected: ${targetUrl ?? '(no url)'}`)
     rspMsg.writeHead(400, {'Content-Type': 'text/plain'})
     rspMsg.end('Invalid or unsupported image URL')
@@ -482,13 +555,6 @@ async function routeMenuNewPost(): Promise<UiResponse> {
 async function routeAppInstall(): Promise<TriggerResponse> {
   await reddit.submitCustomPost({title: context.appSlug})
   return {}
-}
-
-async function readJson<T>(reqMsg: IncomingMessage): Promise<T> {
-  const chunks: Uint8Array[] = []
-  reqMsg.on('data', chunk => chunks.push(chunk))
-  await once(reqMsg, 'end')
-  return JSON.parse(`${Buffer.concat(chunks)}`)
 }
 
 function writeJson<T extends PartialJsonValue>(

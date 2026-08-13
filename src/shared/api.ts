@@ -19,7 +19,13 @@ export type SearchShowsResult = {
 }
 
 /** Search shows response. */
-export type SearchShowsRsp = {success: true; data: SearchShowsResult[]; providerStatus?: {total: number; succeeded: number; failed: number}} | ErrorRsp
+export type SearchShowsRsp =
+  | {
+      success: true
+      data: SearchShowsResult[]
+      providerStatus?: {total: number; succeeded: number; failed: number}
+    }
+  | ErrorRsp
 
 /** A single season result from the seasons endpoint. */
 export type SeasonResult = {
@@ -109,7 +115,15 @@ export type EpisodeWithStatus = {
   postId?: string
 }
 
-export type ScheduledPostStatusForUI = 'pending' | 'scheduled' | 'posting' | 'posted' | 'retrying' | 'failed' | 'cancelled' | 'archived'
+export type ScheduledPostStatusForUI =
+  | 'pending'
+  | 'scheduled'
+  | 'posting'
+  | 'posted'
+  | 'retrying'
+  | 'failed'
+  | 'cancelled'
+  | 'archived'
 
 /** Upcoming schedule item. */
 export type ScheduleItem = {
@@ -123,9 +137,7 @@ export type ScheduleItem = {
 }
 
 /** Get schedule response. */
-export type GetScheduleRsp =
-  | {success: true; data: ScheduleItem[]}
-  | ErrorRsp
+export type GetScheduleRsp = {success: true; data: ScheduleItem[]} | ErrorRsp
 
 /** Clear failed posts / reset episodes response. */
 export type ClearFailedPostsRsp =
@@ -133,9 +145,7 @@ export type ClearFailedPostsRsp =
   | ErrorRsp
 
 /** Sync-all response. */
-export type SyncAllRsp =
-  | {success: true; showsSynced: number}
-  | ErrorRsp
+export type SyncAllRsp = {success: true; showsSynced: number} | ErrorRsp
 
 /** Sync status for the dashboard. */
 export type SyncStatusData = {

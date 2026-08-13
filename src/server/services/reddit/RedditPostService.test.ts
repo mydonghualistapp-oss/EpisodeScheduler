@@ -7,7 +7,10 @@
  */
 import assert from 'node:assert/strict'
 import {describe, it, mock} from 'node:test'
-import type {Comment, Post} from '@devvit/public-api/apis/reddit/models/index.js'
+import type {
+  Comment,
+  Post,
+} from '@devvit/public-api/apis/reddit/models/index.js'
 
 import {RedditApiError, RedditPostService} from './RedditPostService.ts'
 
@@ -57,12 +60,18 @@ describe('RedditPostService', () => {
       mockReddit.submitPost.mock.mockImplementation(async () => mockPost())
       const service = new RedditPostService(mockReddit as any)
 
-      const postId = await service.createDiscussionPost('testsub', 'Test Title', 'Test body')
+      const postId = await service.createDiscussionPost(
+        'testsub',
+        'Test Title',
+        'Test body',
+      )
 
       assert.equal(postId, 't3_abc123')
       assert.equal(mockReddit.submitPost.mock.callCount(), 1)
 
-      const [opts] = mockReddit.submitPost.mock.calls[0]!.arguments as [Record<string, unknown>]
+      const [opts] = mockReddit.submitPost.mock.calls[0]!.arguments as [
+        Record<string, unknown>,
+      ]
       assert.equal(opts.subredditName, 'testsub')
       assert.equal(opts.title, 'Test Title')
       assert.equal(opts.text, 'Test body')
@@ -116,13 +125,15 @@ describe('RedditPostService', () => {
       await service.postStickyComment('t3_abc123', 'Welcome to the discussion!')
 
       assert.equal(mockReddit.submitComment.mock.callCount(), 1)
-      const [submitOpts] = mockReddit.submitComment.mock.calls[0]!.arguments as [Record<string, unknown>]
+      const [submitOpts] = mockReddit.submitComment.mock.calls[0]!
+        .arguments as [Record<string, unknown>]
       assert.equal(submitOpts.id, 't3_abc123')
       assert.equal(submitOpts.text, 'Welcome to the discussion!')
       assert.equal(submitOpts.runAs, 'APP')
 
       assert.equal((comment.distinguish as any).mock.callCount(), 1)
-      const [sticky] = (comment.distinguish as any).mock.calls[0]!.arguments as [boolean]
+      const [sticky] = (comment.distinguish as any).mock.calls[0]!
+        .arguments as [boolean]
       assert.equal(sticky, true)
     })
 
@@ -134,7 +145,9 @@ describe('RedditPostService', () => {
 
       await service.postStickyComment('abc123', 'Comment')
 
-      const [opts] = mockReddit.submitComment.mock.calls[0]!.arguments as [Record<string, unknown>]
+      const [opts] = mockReddit.submitComment.mock.calls[0]!.arguments as [
+        Record<string, unknown>,
+      ]
       assert.equal(opts.id, 't3_abc123')
     })
 
@@ -167,11 +180,15 @@ describe('RedditPostService', () => {
       await service.assignPostFlair('t3_abc123', 'flair_template_42')
 
       assert.equal(mockReddit.getPostById.mock.callCount(), 1)
-      const [getArg] = mockReddit.getPostById.mock.calls[0]!.arguments as [string]
+      const [getArg] = mockReddit.getPostById.mock.calls[0]!.arguments as [
+        string,
+      ]
       assert.equal(getArg, 't3_abc123')
 
       assert.equal(mockReddit.setPostFlair.mock.callCount(), 1)
-      const [flairOpts] = mockReddit.setPostFlair.mock.calls[0]!.arguments as [Record<string, unknown>]
+      const [flairOpts] = mockReddit.setPostFlair.mock.calls[0]!.arguments as [
+        Record<string, unknown>,
+      ]
       assert.equal(flairOpts.subredditName, 'testsub')
       assert.equal(flairOpts.postId, 't3_abc123')
       assert.equal(flairOpts.flairTemplateId, 'flair_template_42')
@@ -230,15 +247,23 @@ describe('RedditPostService', () => {
 
   describe('getPostContent', () => {
     it('should return the current title and body from Reddit', async () => {
-      const post = mockPost({title: 'Manually Edited Title', body: 'Manual body with **markdown**'})
+      const post = mockPost({
+        title: 'Manually Edited Title',
+        body: 'Manual body with **markdown**',
+      })
       const mockReddit = createMockReddit()
       mockReddit.getPostById.mock.mockImplementation(async () => post)
       const service = new RedditPostService(mockReddit as any)
 
       const content = await service.getPostContent('t3_abc123')
 
-      assert.deepEqual(content, {title: 'Manually Edited Title', body: 'Manual body with **markdown**'})
-      const [getArg] = mockReddit.getPostById.mock.calls[0]!.arguments as [string]
+      assert.deepEqual(content, {
+        title: 'Manually Edited Title',
+        body: 'Manual body with **markdown**',
+      })
+      const [getArg] = mockReddit.getPostById.mock.calls[0]!.arguments as [
+        string,
+      ]
       assert.equal(getArg, 't3_abc123')
     })
 
@@ -249,7 +274,9 @@ describe('RedditPostService', () => {
 
       await service.getPostContent('abc123')
 
-      const [getArg] = mockReddit.getPostById.mock.calls[0]!.arguments as [string]
+      const [getArg] = mockReddit.getPostById.mock.calls[0]!.arguments as [
+        string,
+      ]
       assert.equal(getArg, 't3_abc123')
     })
 
@@ -282,7 +309,9 @@ describe('RedditPostService', () => {
       await service.editPost('t3_abc123', 'New body', 'Test Post')
 
       assert.equal((post.edit as any).mock.callCount(), 1)
-      const [editOpts] = (post.edit as any).mock.calls[0]!.arguments as [Record<string, unknown>]
+      const [editOpts] = (post.edit as any).mock.calls[0]!.arguments as [
+        Record<string, unknown>,
+      ]
       assert.equal(editOpts.text, 'New body')
     })
 
@@ -294,7 +323,9 @@ describe('RedditPostService', () => {
 
       await service.editPost('abc123', 'New body')
 
-      const [getArg] = mockReddit.getPostById.mock.calls[0]!.arguments as [string]
+      const [getArg] = mockReddit.getPostById.mock.calls[0]!.arguments as [
+        string,
+      ]
       assert.equal(getArg, 't3_abc123')
       assert.equal((post.edit as any).mock.callCount(), 1)
     })
@@ -355,7 +386,9 @@ describe('RedditPostService', () => {
 
       await service.lockPost('abc123')
 
-      const [getArg] = mockReddit.getPostById.mock.calls[0]!.arguments as [string]
+      const [getArg] = mockReddit.getPostById.mock.calls[0]!.arguments as [
+        string,
+      ]
       assert.equal(getArg, 't3_abc123')
     })
 

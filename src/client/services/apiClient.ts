@@ -299,9 +299,12 @@ export class ApiClient {
   /** Dev-only: permanently delete the app's posts (test subreddit only). */
   async runDevCleanup(): Promise<DevCleanupRsp | null> {
     try {
-      return await this.request<DevCleanupRsp>('api/v1/dev/cleanup?confirm=true', {
-        method: 'POST',
-      })
+      return await this.request<DevCleanupRsp>(
+        'api/v1/dev/cleanup?confirm=true',
+        {
+          method: 'POST',
+        },
+      )
     } catch {
       return null
     }
@@ -385,15 +388,19 @@ export class ApiClient {
    * the show's episode records are also wiped and re-synced from the provider
    * (used to purge contaminated episode data).
    */
-  async clearFailedPosts(trackedShowId: string, resetEpisodes = false): Promise<{cleared: number; episodesReset: number}> {
+  async clearFailedPosts(
+    trackedShowId: string,
+    resetEpisodes = false,
+  ): Promise<{cleared: number; episodesReset: number}> {
     try {
-      const rsp = await this.request<{success: boolean; cleared: number; episodesReset: number}>(
-        'api/v1/schedule/clear-failed',
-        {
-          method: 'POST',
-          body: JSON.stringify({trackedShowId, resetEpisodes}),
-        },
-      )
+      const rsp = await this.request<{
+        success: boolean
+        cleared: number
+        episodesReset: number
+      }>('api/v1/schedule/clear-failed', {
+        method: 'POST',
+        body: JSON.stringify({trackedShowId, resetEpisodes}),
+      })
       return {cleared: rsp.cleared ?? 0, episodesReset: rsp.episodesReset ?? 0}
     } catch {
       return {cleared: 0, episodesReset: 0}

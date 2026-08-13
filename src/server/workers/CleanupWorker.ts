@@ -2,11 +2,11 @@
  * Worker responsible for maintenance and cleanup tasks.
  * Runs on a longer interval than the scheduler tick.
  */
-import type {ScheduledPost, ScheduledPostStatus} from '../../shared/models/ScheduledPost.ts'
-import {PostRepository} from '../repositories/PostRepository.ts'
+import type {ScheduledPostStatus} from '../../shared/models/ScheduledPost.ts'
 import {EpisodeRepository} from '../repositories/EpisodeRepository.ts'
+import {PostRepository} from '../repositories/PostRepository.ts'
 import {ShowRepository} from '../repositories/ShowRepository.ts'
-import {StorageService} from '../services/storage/StorageService.ts'
+import type {StorageService} from '../services/storage/StorageService.ts'
 
 const ARCHIVE_AFTER_DAYS = 30
 const FAILED_RETENTION_DAYS = 7
@@ -26,13 +26,14 @@ export class CleanupWorker {
 
   /** Archive posted threads older than the retention period. */
   async archiveOldPosts(): Promise<number> {
-    const cutoff = new Date(Date.now() - ARCHIVE_AFTER_DAYS * 86_400_000).toISOString()
+    const cutoff = new Date(
+      Date.now() - ARCHIVE_AFTER_DAYS * 86_400_000,
+    ).toISOString()
     return this.postRepo.archiveOldPosts(cutoff)
   }
 
   /** Clean up failed post records beyond retry limit by marking them as failed. */
   async cleanFailedPosts(): Promise<number> {
-    const retryable = await this.postRepo.getRetryablePosts()
     // Posts that are NOT retryable (exhausted retries) and have status 'retrying'
     const allRetrying = await this.postRepo.getByStatus('retrying')
     let cleaned = 0
@@ -60,7 +61,7 @@ export class CleanupWorker {
     // Since we don't have direct access to the tracking storage, we check
     // all shows that exist vs all episode collections
     const allShows = await this.showRepo.getAll()
-    const activeShowIds = new Set(allShows.map((s) => s.id))
+    const activeShowIds = new Set(allShows.map(s => s.id))
     let removed = 0
 
     // For each show that exists, check if it has episodes but is not in the active show list
@@ -107,7 +108,12 @@ export class CleanupWorker {
   }
 
   /** Run all cleanup tasks. Returns summary of actions taken. */
-  async runAll(): Promise<{archived: number; cleaned: number; orphanedPosts: number; orphanedEpisodes: number}> {
+  async runAll(): Promise<{
+    archived: number
+    cleaned: number
+    orphanedPosts: number
+    orphanedEpisodes: number
+  }> {
     const archived = await this.archiveOldPosts()
     const cleaned = await this.cleanFailedPosts()
     const orphanedPosts = await this.removeOrphanedPosts()

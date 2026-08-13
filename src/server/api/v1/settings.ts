@@ -6,11 +6,15 @@
  * POST /api/v1/settings — Update settings for a subreddit
  */
 import type {IncomingMessage, ServerResponse} from 'node:http'
-import type {PartialJsonValue} from '@devvit/web/shared'
-import type {GetSettingsRsp, UpdateSettingsRsp, AppSettingsPayload} from '../../../shared/api.ts'
-import {StorageService} from '../../services/storage/StorageService.ts'
-import {SettingsService} from '../../services/SettingsService.ts'
 import {reddit} from '@devvit/web/server'
+import type {PartialJsonValue} from '@devvit/web/shared'
+import type {
+  AppSettingsPayload,
+  GetSettingsRsp,
+  UpdateSettingsRsp,
+} from '../../../shared/api.ts'
+import {SettingsService} from '../../services/SettingsService.ts'
+import {StorageService} from '../../services/storage/StorageService.ts'
 
 const storage = new StorageService()
 const settingsService = new SettingsService(storage)
@@ -37,7 +41,10 @@ export async function handleGetSettings(
   rspMsg: ServerResponse,
 ): Promise<void> {
   try {
-    const url = new URL(reqMsg.url ?? '', `http://${reqMsg.headers.host ?? 'localhost'}`)
+    const url = new URL(
+      reqMsg.url ?? '',
+      `http://${reqMsg.headers.host ?? 'localhost'}`,
+    )
     const subreddit = url.searchParams.get('subreddit') ?? 'default'
 
     const settings = await settingsService.getSettings(subreddit)
@@ -74,7 +81,10 @@ export async function handleUpdateSettings(
     const body = JSON.parse(`${Buffer.concat(chunks)}`)
 
     const subreddit = body.subreddit ?? 'default'
-    const updated = await settingsService.updateSettings(subreddit, body.settings ?? {})
+    const updated = await settingsService.updateSettings(
+      subreddit,
+      body.settings ?? {},
+    )
     const data: AppSettingsPayload = {
       defaultPostLeadTimeMinutes: updated.defaultPostLeadTimeMinutes,
       maxPostsPerTick: updated.maxPostsPerTick,

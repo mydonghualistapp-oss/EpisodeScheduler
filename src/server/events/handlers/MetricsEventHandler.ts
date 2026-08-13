@@ -2,8 +2,9 @@
  * Event handler that listens for all events and updates metrics accordingly.
  * Subscribes to all events via eventBus.onAny().
  */
-import type {AppEvent} from '../types.ts'
+
 import {metrics} from '../../metrics/index.ts'
+import type {AppEvent} from '../types.ts'
 
 export async function handleMetricsEvent(event: AppEvent): Promise<void> {
   switch (event.name) {
@@ -14,7 +15,10 @@ export async function handleMetricsEvent(event: AppEvent): Promise<void> {
       metrics.incrementCounter('shows.removed')
       break
     case 'episodes:synced':
-      metrics.incrementCounter('episodes.synced', (event.payload.count as number) ?? 1)
+      metrics.incrementCounter(
+        'episodes.synced',
+        (event.payload.count as number) ?? 1,
+      )
       break
     case 'episode:discovered':
       metrics.incrementCounter('episodes.discovered')

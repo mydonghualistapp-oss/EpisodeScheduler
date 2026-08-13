@@ -5,11 +5,11 @@
  */
 import type {Episode} from '../../../shared/models/Episode.ts'
 import type {TrackedShow} from '../../../shared/models/TrackedShow.ts'
-import {EpisodeRepository} from '../../repositories/EpisodeRepository.ts'
-import {EpisodeWorker} from '../../workers/EpisodeWorker.ts'
-import {StorageService} from '../storage/StorageService.ts'
 import {eventBus} from '../../events/EventBus.ts'
 import {createEvent} from '../../events/types.ts'
+import {EpisodeRepository} from '../../repositories/EpisodeRepository.ts'
+import {EpisodeWorker} from '../../workers/EpisodeWorker.ts'
+import type {StorageService} from '../storage/StorageService.ts'
 
 export class EpisodeService {
   private episodeRepo: EpisodeRepository
@@ -31,7 +31,10 @@ export class EpisodeService {
   }
 
   /** Get episodes within a date range for scheduling. */
-  async getEpisodesInRange(fromDate: string, toDate: string): Promise<Episode[]> {
+  async getEpisodesInRange(
+    fromDate: string,
+    toDate: string,
+  ): Promise<Episode[]> {
     return this.episodeRepo.getByAirDateRange(fromDate, toDate)
   }
 
@@ -43,7 +46,8 @@ export class EpisodeService {
 
     for (const ep of episodes) {
       if (ep.seasonNumber > lastSeason) return ep
-      if (ep.seasonNumber === lastSeason && ep.episodeNumber > lastEpisode) return ep
+      if (ep.seasonNumber === lastSeason && ep.episodeNumber > lastEpisode)
+        return ep
     }
 
     return null
@@ -51,21 +55,26 @@ export class EpisodeService {
 
   /** Refresh episode data for a specific show from its provider. */
   async refreshEpisodesForShow(trackedShow: TrackedShow): Promise<Episode[]> {
-    const posts = await this.episodeWorker.discoverNewEpisodesForShow(trackedShow)
-    eventBus.emit(createEvent('episodes:synced', {
-      showId: trackedShow.show.id,
-      count: posts.length,
-      title: trackedShow.show.title,
-    }))
+    const posts =
+      await this.episodeWorker.discoverNewEpisodesForShow(trackedShow)
+    await eventBus.emit(
+      createEvent('episodes:synced', {
+        showId: trackedShow.show.id,
+        count: posts.length,
+        title: trackedShow.show.title,
+      }),
+    )
     return this.episodeRepo.getByShowId(trackedShow.show.id)
   }
 
   /** Mark episodes as processed for a tracked show. */
   async markProcessed(episodeId: string, trackedShowId: string): Promise<void> {
-    eventBus.emit(createEvent('episode:synced', {
-      episodeId,
-      trackedShowId,
-    }))
+    await eventBus.emit(
+      createEvent('episode:synced', {
+        episodeId,
+        trackedShowId,
+      }),
+    )
   }
 
   /** Get all upcoming episodes across all tracked shows. */

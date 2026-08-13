@@ -3,7 +3,11 @@
  * Shows with multiple seasons appear as separate season entries
  * in search results (e.g. "Dark Matter - Season 1", "Dark Matter - Season 2").
  */
-import type {SearchShowsResult, SeasonResult, UpcomingEpisodePreview} from '../../shared/api.ts'
+import type {
+  SearchShowsResult,
+  SeasonResult,
+  UpcomingEpisodePreview,
+} from '../../shared/api.ts'
 import type {ApiClient, SearchResult} from '../services/apiClient.ts'
 import type {AsyncState} from '../types/index.ts'
 import {TrackConfigDialog} from './TrackConfigDialog.ts'
@@ -79,11 +83,17 @@ export class ShowSearch {
     console.log(`[Search] ${message}`)
   }
 
-  private providerStatus: {total: number; succeeded: number; failed: number} | null = null
+  private providerStatus: {
+    total: number
+    succeeded: number
+    failed: number
+  } | null = null
 
   /** Fetch seasons for each show and expand into per-season entries.
    *  Only TVMaze shows support seasons — AnimeSchedule shows are skipped. */
-  private async expandSeasons(data: SearchShowsResult[]): Promise<SeasonEntry[]> {
+  private async expandSeasons(
+    data: SearchShowsResult[],
+  ): Promise<SeasonEntry[]> {
     const entries: SeasonEntry[] = []
 
     for (const show of data) {
@@ -92,7 +102,9 @@ export class ShowSearch {
       if (show.id.startsWith('tvmaze-')) {
         try {
           seasons = await this.apiClient.getSeasons(show.id)
-        } catch { /* no season data */ }
+        } catch {
+          /* no season data */
+        }
       }
 
       if (seasons.length <= 1) {
@@ -106,8 +118,8 @@ export class ShowSearch {
         for (const s of seasons) {
           if (s.seasonNumber <= 0) continue
           entries.push({
-            id: show.id + '-s' + s.seasonNumber,
-            title: show.title + ' - Season ' + s.seasonNumber,
+            id: `${show.id}-s${s.seasonNumber}`,
+            title: `${show.title} - Season ${s.seasonNumber}`,
             show,
             season: s.seasonNumber,
             episodeCount: s.episodeCount,
@@ -135,7 +147,9 @@ export class ShowSearch {
 
     try {
       this.debug('info', 'Calling server search proxy...')
-      const result: SearchResult = await this.apiClient.searchShows(query.trim())
+      const result: SearchResult = await this.apiClient.searchShows(
+        query.trim(),
+      )
       this.providerStatus = result.providerStatus ?? null
       const data = result.data
       if (data.length > 0) {
@@ -148,7 +162,10 @@ export class ShowSearch {
         this.searchState = {status: 'success', data: []}
       }
     } catch (err) {
-      this.debug('error', `Server search failed: ${err instanceof Error ? err.message : String(err)}`)
+      this.debug(
+        'error',
+        `Server search failed: ${err instanceof Error ? err.message : String(err)}`,
+      )
       this.searchState = {
         status: 'error',
         error: err instanceof Error ? err.message : 'Search failed',
@@ -162,12 +179,12 @@ export class ShowSearch {
     // Clear immediately when the input becomes empty — no debounce needed
     if (!query.trim()) {
       if (this.debounceTimer) clearTimeout(this.debounceTimer)
-      this.handleSearch('')
+      void this.handleSearch('')
       return
     }
     if (this.debounceTimer) clearTimeout(this.debounceTimer)
     this.debounceTimer = setTimeout(() => {
-      this.handleSearch(query)
+      void this.handleSearch(query)
     }, 300)
   }
 
@@ -175,7 +192,10 @@ export class ShowSearch {
     // Open the configuration dialog first — the show is only tracked once
     // the moderator confirms the subreddit, title template, lead time, and
     // post options.
-    this.debug('info', `Track clicked: "${entry.title}" (season ${entry.season}) — fetching details...`)
+    this.debug(
+      'info',
+      `Track clicked: "${entry.title}" (season ${entry.season}) — fetching details...`,
+    )
 
     // Fetch the installed subreddit and upcoming episode in parallel.
     let subreddit: string | undefined
@@ -183,12 +203,18 @@ export class ShowSearch {
     try {
       const [sr, ep] = await Promise.all([
         this.apiClient.getCurrentSubreddit().catch(() => ''),
-        this.apiClient.getUpcomingEpisode(entry.show.id, entry.season).catch(() => null),
+        this.apiClient
+          .getUpcomingEpisode(entry.show.id, entry.season)
+          .catch(() => null),
       ])
       subreddit = sr || undefined
       episode = ep
       if (subreddit) this.debug('info', `Installed subreddit: r/${subreddit}`)
-      if (episode) this.debug('info', `Upcoming: Ep ${episode.episodeNumber} — ${episode.airDate}${episode.airTime ? ' ' + episode.airTime : ''}`)
+      if (episode)
+        this.debug(
+          'info',
+          `Upcoming: Ep ${episode.episodeNumber} — ${episode.airDate}${episode.airTime ? ` ${episode.airTime}` : ''}`,
+        )
     } catch {
       // Non-fatal
     }
@@ -197,10 +223,18 @@ export class ShowSearch {
       const dialog = new TrackConfigDialog(
         entry.show,
         entry.season,
-        async (config) => {
-          this.debug('info', `Track confirmed: r/${config.subreddit}, lead ${config.postLeadTimeMinutes}m, sticky=${config.stickyPost ? 'yes' : 'no'}, contest=${config.contestMode ? 'yes' : 'no'}`)
+        async config => {
+          this.debug(
+            'info',
+            `Track confirmed: r/${config.subreddit}, lead ${config.postLeadTimeMinutes}m, sticky=${config.stickyPost ? 'yes' : 'no'}, contest=${config.contestMode ? 'yes' : 'no'}`,
+          )
           try {
-            await this.apiClient.trackShow(entry.show, config.subreddit, entry.season, config)
+            await this.apiClient.trackShow(
+              entry.show,
+              config.subreddit,
+              entry.season,
+              config,
+            )
             this.trackedIds.add(entry.show.id)
             this.onShowSelect?.(entry.show)
             this.debug('success', `Successfully tracked "${entry.title}"`)
@@ -212,7 +246,10 @@ export class ShowSearch {
             this.searchState = {status: 'idle'}
             this.renderResults()
           } catch (err) {
-            this.debug('error', `Track failed: ${err instanceof Error ? err.message : String(err)}`)
+            this.debug(
+              'error',
+              `Track failed: ${err instanceof Error ? err.message : String(err)}`,
+            )
           }
         },
         () => {
@@ -254,7 +291,11 @@ export class ShowSearch {
   private formatDate(dateStr: string): string {
     if (!dateStr) return ''
     try {
-      return new Date(dateStr).toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'})
+      return new Date(dateStr).toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      })
     } catch {
       return dateStr
     }
@@ -262,7 +303,6 @@ export class ShowSearch {
 
   private renderResults(): void {
     if (!this.resultsEl) return
-
 
     let providerStatusHtml = ''
     if (this.providerStatus && this.providerStatus.failed > 0) {
@@ -285,9 +325,10 @@ export class ShowSearch {
           this.resultsEl.innerHTML = `<div class="search-empty">No shows found — try a different search term</div>${providerStatusHtml}`
           break
         }
-        this.resultsEl.innerHTML = providerStatusHtml + data
-          .map(
-            (entry) => {
+        this.resultsEl.innerHTML =
+          providerStatusHtml +
+          data
+            .map(entry => {
               const isTracked = this.trackedIds.has(entry.show.id)
               const show = entry.show
               return `
@@ -308,22 +349,24 @@ export class ShowSearch {
             </div>
             <button class="track-btn" data-id="${entry.id}" ${isTracked ? 'disabled' : ''}>${isTracked ? 'Tracked' : '+ Track'}</button>
           </div>
-        `},
-          )
+        `
+            })
             .join('')
 
-        this.resultsEl.querySelectorAll('.track-btn:not([disabled])').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const btnEl = btn as HTMLButtonElement
-            if (btnEl.disabled) return // double-click guard
-            btnEl.disabled = true
-            btnEl.textContent = '...'
-            const id = btnEl.dataset.id
-            const entry = data.find((e) => e.id === id)
-            if (entry) this.trackEntry(entry)
-            // Re-enable if the dialog cancels or fails — handled by re-render
+        this.resultsEl
+          .querySelectorAll('.track-btn:not([disabled])')
+          .forEach(btn => {
+            btn.addEventListener('click', () => {
+              const btnEl = btn as HTMLButtonElement
+              if (btnEl.disabled) return // double-click guard
+              btnEl.disabled = true
+              btnEl.textContent = '...'
+              const id = btnEl.dataset.id
+              const entry = data.find(e => e.id === id)
+              if (entry) void this.trackEntry(entry)
+              // Re-enable if the dialog cancels or fails — handled by re-render
+            })
           })
-        })
         break
       }
     }

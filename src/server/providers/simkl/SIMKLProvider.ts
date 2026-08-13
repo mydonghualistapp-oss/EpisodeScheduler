@@ -12,10 +12,11 @@
  *
  * Auth: client_id URL param (required); Bearer token optional
  */
-import type {IEpisodeProvider, ProviderSearchResult} from '../types.ts'
+
 import type {Episode} from '../../../shared/models/Episode.ts'
 import type {Show} from '../../../shared/models/Show.ts'
 import {serverConfig} from '../../config/index.ts'
+import type {IEpisodeProvider, ProviderSearchResult} from '../types.ts'
 
 const DEBUG = serverConfig.simklDebug
 function debugLog(...args: unknown[]): void {
@@ -91,7 +92,9 @@ interface SimklAnimeDetail {
 /** Resolve the numeric SIMKL ID from a detail response — SIMKL has shipped both
  *  a top-level `simkl_id` and the nested `ids.simkl` / `ids.simkl_id` shapes. */
 function resolveDetailSimklId(d: SimklAnimeDetail): number | undefined {
-  return typeof d.simkl_id === 'number' ? d.simkl_id : (d.ids?.simkl ?? d.ids?.simkl_id)
+  return typeof d.simkl_id === 'number'
+    ? d.simkl_id
+    : (d.ids?.simkl ?? d.ids?.simkl_id)
 }
 
 interface SimklEpisode {
@@ -117,7 +120,9 @@ export class SIMKLProvider implements IEpisodeProvider {
     this.apiToken = null
   }
 
-  setApiToken(token: string): void { this.apiToken = token }
+  setApiToken(token: string): void {
+    this.apiToken = token
+  }
 
   private buildUrl(path: string): string {
     const sep = path.includes('?') ? '&' : '?'
@@ -126,7 +131,7 @@ export class SIMKLProvider implements IEpisodeProvider {
 
   private authHeaders(): Record<string, string> {
     const h: Record<string, string> = {Accept: 'application/json'}
-    if (this.apiToken) h['Authorization'] = `Bearer ${this.apiToken}`
+    if (this.apiToken) h.Authorization = `Bearer ${this.apiToken}`
     return h
   }
 
@@ -134,10 +139,21 @@ export class SIMKLProvider implements IEpisodeProvider {
     debugLog('Search query:', query)
     // extended=full adds `status` (and more) to each search hit so the
     // SearchService can filter out ended/cancelled shows.
-    const url = this.buildUrl(`/search/anime?q=${encodeURIComponent(query)}&extended=full`)
-    const r = await fetch(url, {headers: this.authHeaders(), signal: AbortSignal.timeout(10_000)})
-    if (r.status === 429) { console.error('SIMKL rate limited'); return [] }
-    if (!r.ok) { console.error(`SIMKL search failed: ${r.status}`); return [] }
+    const url = this.buildUrl(
+      `/search/anime?q=${encodeURIComponent(query)}&extended=full`,
+    )
+    const r = await fetch(url, {
+      headers: this.authHeaders(),
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (r.status === 429) {
+      console.error('SIMKL rate limited')
+      return []
+    }
+    if (!r.ok) {
+      console.error(`SIMKL search failed: ${r.status}`)
+      return []
+    }
     const json = (await r.json()) as SimklSearchBody
     // SIMKL returns a bare array from /search/anime. Support the array shape
     // directly (and the `{data: [...]}` shape defensively).
@@ -146,23 +162,39 @@ export class SIMKLProvider implements IEpisodeProvider {
     const results: ProviderSearchResult[] = []
     items.forEach((item, idx) => {
       const simklId = resolveSimklId(item)
-      if (idx < 3) debugLog('Candidate:', JSON.stringify({
-        title: item.title, simklId, year: item.year, type: item.type ?? item.anime_type, status: item.status,
-      }))
+      if (idx < 3)
+        debugLog(
+          'Candidate:',
+          JSON.stringify({
+            title: item.title,
+            simklId,
+            year: item.year,
+            type: item.type ?? item.anime_type,
+            status: item.status,
+          }),
+        )
       if (simklId === undefined) {
-        console.warn(`[SIMKL] Skipping search result without an ID: "${item.title}"`)
+        console.warn(
+          `[SIMKL] Skipping search result without an ID: "${item.title}"`,
+        )
         return
       }
       debugLog('Selected show:', item.title)
       debugLog('SIMKL show ID:', simklId)
-      results.push({show: this.mapItemToShow(item, simklId), confidence: Math.max(0.4, 1 - idx * 0.07)})
+      results.push({
+        show: this.mapItemToShow(item, simklId),
+        confidence: Math.max(0.4, 1 - idx * 0.07),
+      })
     })
     return results
   }
 
   async getShow(externalId: string): Promise<Show | null> {
     const url = this.buildUrl(`/anime/${externalId}?extended=full`)
-    const r = await fetch(url, {headers: this.authHeaders(), signal: AbortSignal.timeout(10_000)})
+    const r = await fetch(url, {
+      headers: this.authHeaders(),
+      signal: AbortSignal.timeout(10_000),
+    })
     if (!r.ok) return null
     const detail = (await r.json()) as SimklAnimeDetail
     // SIMKL returns HTTP 200 with a generic trending/related listing when the
@@ -173,7 +205,9 @@ export class SIMKLProvider implements IEpisodeProvider {
     // nested `ids.simkl` / `ids.simkl_id`).
     const simklId = resolveDetailSimklId(detail)
     if (!detail || typeof simklId !== 'number' || !detail.title) {
-      console.warn(`[SIMKL] getShow(${externalId}) returned an invalid detail — treating as not found`)
+      console.warn(
+        `[SIMKL] getShow(${externalId}) returned an invalid detail — treating as not found`,
+      )
       return null
     }
     return this.mapDetailToShow(detail, simklId)
@@ -182,22 +216,36 @@ export class SIMKLProvider implements IEpisodeProvider {
   async getEpisodes(showExternalId: string): Promise<Episode[]> {
     debugLog('Fetching episodes for show ID:', showExternalId)
     const url = this.buildUrl(`/anime/episodes/${showExternalId}`)
-    const r = await fetch(url, {headers: this.authHeaders(), signal: AbortSignal.timeout(15_000)})
-    if (!r.ok) { console.error(`SIMKL episodes failed (${r.status}) for ${showExternalId}`); return [] }
+    const r = await fetch(url, {
+      headers: this.authHeaders(),
+      signal: AbortSignal.timeout(15_000),
+    })
+    if (!r.ok) {
+      console.error(`SIMKL episodes failed (${r.status}) for ${showExternalId}`)
+      return []
+    }
     const rawEps = (await r.json()) as SimklEpisode[]
     if (!Array.isArray(rawEps)) return []
 
     debugLog('Episode count:', rawEps.length)
     const now = new Date()
-    const upcoming = rawEps.filter((e) => !e.aired)
+    const upcoming = rawEps.filter(e => !e.aired)
     if (upcoming.length > 0) {
-      debugLog('Upcoming episode(s):', JSON.stringify(upcoming.map((e) => ({
-        season: e.tvdb?.season, episode: e.episode, title: e.title,
-        airDate: e.date, simklId: e.ids.simkl_id,
-      }))))
+      debugLog(
+        'Upcoming episode(s):',
+        JSON.stringify(
+          upcoming.map(e => ({
+            season: e.tvdb?.season,
+            episode: e.episode,
+            title: e.title,
+            airDate: e.date,
+            simklId: e.ids.simkl_id,
+          })),
+        ),
+      )
     }
 
-    return rawEps.map((raw) => {
+    return rawEps.map(raw => {
       const seasonNumber = raw.tvdb?.season ?? 1
       const episodeNumber = raw.tvdb?.episode ?? raw.episode
       const airDate = raw.date ?? ''
@@ -238,52 +286,79 @@ export class SIMKLProvider implements IEpisodeProvider {
       }
 
       return {
-        id: `simkl-ep-${externalId}`, showId: showExternalId, externalId,
-        seasonNumber, episodeNumber,
+        id: `simkl-ep-${externalId}`,
+        showId: showExternalId,
+        externalId,
+        seasonNumber,
+        episodeNumber,
         title: raw.title ?? `Episode ${raw.episode}`,
-        airDate, airTime, airDateTimeUtc, isAired,
-        createdAt: new Date(), updatedAt: new Date(),
+        airDate,
+        airTime,
+        airDateTimeUtc,
+        isAired,
+        createdAt: new Date(),
+        updatedAt: new Date(),
       }
     })
   }
 
-  async getSchedule(_date: string): Promise<Episode[]> { return [] }
+  async getSchedule(_date: string): Promise<Episode[]> {
+    return []
+  }
 
   async isAvailable(): Promise<boolean> {
     try {
       const r = await fetch(this.buildUrl('/search/anime?q=test'), {
-        headers: this.authHeaders(), signal: AbortSignal.timeout(5_000),
+        headers: this.authHeaders(),
+        signal: AbortSignal.timeout(5_000),
       })
       return r.ok
-    } catch { return false }
+    } catch {
+      return false
+    }
   }
 
   private mapItemToShow(item: SimklSearchItem, simklId: number): Show {
     return {
-      id: `simkl-${simklId}`, externalId: String(simklId),
-      title: item.title_en ?? item.title, year: item.year || 0,
-      imageUrl: item.poster ? `https://simkl.in/posters/${item.poster}_m.jpg` : undefined,
+      id: `simkl-${simklId}`,
+      externalId: String(simklId),
+      title: item.title_en ?? item.title,
+      year: item.year || 0,
+      imageUrl: item.poster
+        ? `https://simkl.in/posters/${item.poster}_m.jpg`
+        : undefined,
       timezone: countryToTimezone(item.country),
-      status: item.status ?? undefined, type: (item.type ?? item.anime_type)?.toLowerCase(),
-      source: 'SIMKL', createdAt: new Date(), updatedAt: new Date(),
+      status: item.status ?? undefined,
+      type: (item.type ?? item.anime_type)?.toLowerCase(),
+      source: 'SIMKL',
+      createdAt: new Date(),
+      updatedAt: new Date(),
     }
   }
 
   private mapDetailToShow(d: SimklAnimeDetail, simklId: number): Show {
     return {
-      id: `simkl-${simklId}`, externalId: String(simklId),
+      id: `simkl-${simklId}`,
+      externalId: String(simklId),
       // The detail endpoint returns the English title as `en_title` (the search
       // endpoint uses `title_en`) — accept both, then fall back to the raw title.
-      title: d.en_title ?? d.title_en ?? d.title, year: d.year || 0,
-      imageUrl: d.poster ? `https://simkl.in/posters/${d.poster}_m.jpg` : undefined,
-      summary: d.overview, network: d.network,
+      title: d.en_title ?? d.title_en ?? d.title,
+      year: d.year || 0,
+      imageUrl: d.poster
+        ? `https://simkl.in/posters/${d.poster}_m.jpg`
+        : undefined,
+      summary: d.overview,
+      network: d.network,
       timezone: countryToTimezone(d.country),
       status: d.status ?? undefined,
       genres: d.genres?.length ? d.genres : undefined,
-      studios: d.studios?.length ? d.studios.map((s) => s.name) : undefined,
-      producers: d.producers?.length ? d.producers.map((p) => p.name) : undefined,
-      language: d.country?.toLowerCase(), type: d.anime_type?.toLowerCase(),
-      source: 'SIMKL', createdAt: new Date(), updatedAt: new Date(),
+      studios: d.studios?.length ? d.studios.map(s => s.name) : undefined,
+      producers: d.producers?.length ? d.producers.map(p => p.name) : undefined,
+      language: d.country?.toLowerCase(),
+      type: d.anime_type?.toLowerCase(),
+      source: 'SIMKL',
+      createdAt: new Date(),
+      updatedAt: new Date(),
     }
   }
 }

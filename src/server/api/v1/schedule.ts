@@ -8,15 +8,18 @@
  * POST /api/v1/schedule/edit        — Edit the title/body of an existing Reddit post
  */
 import type {IncomingMessage, ServerResponse} from 'node:http'
-import type {PartialJsonValue} from '@devvit/web/shared'
 import {reddit} from '@devvit/web/server'
+import type {PartialJsonValue} from '@devvit/web/shared'
 import type {GetScheduleRsp, ScheduleItem} from '../../../shared/api.ts'
 import type {TrackedShow} from '../../../shared/models/TrackedShow.ts'
-import {StorageService} from '../../services/storage/StorageService.ts'
-import {ScheduleService} from '../../services/schedule/ScheduleService.ts'
-import {RedditApiError, RedditPostService} from '../../services/reddit/RedditPostService.ts'
-import {PostRepository} from '../../repositories/PostRepository.ts'
 import {EpisodeRepository} from '../../repositories/EpisodeRepository.ts'
+import {PostRepository} from '../../repositories/PostRepository.ts'
+import {
+  RedditApiError,
+  RedditPostService,
+} from '../../services/reddit/RedditPostService.ts'
+import {ScheduleService} from '../../services/schedule/ScheduleService.ts'
+import {StorageService} from '../../services/storage/StorageService.ts'
 import {EpisodeWorker} from '../../workers/EpisodeWorker.ts'
 
 const storage = new StorageService()
@@ -40,10 +43,10 @@ export async function handleGetSchedule(
       return
     }
 
-    const rawResults = await storage.mget(allIds.map((id) => `scheduled:${id}`))
+    const rawResults = await storage.mget(allIds.map(id => `scheduled:${id}`))
     const data: ScheduleItem[] = rawResults
       .filter((r): r is string => r !== null)
-      .map((r) => {
+      .map(r => {
         const p = JSON.parse(r)
         return {
           id: p.id,
@@ -55,7 +58,10 @@ export async function handleGetSchedule(
           status: p.status,
         }
       })
-      .sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime())
+      .sort(
+        (a, b) =>
+          new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime(),
+      )
 
     const rsp: GetScheduleRsp = {success: true, data}
     writeJson(200, rsp, rspMsg)
@@ -77,7 +83,7 @@ export async function handleGetSchedule(
  * to verify the caller has moderator access.
  */
 export async function handleTriggerSchedule(
-  reqMsg: IncomingMessage,
+  _reqMsg: IncomingMessage,
   rspMsg: ServerResponse,
 ): Promise<void> {
   try {
@@ -93,11 +99,14 @@ export async function handleTriggerSchedule(
 
     // Verify the caller is a moderator of the subreddit
     const mods = await subreddit.getModerators({limit: 1000}).all()
-    const isMod = mods.some((m) => m.username === username)
+    const isMod = mods.some(m => m.username === username)
     if (!isMod) {
       writeJson(
         403,
-        {error: `User u/${username} is not a moderator of r/${subreddit.name}`, status: 403},
+        {
+          error: `User u/${username} is not a moderator of r/${subreddit.name}`,
+          status: 403,
+        },
         rspMsg,
       )
       return
@@ -132,7 +141,11 @@ export async function handleRetryPost(
       return
     }
     if (post.status !== 'failed' && post.status !== 'retrying') {
-      writeJson(400, {error: `Cannot retry post in "${post.status}" status`, status: 400}, rspMsg)
+      writeJson(
+        400,
+        {error: `Cannot retry post in "${post.status}" status`, status: 400},
+        rspMsg,
+      )
       return
     }
     // Reset to pending to re-enter the scheduling pipeline
@@ -159,7 +172,10 @@ export async function handleClearFailedPosts(
     const auth = await requireModerator(rspMsg)
     if (!auth.ok) return
 
-    const body = await readJson<{trackedShowId: string; resetEpisodes?: boolean}>(reqMsg)
+    const body = await readJson<{
+      trackedShowId: string
+      resetEpisodes?: boolean
+    }>(reqMsg)
     if (!body.trackedShowId) {
       writeJson(400, {error: 'Missing trackedShowId', status: 400}, rspMsg)
       return
@@ -175,7 +191,9 @@ export async function handleClearFailedPosts(
     // 1) Delete every failed post record — they are pure metadata (no Reddit
     //    post was ever created for them), so removal is safe and complete.
     const postRepo = new PostRepository(storage)
-    const cleared = await postRepo.deleteFailedForTrackedShow(body.trackedShowId)
+    const cleared = await postRepo.deleteFailedForTrackedShow(
+      body.trackedShowId,
+    )
 
     // 2) Optional: wipe the show's episode hash + indexes and re-discover from
     //    the provider so only genuine episodes for THIS show remain.
@@ -188,7 +206,7 @@ export async function handleClearFailedPosts(
       episodesReset = posts.length
       console.log(
         `[schedule] Reset episodes for "${tracked.show.title}" ` +
-        `(${tracked.show.id}): ${episodesReset} posts scheduled after re-sync`,
+          `(${tracked.show.id}): ${episodesReset} posts scheduled after re-sync`,
       )
     }
 
@@ -218,7 +236,11 @@ export async function handleDeletePost(
       return
     }
     if (!post.redditPostId) {
-      writeJson(400, {error: 'Post has not been submitted to Reddit yet', status: 400}, rspMsg)
+      writeJson(
+        400,
+        {error: 'Post has not been submitted to Reddit yet', status: 400},
+        rspMsg,
+      )
       return
     }
     await redditPostService.deletePost(post.redditPostId)
@@ -237,7 +259,11 @@ export async function handleEditPost(
   rspMsg: ServerResponse,
 ): Promise<void> {
   try {
-    const body = await readJson<{postId: string; newTitle?: string; newBody: string}>(reqMsg)
+    const body = await readJson<{
+      postId: string
+      newTitle?: string
+      newBody: string
+    }>(reqMsg)
     if (!body.postId || !body.newBody) {
       writeJson(400, {error: 'Missing postId or newBody', status: 400}, rspMsg)
       return
@@ -258,27 +284,52 @@ export async function handleEditPost(
       return
     }
     if (post.subreddit !== auth.subredditName) {
-      writeJson(403, {error: 'Post does not belong to this subreddit', status: 403}, rspMsg)
+      writeJson(
+        403,
+        {error: 'Post does not belong to this subreddit', status: 403},
+        rspMsg,
+      )
       return
     }
     if (post.status !== 'posted') {
-      writeJson(400, {error: `Cannot edit post in "${post.status}" status`, status: 400}, rspMsg)
+      writeJson(
+        400,
+        {error: `Cannot edit post in "${post.status}" status`, status: 400},
+        rspMsg,
+      )
       return
     }
     if (!post.redditPostId) {
-      writeJson(400, {error: 'Post has not been submitted to Reddit yet', status: 400}, rspMsg)
+      writeJson(
+        400,
+        {error: 'Post has not been submitted to Reddit yet', status: 400},
+        rspMsg,
+      )
       return
     }
 
-    await redditPostService.editPost(post.redditPostId, body.newBody, body.newTitle)
-    console.log(`[Schedule] Edited post: scheduledPostId="${body.postId}" redditPostId="${post.redditPostId}"`)
+    await redditPostService.editPost(
+      post.redditPostId,
+      body.newBody,
+      body.newTitle,
+    )
+    console.log(
+      `[Schedule] Edited post: scheduledPostId="${body.postId}" redditPostId="${post.redditPostId}"`,
+    )
     writeJson(200, {success: true as const}, rspMsg)
   } catch (err) {
     // Surface platform-level failures (e.g. Reddit refusing a title change)
     // with a useful message and an appropriate status instead of a generic 500.
     if (err instanceof RedditApiError) {
-      const status = err.code === 'NOT_FOUND' ? 404 : err.code === 'TITLE_EDIT_UNSUPPORTED' ? 400 : 500
-      console.error(`Edit failed: ${err.message} (code=${err.code ?? 'unknown'})`)
+      const status =
+        err.code === 'NOT_FOUND'
+          ? 404
+          : err.code === 'TITLE_EDIT_UNSUPPORTED'
+            ? 400
+            : 500
+      console.error(
+        `Edit failed: ${err.message} (code=${err.code ?? 'unknown'})`,
+      )
       writeJson(status, {error: err.message, status}, rspMsg)
       return
     }
@@ -304,7 +355,10 @@ export async function handleGetPostContent(
   rspMsg: ServerResponse,
 ): Promise<void> {
   try {
-    const url = new URL(reqMsg.url ?? '', `http://${reqMsg.headers.host ?? 'localhost'}`)
+    const url = new URL(
+      reqMsg.url ?? '',
+      `http://${reqMsg.headers.host ?? 'localhost'}`,
+    )
     const postId = url.searchParams.get('postId')
     if (!postId) {
       writeJson(400, {error: 'Missing postId', status: 400}, rspMsg)
@@ -322,24 +376,45 @@ export async function handleGetPostContent(
       return
     }
     if (post.subreddit !== auth.subredditName) {
-      writeJson(403, {error: 'Post does not belong to this subreddit', status: 403}, rspMsg)
+      writeJson(
+        403,
+        {error: 'Post does not belong to this subreddit', status: 403},
+        rspMsg,
+      )
       return
     }
     if (post.status !== 'posted') {
-      writeJson(400, {error: `Cannot edit post in "${post.status}" status`, status: 400}, rspMsg)
+      writeJson(
+        400,
+        {error: `Cannot edit post in "${post.status}" status`, status: 400},
+        rspMsg,
+      )
       return
     }
     if (!post.redditPostId) {
-      writeJson(400, {error: 'Post has not been submitted to Reddit yet', status: 400}, rspMsg)
+      writeJson(
+        400,
+        {error: 'Post has not been submitted to Reddit yet', status: 400},
+        rspMsg,
+      )
       return
     }
 
     const content = await redditPostService.getPostContent(post.redditPostId)
-    writeJson(200, {success: true as const, data: {title: content.title, body: content.body}}, rspMsg)
+    writeJson(
+      200,
+      {
+        success: true as const,
+        data: {title: content.title, body: content.body},
+      },
+      rspMsg,
+    )
   } catch (err) {
     if (err instanceof RedditApiError) {
       const status = err.code === 'NOT_FOUND' ? 404 : 500
-      console.error(`Fetch post content failed: ${err.message} (code=${err.code ?? 'unknown'})`)
+      console.error(
+        `Fetch post content failed: ${err.message} (code=${err.code ?? 'unknown'})`,
+      )
       writeJson(status, {error: err.message, status}, rspMsg)
       return
     }
@@ -365,11 +440,14 @@ async function requireModerator(rspMsg: ServerResponse): Promise<ModCheck> {
 
   const subreddit = await reddit.getCurrentSubreddit()
   const mods = await subreddit.getModerators({limit: 1000}).all()
-  const isMod = mods.some((m) => m.username === username)
+  const isMod = mods.some(m => m.username === username)
   if (!isMod) {
     writeJson(
       403,
-      {error: `User u/${username} is not a moderator of r/${subreddit.name}`, status: 403},
+      {
+        error: `User u/${username} is not a moderator of r/${subreddit.name}`,
+        status: 403,
+      },
       rspMsg,
     )
     return {ok: false}

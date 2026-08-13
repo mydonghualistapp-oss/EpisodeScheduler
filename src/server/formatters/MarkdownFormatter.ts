@@ -15,7 +15,11 @@ export class MarkdownFormatter {
   /** Create a markdown table from rows. */
   table(headers: string[], rows: string[][]): string {
     // TODO: Render markdown table with alignment
-    return [headers.join(' | '), headers.map(() => '---').join(' | '), ...rows.map(r => r.join(' | '))].join('\n')
+    return [
+      headers.join(' | '),
+      headers.map(() => '---').join(' | '),
+      ...rows.map(r => r.join(' | ')),
+    ].join('\n')
   }
 
   /** Create a markdown bold text. */

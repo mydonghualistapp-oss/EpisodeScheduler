@@ -16,10 +16,11 @@
  *     catalog. getEpisodes() therefore returns just that next episode; the
  *     periodic sync/discovery picks up each new episode as it approaches.
  */
-import type {IEpisodeProvider, ProviderSearchResult} from '../types.ts'
+
 import type {Episode} from '../../../shared/models/Episode.ts'
 import type {Show} from '../../../shared/models/Show.ts'
 import {countryToTimezone} from '../../utils/countryToTimezone.ts'
+import type {IEpisodeProvider, ProviderSearchResult} from '../types.ts'
 
 const ANILIST_URL = 'https://graphql.anilist.co'
 
@@ -96,7 +97,8 @@ const EPISODES_QUERY = `
   }
 `
 
-const PING_QUERY = 'query { Page(page: 1, perPage: 1) { media(type: ANIME) { id } } }'
+const PING_QUERY =
+  'query { Page(page: 1, perPage: 1) { media(type: ANIME) { id } } }'
 
 /** Strip HTML tags from AniList's HTML description. */
 function stripHtml(html: string): string {
@@ -112,7 +114,10 @@ export class AniListProvider implements IEpisodeProvider {
   }
 
   /** POST a GraphQL query. Returns parsed `data` or null on any failure. */
-  private async gql<T>(query: string, variables: Record<string, unknown>): Promise<T | null> {
+  private async gql<T>(
+    query: string,
+    variables: Record<string, unknown>,
+  ): Promise<T | null> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Accept: 'application/json',
@@ -133,7 +138,9 @@ export class AniListProvider implements IEpisodeProvider {
       const json = (await r.json()) as {data?: T}
       return json.data ?? null
     } catch (err) {
-      console.error(`[AniList] Request error: ${err instanceof Error ? err.message : String(err)}`)
+      console.error(
+        `[AniList] Request error: ${err instanceof Error ? err.message : String(err)}`,
+      )
       return null
     }
   }
@@ -160,9 +167,11 @@ export class AniListProvider implements IEpisodeProvider {
   async getEpisodes(showExternalId: string): Promise<Episode[]> {
     const id = Number(showExternalId)
     if (!Number.isInteger(id) || id <= 0) return []
-    const data = await this.gql<{Media?: AniListMedia | null}>(EPISODES_QUERY, {id})
+    const data = await this.gql<{Media?: AniListMedia | null}>(EPISODES_QUERY, {
+      id,
+    })
     const next = data?.Media?.nextAiringEpisode
-    if (!next || !next.airingAt) return []
+    if (!next?.airingAt) return []
 
     const airingMs = next.airingAt * 1000
     const dt = new Date(airingMs)
@@ -196,7 +205,10 @@ export class AniListProvider implements IEpisodeProvider {
     try {
       const r = await fetch(ANILIST_URL, {
         method: 'POST',
-        headers: {'Content-Type': 'application/json', Accept: 'application/json'},
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
         body: JSON.stringify({query: PING_QUERY}),
         signal: AbortSignal.timeout(5_000),
       })
@@ -208,14 +220,19 @@ export class AniListProvider implements IEpisodeProvider {
 
   /** Map an AniList Media object to our internal Show model. */
   private mapMediaToShow(m: AniListMedia): Show {
-    const title = m.title?.english ?? m.title?.romaji ?? m.title?.native ?? 'Unknown'
+    const title =
+      m.title?.english ?? m.title?.romaji ?? m.title?.native ?? 'Unknown'
     const year = m.seasonYear ?? m.startDate?.year ?? 0
     const isDonghua = m.countryOfOrigin?.toUpperCase() === 'CN'
 
     // AniList splits studio nodes by role: isAnimationStudio = animation
     // studio, otherwise a producer (e.g. Tencent Penguin Pictures, Fanqie).
-    const studioNames = (m.studios?.nodes ?? []).filter((s) => s.isAnimationStudio).map((s) => s.name)
-    const producerNames = (m.studios?.nodes ?? []).filter((s) => !s.isAnimationStudio).map((s) => s.name)
+    const studioNames = (m.studios?.nodes ?? [])
+      .filter(s => s.isAnimationStudio)
+      .map(s => s.name)
+    const producerNames = (m.studios?.nodes ?? [])
+      .filter(s => !s.isAnimationStudio)
+      .map(s => s.name)
 
     // Streaming links: dedupe per-episode streamingEpisodes by site so the
     // post shows one link per platform (Tencent, WeTV, Bilibili…).
@@ -247,8 +264,8 @@ export class AniListProvider implements IEpisodeProvider {
       language: m.countryOfOrigin?.toLowerCase() ?? undefined,
       type: isDonghua ? 'donghua' : 'anime',
       externalLinks: (m.externalLinks ?? [])
-        .map((l) => ({label: l.site?.trim() || 'Link', url: l.url?.trim() ?? ''}))
-        .filter((l) => l.url.length > 0),
+        .map(l => ({label: l.site?.trim() || 'Link', url: l.url?.trim() ?? ''}))
+        .filter(l => l.url.length > 0),
       streamingLinks: streamingLinks.length ? streamingLinks : undefined,
       source: 'AniList',
       createdAt: new Date(),
@@ -256,4 +273,3 @@ export class AniListProvider implements IEpisodeProvider {
     }
   }
 }
-

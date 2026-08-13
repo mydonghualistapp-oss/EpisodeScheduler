@@ -4,7 +4,9 @@
  * the show's local time (e.g. "6:00 PM GMT+8" for Chinese donghua) instead of
  * the subreddit's. Shared by the SIMKL and AniList providers.
  */
-export function countryToTimezone(country: string | undefined): string | undefined {
+export function countryToTimezone(
+  country: string | undefined,
+): string | undefined {
   if (!country) return undefined
   const tz: Record<string, string> = {
     CN: 'Asia/Shanghai',

@@ -3,7 +3,8 @@
  */
 
 /** Default post title template. */
-export const DEFAULT_TITLE_TEMPLATE = '[Episode Discussion] {title} S{season}E{episode}'
+export const DEFAULT_TITLE_TEMPLATE =
+  '[Episode Discussion] {title} S{season}E{episode}'
 
 /** Default lead time before airing to create a post (in minutes). */
 export const DEFAULT_POST_LEAD_TIME_MINUTES = 60

@@ -21,12 +21,15 @@
 // ============================================================================
 
 import type {IncomingMessage, ServerResponse} from 'node:http'
-import {reddit} from '@devvit/web/server'
 import type {Post} from '@devvit/reddit'
+import {reddit} from '@devvit/web/server'
 import {TEST_SUBREDDIT} from '../../shared/api.ts'
-import {StorageService} from '../services/storage/StorageService.ts'
+import type {
+  ScheduledPost,
+  ScheduledPostStatus,
+} from '../../shared/models/ScheduledPost.ts'
 import {PostRepository} from '../repositories/PostRepository.ts'
-import type {ScheduledPost, ScheduledPostStatus} from '../../shared/models/ScheduledPost.ts'
+import {StorageService} from '../services/storage/StorageService.ts'
 
 // TEMPORARY — playtest subreddit name. Must match devvit.json dev.subreddit
 // and src/shared/api.ts TEST_SUBREDDIT.
@@ -46,7 +49,10 @@ const EXCLUDED_POST_IDS = new Set([
 
 /** True if a post (by title and full t3_ ID) is protected from deletion. */
 function isProtectedPost(fullPostId: string, title: string): boolean {
-  return EXCLUDED_POST_IDS.has(fullPostId) || EXCLUDED_TITLES.has(title.trim().toLowerCase())
+  return (
+    EXCLUDED_POST_IDS.has(fullPostId) ||
+    EXCLUDED_TITLES.has(title.trim().toLowerCase())
+  )
 }
 
 /**
@@ -107,7 +113,10 @@ export async function handleDevCleanup(
   reqMsg: IncomingMessage,
   rspMsg: ServerResponse,
 ): Promise<void> {
-  const url = new URL(reqMsg.url ?? '', `http://${reqMsg.headers.host ?? 'localhost'}`)
+  const url = new URL(
+    reqMsg.url ?? '',
+    `http://${reqMsg.headers.host ?? 'localhost'}`,
+  )
   const isConfirm = url.searchParams.get('confirm') === 'true'
   const mode: 'dry-run' | 'delete' = isConfirm ? 'delete' : 'dry-run'
 
@@ -115,10 +124,14 @@ export async function handleDevCleanup(
     // --- TEMPORARY: Sanity check — ensure we're in the playtest subreddit ---
     const currentSubreddit = await reddit.getCurrentSubreddit()
     if (currentSubreddit.name !== PLAYTEST_SUBREDDIT) {
-      writeJson(403, {
-        error: `SAFETY CHECK: Current subreddit is r/${currentSubreddit.name}, not r/${PLAYTEST_SUBREDDIT}. Refusing to run cleanup outside the playtest subreddit.`,
-        status: 403,
-      }, rspMsg)
+      writeJson(
+        403,
+        {
+          error: `SAFETY CHECK: Current subreddit is r/${currentSubreddit.name}, not r/${PLAYTEST_SUBREDDIT}. Refusing to run cleanup outside the playtest subreddit.`,
+          status: 403,
+        },
+        rspMsg,
+      )
       return
     }
 
@@ -134,7 +147,14 @@ export async function handleDevCleanup(
     const storage = new StorageService()
     const postRepo = new PostRepository(storage)
 
-    const allStatuses: ScheduledPostStatus[] = ['posted', 'scheduled', 'pending', 'retrying', 'failed', 'posting']
+    const allStatuses: ScheduledPostStatus[] = [
+      'posted',
+      'scheduled',
+      'pending',
+      'retrying',
+      'failed',
+      'posting',
+    ]
     const allRecords: ScheduledPost[] = []
     for (const status of allStatuses) {
       const records = await postRepo.getByStatus(status)
@@ -142,7 +162,7 @@ export async function handleDevCleanup(
     }
 
     const dbPosts = allRecords.filter(
-      (p) => p.redditPostId && p.subreddit === PLAYTEST_SUBREDDIT,
+      p => p.redditPostId && p.subreddit === PLAYTEST_SUBREDDIT,
     )
     console.log(
       `[DevCleanup] TEMPORARY — Strategy A (DB): ${dbPosts.length} records with redditPostId out of ${allRecords.length} total`,
@@ -153,14 +173,19 @@ export async function handleDevCleanup(
     const APP_REDDIT_USERNAME = 'episodescheduler'
     const redditPosts: Post[] = []
     try {
-      const listing = reddit.getPostsByUser({username: APP_REDDIT_USERNAME, limit: 100})
+      const listing = reddit.getPostsByUser({
+        username: APP_REDDIT_USERNAME,
+        limit: 100,
+      })
       for await (const post of listing) {
         if (post.subredditName === PLAYTEST_SUBREDDIT) {
           redditPosts.push(post)
         }
       }
     } catch (err) {
-      console.warn(`[DevCleanup] TEMPORARY — Strategy B (Reddit) failed: ${err instanceof Error ? err.message : String(err)}`)
+      console.warn(
+        `[DevCleanup] TEMPORARY — Strategy B (Reddit) failed: ${err instanceof Error ? err.message : String(err)}`,
+      )
     }
     console.log(
       `[DevCleanup] TEMPORARY — Strategy B (Reddit): ${redditPosts.length} posts by u/${APP_REDDIT_USERNAME} in r/${PLAYTEST_SUBREDDIT}`,
@@ -175,7 +200,9 @@ export async function handleDevCleanup(
       const rawId = p.redditPostId!
       const id = rawId.startsWith('t3_') ? rawId : `t3_${rawId}`
       if (isProtectedPost(id, p.title)) {
-        console.log(`[DevCleanup] Skipping protected DB record: ${id} "${p.title}"`)
+        console.log(
+          `[DevCleanup] Skipping protected DB record: ${id} "${p.title}"`,
+        )
         continue
       }
       if (!seenIds.has(id)) {
@@ -224,7 +251,9 @@ export async function handleDevCleanup(
           const post = await reddit.getPostById(redditId as `t3_${string}`)
           await post.delete()
           result.deleted++
-          console.log(`[DevCleanup] TEMPORARY — Deleted: ${redditId} "${title}"`)
+          console.log(
+            `[DevCleanup] TEMPORARY — Deleted: ${redditId} "${title}"`,
+          )
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err)
           if (isNotAuthorError(message)) {
@@ -261,9 +290,15 @@ export async function handleDevCleanup(
       for (const p of allRecords) {
         if (p.subreddit !== PLAYTEST_SUBREDDIT) continue
         const rawId = p.redditPostId
-        const fullId = rawId ? (rawId.startsWith('t3_') ? rawId : `t3_${rawId}`) : ''
+        const fullId = rawId
+          ? rawId.startsWith('t3_')
+            ? rawId
+            : `t3_${rawId}`
+          : ''
         if (fullId && isProtectedPost(fullId, p.title)) {
-          console.log(`[DevCleanup] Skipping protected DB record: ${fullId} "${p.title}"`)
+          console.log(
+            `[DevCleanup] Skipping protected DB record: ${fullId} "${p.title}"`,
+          )
           continue
         }
         try {
@@ -280,9 +315,9 @@ export async function handleDevCleanup(
     if (mode === 'delete') {
       console.log(
         `[DevCleanup] TEMPORARY — DONE. Deleted ${result.deleted} test posts, ` +
-        `${result.alreadyGone} already removed from Reddit, ` +
-        `${result.notAuthor} not the app's post (remove manually), ` +
-        `${result.errors} errors. ${result.recordsCleaned} DB records cleaned.`,
+          `${result.alreadyGone} already removed from Reddit, ` +
+          `${result.notAuthor} not the app's post (remove manually), ` +
+          `${result.errors} errors. ${result.recordsCleaned} DB records cleaned.`,
       )
       console.log(
         '[DevCleanup] TEMPORARY — Remove src/server/workers/DevCleanupAction.ts and its route in server.ts now.',

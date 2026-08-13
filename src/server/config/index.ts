@@ -7,13 +7,13 @@
  */
 export const serverConfig = {
   /** Port the server listens on. */
-  port: Number(process.env['PORT'] ?? 8080),
+  port: Number(process.env.PORT ?? 8080),
 
   /** Whether to enable verbose logging. */
-  debug: Boolean(process.env['DEBUG']),
+  debug: Boolean(process.env.DEBUG),
 
   /** Whether to enable SIMKL-specific debug logging. */
-  simklDebug: Boolean(process.env['SIMKL_DEBUG']),
+  simklDebug: Boolean(process.env.SIMKL_DEBUG),
 
   /** Default lead time for posts. */
   defaultLeadTimeMinutes: 60,

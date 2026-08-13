@@ -31,7 +31,7 @@ function hashUrl(url: string): string {
   let hash = 0
   for (let i = 0; i < url.length; i++) {
     const chr = url.charCodeAt(i)
-    hash = ((hash << 5) - hash) + chr
+    hash = (hash << 5) - hash + chr
     hash |= 0
   }
   return Math.abs(hash).toString(36)
@@ -54,10 +54,14 @@ export class ImageUploadService {
    *   - URL is empty/null/undefined
    *   - Upload fails (graceful degradation — no-image is better than a 500)
    */
-  async uploadIfExternal(imageUrl: string | undefined): Promise<string | undefined> {
+  async uploadIfExternal(
+    imageUrl: string | undefined,
+  ): Promise<string | undefined> {
     if (!imageUrl) return undefined
-    if (imageUrl.includes('redd.it') || imageUrl.includes('redditmedia.com')) return imageUrl
-    if (imageUrl.startsWith('data:') || imageUrl.startsWith('/')) return imageUrl
+    if (imageUrl.includes('redd.it') || imageUrl.includes('redditmedia.com'))
+      return imageUrl
+    if (imageUrl.startsWith('data:') || imageUrl.startsWith('/'))
+      return imageUrl
 
     const cacheKey = `img:upload:${hashUrl(imageUrl)}`
 
@@ -73,7 +77,9 @@ export class ImageUploadService {
       return asset.mediaUrl
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
-      console.error(`[ImageUpload] Failed: ${imageUrl.slice(0, 60)} — ${message}`)
+      console.error(
+        `[ImageUpload] Failed: ${imageUrl.slice(0, 60)} — ${message}`,
+      )
       // Return original — the /api/v1/image proxy is the fallback
       return imageUrl
     }
@@ -91,7 +97,7 @@ export class ImageUploadService {
     for (let i = 0; i < items.length; i += MAX_CONCURRENT_UPLOADS) {
       const batch = items.slice(i, i + MAX_CONCURRENT_UPLOADS)
       await Promise.all(
-        batch.map(async (item) => {
+        batch.map(async item => {
           if (item.imageUrl) {
             item.imageUrl = await this.uploadIfExternal(item.imageUrl)
           }

@@ -8,7 +8,11 @@
  *   - Sticky post, contest mode, auto-lock after N days
  * Only after the moderator clicks Save is the show actually tracked.
  */
-import type {SearchShowsResult, UpcomingEpisodePreview, ScheduleOverride} from '../../shared/api.ts'
+import type {
+  ScheduleOverride,
+  SearchShowsResult,
+  UpcomingEpisodePreview,
+} from '../../shared/api.ts'
 import {detectSeasonFromTitle} from '../../shared/utils/seasonDetection.ts'
 
 export interface TrackConfig {
@@ -24,7 +28,8 @@ export interface TrackConfig {
   scheduleOverride?: ScheduleOverride
 }
 
-const DEFAULT_TEMPLATE = '{title} | S{season}E{episode}{episodeTitle} | Episode Discussion'
+const DEFAULT_TEMPLATE =
+  '{title} | S{season}E{episode}{episodeTitle} | Episode Discussion'
 
 /** Lead-time presets shown in the select dropdown. */
 const LEAD_TIME_OPTIONS = [
@@ -69,7 +74,8 @@ export class TrackConfigDialog {
     this.season = season
     // Prefer an explicit override (Edit Settings), otherwise auto-detect the
     // franchise season from the title (e.g. "Slay The Gods 2" → 2).
-    this.titleSeason = initial?.titleSeason ?? detectSeasonFromTitle(this.show.title) ?? null
+    this.titleSeason =
+      initial?.titleSeason ?? detectSeasonFromTitle(this.show.title) ?? null
     this.onConfirm = onConfirm
     this.onCancel = onCancel
     this.subreddit = subreddit ?? undefined
@@ -80,16 +86,22 @@ export class TrackConfigDialog {
   /** Open the modal. Refuses if another instance is already visible. */
   open(): void {
     if (TrackConfigDialog.isOpen) {
-      console.warn('[TrackDialog] Another dialog is already open — ignoring duplicate open() call')
+      console.warn(
+        '[TrackDialog] Another dialog is already open — ignoring duplicate open() call',
+      )
       return
     }
     TrackConfigDialog.isOpen = true
 
     document.body.style.overflow = 'hidden'
 
-    const defaultSubreddit = (this.subreddit && this.subreddit.length > 0)
-      ? this.subreddit
-      : this.show.title.replace(/[^a-zA-Z0-9]/g, '').toLowerCase().slice(0, 20)
+    const defaultSubreddit =
+      this.subreddit && this.subreddit.length > 0
+        ? this.subreddit
+        : this.show.title
+            .replace(/[^a-zA-Z0-9]/g, '')
+            .toLowerCase()
+            .slice(0, 20)
 
     this.overlay = document.createElement('div')
     Object.assign(this.overlay.style, {
@@ -114,39 +126,78 @@ export class TrackConfigDialog {
 
     // Pre-fill form values when editing an existing tracked show
     if (this.initial) {
-      const titleInput = this.overlay.querySelector('#track-title-template') as HTMLInputElement | null
-      if (titleInput && this.initial.titleTemplate) titleInput.value = this.initial.titleTemplate
-      const leadSelect = this.overlay.querySelector('#track-lead-time') as HTMLSelectElement | null
-      if (leadSelect && this.initial.postLeadTimeMinutes !== undefined) leadSelect.value = String(this.initial.postLeadTimeMinutes)
-      const stickyCheck = this.overlay.querySelector('#track-sticky') as HTMLInputElement | null
-      if (stickyCheck && this.initial.stickyPost !== undefined) stickyCheck.checked = this.initial.stickyPost
-      const contestCheck = this.overlay.querySelector('#track-contest') as HTMLInputElement | null
-      if (contestCheck && this.initial.contestMode !== undefined) contestCheck.checked = this.initial.contestMode
-      const lockInput = this.overlay.querySelector('#track-lock-days') as HTMLInputElement | null
-      if (lockInput && this.initial.lockAfterDays !== undefined && this.initial.lockAfterDays !== null) lockInput.value = String(this.initial.lockAfterDays)
-      const backfillCheck = this.overlay.querySelector('#track-backfill') as HTMLInputElement | null
-      if (backfillCheck && this.initial.backfillAiredEpisodes !== undefined) backfillCheck.checked = this.initial.backfillAiredEpisodes
+      const titleInput = this.overlay.querySelector(
+        '#track-title-template',
+      ) as HTMLInputElement | null
+      if (titleInput && this.initial.titleTemplate)
+        titleInput.value = this.initial.titleTemplate
+      const leadSelect = this.overlay.querySelector(
+        '#track-lead-time',
+      ) as HTMLSelectElement | null
+      if (leadSelect && this.initial.postLeadTimeMinutes !== undefined)
+        leadSelect.value = String(this.initial.postLeadTimeMinutes)
+      const stickyCheck = this.overlay.querySelector(
+        '#track-sticky',
+      ) as HTMLInputElement | null
+      if (stickyCheck && this.initial.stickyPost !== undefined)
+        stickyCheck.checked = this.initial.stickyPost
+      const contestCheck = this.overlay.querySelector(
+        '#track-contest',
+      ) as HTMLInputElement | null
+      if (contestCheck && this.initial.contestMode !== undefined)
+        contestCheck.checked = this.initial.contestMode
+      const lockInput = this.overlay.querySelector(
+        '#track-lock-days',
+      ) as HTMLInputElement | null
+      if (
+        lockInput &&
+        this.initial.lockAfterDays !== undefined &&
+        this.initial.lockAfterDays !== null
+      )
+        lockInput.value = String(this.initial.lockAfterDays)
+      const backfillCheck = this.overlay.querySelector(
+        '#track-backfill',
+      ) as HTMLInputElement | null
+      if (backfillCheck && this.initial.backfillAiredEpisodes !== undefined)
+        backfillCheck.checked = this.initial.backfillAiredEpisodes
     }
 
-    const titleInput = this.overlay.querySelector('#track-title-template') as HTMLInputElement | null
+    const titleInput = this.overlay.querySelector(
+      '#track-title-template',
+    ) as HTMLInputElement | null
     if (!titleInput) {
-      console.error('[TrackDialog] CRITICAL: #track-title-template NOT FOUND in DOM!')
+      console.error(
+        '[TrackDialog] CRITICAL: #track-title-template NOT FOUND in DOM!',
+      )
       return
     }
-    const previewEl = this.overlay.querySelector('#track-title-preview') as HTMLElement | null
-    const seasonInput = this.overlay.querySelector('#track-title-season') as HTMLInputElement | null
+    const previewEl = this.overlay.querySelector(
+      '#track-title-preview',
+    ) as HTMLElement | null
+    const seasonInput = this.overlay.querySelector(
+      '#track-title-season',
+    ) as HTMLInputElement | null
     const epNum = this.episode?.episodeNumber ?? 1
     const updatePreview = (): void => {
       const raw = seasonInput?.value.trim()
       const override = raw ? Math.max(1, Number(raw)) : null
-      if (previewEl) previewEl.textContent = this.formatTitle(titleInput.value, epNum, override)
+      if (previewEl)
+        previewEl.textContent = this.formatTitle(
+          titleInput.value,
+          epNum,
+          override,
+        )
     }
     titleInput.addEventListener('input', updatePreview)
     seasonInput?.addEventListener('input', updatePreview)
 
     // Override toggle
-    const overrideCheck = this.overlay.querySelector('#track-override') as HTMLInputElement | null
-    const overrideFields = this.overlay.querySelector('#track-override-fields') as HTMLElement | null
+    const overrideCheck = this.overlay.querySelector(
+      '#track-override',
+    ) as HTMLInputElement | null
+    const overrideFields = this.overlay.querySelector(
+      '#track-override-fields',
+    ) as HTMLElement | null
     overrideCheck?.addEventListener('change', () => {
       if (overrideFields) {
         overrideFields.style.display = overrideCheck.checked ? 'block' : 'none'
@@ -155,56 +206,94 @@ export class TrackConfigDialog {
 
     const closeBtn = this.overlay.querySelector('#track-dialog-close')
     closeBtn?.addEventListener('click', () => this.cancel())
-    this.overlay.addEventListener('mousedown', (e) => {
+    this.overlay.addEventListener('mousedown', e => {
       if (e.target === this.overlay) this.cancel()
     })
     document.addEventListener('keydown', this.onKeydown)
-    this.overlay.querySelector('#track-dialog-cancel')?.addEventListener('click', () => this.cancel())
+    this.overlay
+      .querySelector('#track-dialog-cancel')
+      ?.addEventListener('click', () => this.cancel())
 
-    this.overlay.querySelector('#track-dialog-save')?.addEventListener('click', () => {
-      const subredditRaw = (this.overlay!.querySelector('#track-subreddit') as HTMLInputElement).value.trim()
-      const subreddit = subredditRaw.replace(/^r\//i, '').replace(/[^a-zA-Z0-9_]/g, '')
-      if (!subreddit) {
-        const input = this.overlay!.querySelector('#track-subreddit') as HTMLInputElement
-        input.style.borderColor = 'var(--error, #ff585b)'
-        input.focus()
-        return
-      }
-
-      const lockRaw = (this.overlay!.querySelector('#track-lock-days') as HTMLInputElement).value.trim()
-      const lockAfterDays = lockRaw ? Math.max(1, Number(lockRaw)) : null
-
-      const leadSelect = this.overlay!.querySelector('#track-lead-time') as HTMLSelectElement
-      const postLeadTimeMinutes = Number(leadSelect.value) || 30
-
-      const titleSeasonRaw = (this.overlay!.querySelector('#track-title-season') as HTMLInputElement).value.trim()
-      const titleSeason = titleSeasonRaw ? Math.max(1, Number(titleSeasonRaw)) : null
-
-      // Schedule override
-      let scheduleOverride: ScheduleOverride | undefined
-      if (overrideCheck?.checked) {
-        const overrideDate = (this.overlay!.querySelector('#track-override-date') as HTMLInputElement).value
-        const overrideTime = (this.overlay!.querySelector('#track-override-time') as HTMLInputElement).value
-        if (overrideDate) {
-          scheduleOverride = {airDate: overrideDate, airTime: overrideTime || undefined}
+    this.overlay
+      .querySelector('#track-dialog-save')
+      ?.addEventListener('click', () => {
+        const subredditRaw = (
+          this.overlay!.querySelector('#track-subreddit') as HTMLInputElement
+        ).value.trim()
+        const subreddit = subredditRaw
+          .replace(/^r\//i, '')
+          .replace(/[^a-zA-Z0-9_]/g, '')
+        if (!subreddit) {
+          const input = this.overlay!.querySelector(
+            '#track-subreddit',
+          ) as HTMLInputElement
+          input.style.borderColor = 'var(--error, #ff585b)'
+          input.focus()
+          return
         }
-      }
 
-      const config: TrackConfig = {
-        subreddit,
-        titleTemplate: titleInput.value.trim() || DEFAULT_TEMPLATE,
-        postLeadTimeMinutes,
-        stickyPost: (this.overlay!.querySelector('#track-sticky') as HTMLInputElement).checked,
-        contestMode: (this.overlay!.querySelector('#track-contest') as HTMLInputElement).checked,
-        lockAfterDays,
-        backfillAiredEpisodes: (this.overlay!.querySelector('#track-backfill') as HTMLInputElement).checked,
-        titleSeason,
-        scheduleOverride,
-      }
-      console.log('[TrackDialog] Save clicked, config:', JSON.stringify(config, null, 2))
-      this.onConfirm(config)
-      this.close()
-    })
+        const lockRaw = (
+          this.overlay!.querySelector('#track-lock-days') as HTMLInputElement
+        ).value.trim()
+        const lockAfterDays = lockRaw ? Math.max(1, Number(lockRaw)) : null
+
+        const leadSelect = this.overlay!.querySelector(
+          '#track-lead-time',
+        ) as HTMLSelectElement
+        const postLeadTimeMinutes = Number(leadSelect.value) || 30
+
+        const titleSeasonRaw = (
+          this.overlay!.querySelector('#track-title-season') as HTMLInputElement
+        ).value.trim()
+        const titleSeason = titleSeasonRaw
+          ? Math.max(1, Number(titleSeasonRaw))
+          : null
+
+        // Schedule override
+        let scheduleOverride: ScheduleOverride | undefined
+        if (overrideCheck?.checked) {
+          const overrideDate = (
+            this.overlay!.querySelector(
+              '#track-override-date',
+            ) as HTMLInputElement
+          ).value
+          const overrideTime = (
+            this.overlay!.querySelector(
+              '#track-override-time',
+            ) as HTMLInputElement
+          ).value
+          if (overrideDate) {
+            scheduleOverride = {
+              airDate: overrideDate,
+              airTime: overrideTime || undefined,
+            }
+          }
+        }
+
+        const config: TrackConfig = {
+          subreddit,
+          titleTemplate: titleInput.value.trim() || DEFAULT_TEMPLATE,
+          postLeadTimeMinutes,
+          stickyPost: (
+            this.overlay!.querySelector('#track-sticky') as HTMLInputElement
+          ).checked,
+          contestMode: (
+            this.overlay!.querySelector('#track-contest') as HTMLInputElement
+          ).checked,
+          lockAfterDays,
+          backfillAiredEpisodes: (
+            this.overlay!.querySelector('#track-backfill') as HTMLInputElement
+          ).checked,
+          titleSeason,
+          scheduleOverride,
+        }
+        console.log(
+          '[TrackDialog] Save clicked, config:',
+          JSON.stringify(config, null, 2),
+        )
+        this.onConfirm(config)
+        this.close()
+      })
   }
 
   private onKeydown = (e: KeyboardEvent): void => {
@@ -213,18 +302,28 @@ export class TrackConfigDialog {
 
   private formatDate(isoDate: string): string {
     try {
-      return new Date(isoDate).toLocaleDateString('en-US', {weekday: 'short', year: 'numeric', month: 'short', day: 'numeric'})
-    } catch { return isoDate }
+      return new Date(isoDate).toLocaleDateString('en-US', {
+        weekday: 'short',
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+      })
+    } catch {
+      return isoDate
+    }
   }
 
   private renderDialogHtml(defaultSubreddit: string, isEdit = false): string {
     const displaySeason = this.titleSeason ?? this.season
-    const seasonLabel = displaySeason > 1 ? `&mdash; Season ${displaySeason}` : ''
-    const leadOptionsHtml = LEAD_TIME_OPTIONS
-      .map((opt) => `<option value="${opt.value}"${opt.value === 30 ? ' selected' : ''}>${opt.label}</option>`)
-      .join('')
+    const seasonLabel =
+      displaySeason > 1 ? `&mdash; Season ${displaySeason}` : ''
+    const leadOptionsHtml = LEAD_TIME_OPTIONS.map(
+      opt =>
+        `<option value="${opt.value}"${opt.value === 30 ? ' selected' : ''}>${opt.label}</option>`,
+    ).join('')
 
-    const episodeHtml = this.episode ? `
+    const episodeHtml = this.episode
+      ? `
         <div class="track-dialog-section">
           <div class="track-dialog-section-title">Airing schedule</div>
           <div class="track-dialog-episode-preview">
@@ -250,7 +349,8 @@ export class TrackConfigDialog {
               </div>
             </div>
           </div>
-        </div>` : ''
+        </div>`
+      : ''
 
     return `
       <div class="track-dialog" role="dialog" aria-modal="true" aria-label="Configure tracking for ${this.escapeHtml(this.show.title)}">
@@ -336,8 +436,15 @@ export class TrackConfigDialog {
     this.onCancel()
   }
 
-  private formatTitle(template: string, episode: number, seasonOverride?: number | null): string {
-    const epTitle = this.episode?.title && this.episode.title !== 'TBA' ? ` "${this.episode.title}"` : ''
+  private formatTitle(
+    template: string,
+    episode: number,
+    seasonOverride?: number | null,
+  ): string {
+    const epTitle =
+      this.episode?.title && this.episode.title !== 'TBA'
+        ? ` "${this.episode.title}"`
+        : ''
     const vars: Record<string, string> = {
       title: this.show.title,
       season: String(seasonOverride ?? this.titleSeason ?? this.season),
@@ -346,7 +453,10 @@ export class TrackConfigDialog {
       year: this.show.year > 0 ? String(this.show.year) : '',
       network: this.show.network ?? '',
     }
-    return template.replace(/\{(\w+)\}/g, (_match: string, key: string): string => vars[key] ?? _match)
+    return template.replace(
+      /\{(\w+)\}/g,
+      (_match: string, key: string): string => vars[key] ?? _match,
+    )
   }
 
   private escapeHtml(text: string): string {

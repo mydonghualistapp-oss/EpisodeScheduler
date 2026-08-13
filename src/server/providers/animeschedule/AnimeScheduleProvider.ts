@@ -37,12 +37,14 @@
  *   Test: curl -H "Authorization: Bearer YOUR_TOKEN" \
  *     "https://animeschedule.net/api/v3/anime?q=one+piece"
  */
-import type {IEpisodeProvider, ProviderSearchResult} from '../types.ts'
+
 import type {Episode} from '../../../shared/models/Episode.ts'
 import type {Show} from '../../../shared/models/Show.ts'
+import type {IEpisodeProvider, ProviderSearchResult} from '../types.ts'
 
 const ANIMESCHEDULE_BASE_URL = 'https://animeschedule.net/api/v3'
-const ANIMESCHEDULE_IMAGE_BASE = 'https://img.animeschedule.net/production/assets/public/img/'
+const ANIMESCHEDULE_IMAGE_BASE =
+  'https://img.animeschedule.net/production/assets/public/img/'
 const TIMETABLE_CACHE_TTL_MS = 15 * 60 * 1000 // 15 min — matches the app's own schedule tick interval
 
 /** Always-string date/time formatting — avoids `noUncheckedIndexedAccess`
@@ -116,13 +118,18 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
 
   constructor(apiToken: string) {
     if (!apiToken) {
-      throw new Error('AnimeScheduleProvider requires an API token (Authorization: Bearer <token>)')
+      throw new Error(
+        'AnimeScheduleProvider requires an API token (Authorization: Bearer <token>)',
+      )
     }
     this.apiToken = apiToken
   }
 
   private authHeaders(): Record<string, string> {
-    return {Authorization: `Bearer ${this.apiToken}`, Accept: 'application/json'}
+    return {
+      Authorization: `Bearer ${this.apiToken}`,
+      Accept: 'application/json',
+    }
   }
 
   /** Reads rate-limit headers from ANY response (success or failure) and
@@ -137,8 +144,13 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
     if (remaining !== null) this.rateLimitRemaining = Number(remaining)
     if (reset !== null) this.rateLimitResetAt = Number(reset)
 
-    if (this.rateLimitRemaining !== null && this.rateLimitRemaining <= AnimeScheduleProvider.LOW_HEADROOM_THRESHOLD) {
-      const resetIn = this.rateLimitResetAt ? Math.max(0, this.rateLimitResetAt - Math.floor(Date.now() / 1000)) : null
+    if (
+      this.rateLimitRemaining !== null &&
+      this.rateLimitRemaining <= AnimeScheduleProvider.LOW_HEADROOM_THRESHOLD
+    ) {
+      const resetIn = this.rateLimitResetAt
+        ? Math.max(0, this.rateLimitResetAt - Math.floor(Date.now() / 1000))
+        : null
       console.error(
         `AnimeSchedule rate limit headroom low: ${this.rateLimitRemaining}/${this.rateLimitLimit ?? '?'} remaining` +
           (resetIn !== null ? ` (resets in ${resetIn}s)` : ''),
@@ -147,18 +159,31 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
   }
 
   /** Current rate-limit state, for surfacing in the Dev Panel. */
-  getRateLimitStatus(): {remaining: number | null; limit: number | null; resetAt: number | null} {
-    return {remaining: this.rateLimitRemaining, limit: this.rateLimitLimit, resetAt: this.rateLimitResetAt}
+  getRateLimitStatus(): {
+    remaining: number | null
+    limit: number | null
+    resetAt: number | null
+  } {
+    return {
+      remaining: this.rateLimitRemaining,
+      limit: this.rateLimitLimit,
+      resetAt: this.rateLimitResetAt,
+    }
   }
 
   async searchShows(query: string): Promise<ProviderSearchResult[]> {
     const url = `${this.baseUrl}/anime?q=${encodeURIComponent(query)}`
-    const response = await fetch(url, {headers: this.authHeaders(), signal: AbortSignal.timeout(10_000)})
+    const response = await fetch(url, {
+      headers: this.authHeaders(),
+      signal: AbortSignal.timeout(10_000),
+    })
     this.trackRateLimit(response)
 
     if (response.status === 429) {
       const reset = response.headers.get('x-ratelimit-reset')
-      console.error(`AnimeSchedule rate limited${reset ? ` (resets at ${reset})` : ''}`)
+      console.error(
+        `AnimeSchedule rate limited${reset ? ` (resets at ${reset})` : ''}`,
+      )
       return []
     }
     if (!response.ok) {
@@ -178,7 +203,10 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
 
   async getShow(externalId: string): Promise<Show | null> {
     const url = `${this.baseUrl}/anime/${externalId}`
-    const response = await fetch(url, {headers: this.authHeaders(), signal: AbortSignal.timeout(10_000)})
+    const response = await fetch(url, {
+      headers: this.authHeaders(),
+      signal: AbortSignal.timeout(10_000),
+    })
     this.trackRateLimit(response)
     if (!response.ok) return null
     const raw = (await response.json()) as AnimeScheduleAnime
@@ -204,7 +232,6 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
 
     let airDateTime = new Date(timetableEntry.episodeDate)
     let episodeNumber = timetableEntry.episodeNumber as number
-    let projected = false
 
     // If the current timetable entry has already aired, project the NEXT
     // episode (+7 days, +1 ep). AnimeSchedule's website computes this
@@ -219,7 +246,6 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
     if (timetableEntry.airingStatus === 'aired') {
       airDateTime = new Date(airDateTime.getTime() + 7 * 86_400_000)
       episodeNumber = episodeNumber + 1
-      projected = true
     }
 
     const extId = `${showExternalId}-${episodeNumber}`
@@ -249,8 +275,8 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
     const targetDate = date // 'YYYY-MM-DD'
 
     return timetable
-      .filter((t) => t.episodeDate?.startsWith(targetDate))
-      .map((t) => {
+      .filter(t => t.episodeDate?.startsWith(targetDate))
+      .map(t => {
         const airDateTime = new Date(t.episodeDate!)
         return {
           id: `animeschedule-ep-${t.route}-${t.episodeNumber ?? 'latest'}`,
@@ -283,31 +309,43 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
   /** Shares one in-flight rebuild across concurrent callers — without this,
    * several searches arriving right as the cache expires would each fire
    * their own 3-request timetable rebuild instead of sharing one. */
-  private donghuaCacheRebuildPromise: Promise<Map<string, boolean>> | null = null
+  private donghuaCacheRebuildPromise: Promise<Map<string, boolean>> | null =
+    null
 
   /** Fetch (and cache) route -> donghua flag from the current timetable. */
   private async getDonghuaMap(): Promise<Map<string, boolean>> {
     const now = Date.now()
-    if (this.donghuaCache && now - this.donghuaCacheFetchedAt < TIMETABLE_CACHE_TTL_MS) {
+    if (
+      this.donghuaCache &&
+      now - this.donghuaCacheFetchedAt < TIMETABLE_CACHE_TTL_MS
+    ) {
       return this.donghuaCache
     }
 
-    if (this.donghuaCacheRebuildPromise) {
-      return this.donghuaCacheRebuildPromise
+    const pendingRebuild = this.donghuaCacheRebuildPromise
+    if (pendingRebuild !== null) {
+      return pendingRebuild
     }
 
     this.donghuaCacheRebuildPromise = (async () => {
       const map = new Map<string, boolean>()
       try {
         // Fetch all three air types so the cache covers as much as possible.
-        const results = await Promise.all([this.fetchTimetable('sub'), this.fetchTimetable('raw'), this.fetchTimetable('dub')])
+        const results = await Promise.all([
+          this.fetchTimetable('sub'),
+          this.fetchTimetable('raw'),
+          this.fetchTimetable('dub'),
+        ])
         for (const list of results) {
           for (const entry of list) {
             map.set(entry.route, entry.donghua)
           }
         }
       } catch (err) {
-        console.error('AnimeSchedule: failed to build donghua cache from timetable:', err)
+        console.error(
+          'AnimeSchedule: failed to build donghua cache from timetable:',
+          err,
+        )
         // Fall through with whatever we have (possibly empty) rather than throwing —
         // search should still work, just without enriched donghua classification.
       }
@@ -321,28 +359,51 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
     return this.donghuaCacheRebuildPromise
   }
 
-  private async fetchTimetable(airType: 'raw' | 'sub' | 'dub'): Promise<AnimeScheduleTimetableAnime[]> {
+  private async fetchTimetable(
+    airType: 'raw' | 'sub' | 'dub',
+  ): Promise<AnimeScheduleTimetableAnime[]> {
     const url = `${this.baseUrl}/timetables/${airType}`
-    const response = await fetch(url, {headers: this.authHeaders(), signal: AbortSignal.timeout(10_000)})
+    const response = await fetch(url, {
+      headers: this.authHeaders(),
+      signal: AbortSignal.timeout(10_000),
+    })
     this.trackRateLimit(response)
     if (!response.ok) {
-      console.error(`AnimeSchedule timetable fetch failed (${airType}): ${response.status}`)
+      console.error(
+        `AnimeSchedule timetable fetch failed (${airType}): ${response.status}`,
+      )
       return []
     }
-    const data = (await response.json()) as AnimeScheduleTimetableAnime[] | {anime: AnimeScheduleTimetableAnime[]}
+    const data = (await response.json()) as
+      | AnimeScheduleTimetableAnime[]
+      | {anime: AnimeScheduleTimetableAnime[]}
     // Response shape (bare array vs {anime: [...]}) isn't confirmed for this
     // endpoint specifically — handle both defensively.
     return Array.isArray(data) ? data : (data.anime ?? [])
   }
 
-  private async findInTimetable(route: string): Promise<AnimeScheduleTimetableAnime | undefined> {
-    const [sub, raw, dub] = await Promise.all([this.fetchTimetable('sub'), this.fetchTimetable('raw'), this.fetchTimetable('dub')])
-    return [...sub, ...raw, ...dub].find((t) => t.route === route)
+  private async findInTimetable(
+    route: string,
+  ): Promise<AnimeScheduleTimetableAnime | undefined> {
+    const [sub, raw, dub] = await Promise.all([
+      this.fetchTimetable('sub'),
+      this.fetchTimetable('raw'),
+      this.fetchTimetable('dub'),
+    ])
+    return [...sub, ...raw, ...dub].find(t => t.route === route)
   }
 
   /** Map a plain Anime object to our internal Show model. */
-  private mapAnimeToShow(a: AnimeScheduleAnime, knownDonghua: boolean | undefined): Show {
-    const title = a.names?.english ?? a.title ?? a.names?.romaji ?? a.names?.native ?? 'Unknown'
+  private mapAnimeToShow(
+    a: AnimeScheduleAnime,
+    knownDonghua: boolean | undefined,
+  ): Show {
+    const title =
+      a.names?.english ??
+      a.title ??
+      a.names?.romaji ??
+      a.names?.native ??
+      'Unknown'
     // If we couldn't cross-reference against the timetable (show isn't
     // currently airing), we can't confidently say donghua vs anime from
     // this endpoint alone — default to 'anime' rather than guessing wrong,
@@ -353,14 +414,16 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
       externalId: a.route,
       title,
       year: a.createdAt ? Number(a.createdAt.slice(0, 4)) : 0,
-      imageUrl: a.imageVersionRoute ? `${ANIMESCHEDULE_IMAGE_BASE}${a.imageVersionRoute}` : undefined,
+      imageUrl: a.imageVersionRoute
+        ? `${ANIMESCHEDULE_IMAGE_BASE}${a.imageVersionRoute}`
+        : undefined,
       summary: a.description ? this.stripHtml(a.description) : undefined,
       network: a.mediaTypes?.[0]?.name,
       // AnimeSchedule is the anime/donghua specialist: donghua (Chinese
       // animation) broadcast in China time, anime in Japan time.
       timezone: isDonghua ? 'Asia/Shanghai' : 'Asia/Tokyo',
       status: a.status ?? undefined,
-      genres: a.genres?.length ? a.genres.map((g) => g.name) : undefined,
+      genres: a.genres?.length ? a.genres.map(g => g.name) : undefined,
       language: isDonghua ? 'zh' : 'ja',
       type: isDonghua ? 'donghua' : 'anime',
       source: 'AnimeSchedule',

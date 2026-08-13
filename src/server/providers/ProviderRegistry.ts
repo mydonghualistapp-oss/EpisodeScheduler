@@ -33,7 +33,10 @@ export class ProviderRegistry {
    * Results are deduplicated by normalized title and sorted by confidence.
    * Returns provider status info so the UI can show partial failures.
    */
-  async searchAll(query: string): Promise<{results: ProviderSearchResult[]; providerStatus: {total: number; succeeded: number; failed: number}}> {
+  async searchAll(query: string): Promise<{
+    results: ProviderSearchResult[]
+    providerStatus: {total: number; succeeded: number; failed: number}
+  }> {
     const allResults: ProviderSearchResult[] = []
     const seenTitles = new Set<string>()
     let succeeded = 0
@@ -50,7 +53,12 @@ export class ProviderRegistry {
         for (const result of results) {
           // Exclude concluded shows — no value in tracking shows that won't air new episodes
           const status = result.show.status?.toLowerCase()
-          if (status === 'ended' || status === 'canceled/ended' || status === 'finished') continue
+          if (
+            status === 'ended' ||
+            status === 'canceled/ended' ||
+            status === 'finished'
+          )
+            continue
 
           const normalized = result.show.title.toLowerCase().trim()
           if (!seenTitles.has(normalized)) {
@@ -85,7 +93,10 @@ export class ProviderRegistry {
     primaryName: string,
     fallbackName: string,
     query: string,
-  ): Promise<{results: ProviderSearchResult[]; providerStatus: {total: number; succeeded: number; failed: number}}> {
+  ): Promise<{
+    results: ProviderSearchResult[]
+    providerStatus: {total: number; succeeded: number; failed: number}
+  }> {
     const primary = this.getProvider(primaryName)
     const fallback = this.getProvider(fallbackName)
 
@@ -99,7 +110,9 @@ export class ProviderRegistry {
       // The caller (SearchService) will see 0 results and won't attempt
       // the fallback either (no results to trigger "zero results, try
       // fallback" logic). The providerStatus reflects the missed source.
-      console.warn(`searchWithFallback: primary provider "${primaryName}" is not registered — skipping`)
+      console.warn(
+        `searchWithFallback: primary provider "${primaryName}" is not registered — skipping`,
+      )
       return {results: [], providerStatus: {total, succeeded, failed}}
     }
 
@@ -131,9 +144,7 @@ export class ProviderRegistry {
         if (await provider.isAvailable()) {
           return provider
         }
-      } catch {
-        continue
-      }
+      } catch {}
     }
     return null
   }

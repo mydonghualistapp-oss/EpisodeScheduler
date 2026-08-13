@@ -13,12 +13,16 @@ export class EpisodeDashboard {
   private trackedShows: TrackedShowItem[] = []
   private onNavigate: (trackedId: string, title: string) => void
 
-  constructor(container: HTMLElement, apiClient: ApiClient, onNavigate: (trackedId: string, title: string) => void) {
+  constructor(
+    container: HTMLElement,
+    apiClient: ApiClient,
+    onNavigate: (trackedId: string, title: string) => void,
+  ) {
     this.container = container
     this.apiClient = apiClient
     this.onNavigate = onNavigate
     this.render()
-    this.load()
+    void this.load()
   }
 
   async load(): Promise<void> {
@@ -40,16 +44,24 @@ export class EpisodeDashboard {
   }
 
   private selectShow(trackedId: string): void {
-    const show = this.trackedShows.find((s) => s.id === trackedId)
+    const show = this.trackedShows.find(s => s.id === trackedId)
     this.onNavigate(trackedId, show?.title ?? 'Unknown')
   }
 
-  private async untrackShow(trackedId: string, showTitle: string): Promise<void> {
-    if (!confirm(`Remove "${showTitle}" from tracked shows? This removes all scheduled posts and episode data.`)) return
-    const subreddit = await this.apiClient.getCurrentSubreddit() || ''
+  private async untrackShow(
+    trackedId: string,
+    showTitle: string,
+  ): Promise<void> {
+    if (
+      !confirm(
+        `Remove "${showTitle}" from tracked shows? This removes all scheduled posts and episode data.`,
+      )
+    )
+      return
+    const subreddit = (await this.apiClient.getCurrentSubreddit()) || ''
     const ok = await this.apiClient.untrackShow(trackedId, subreddit)
     if (ok) {
-      this.trackedShows = this.trackedShows.filter((s) => s.id !== trackedId)
+      this.trackedShows = this.trackedShows.filter(s => s.id !== trackedId)
       this.renderList()
       document.dispatchEvent(new CustomEvent('dashboard-refresh'))
     }
@@ -67,13 +79,14 @@ export class EpisodeDashboard {
   private renderList(): void {
     if (!this.listEl) return
     if (this.trackedShows.length === 0) {
-      this.listEl.innerHTML = '<div class="empty-state">No shows tracked yet — search and track one first!</div>'
+      this.listEl.innerHTML =
+        '<div class="empty-state">No shows tracked yet — search and track one first!</div>'
       return
     }
 
     this.listEl.innerHTML = this.trackedShows
       .map(
-        (s) => `
+        s => `
         <div class="ep-dash-show" data-id="${this.escapeHtml(s.id)}">
           <span class="ep-dash-show-title">${this.escapeHtml(s.title)}</span>
           <span class="ep-dash-show-year">${s.year || ''}</span>
@@ -81,7 +94,7 @@ export class EpisodeDashboard {
       )
       .join('')
 
-    this.listEl.querySelectorAll('.ep-dash-show').forEach((el) => {
+    this.listEl.querySelectorAll('.ep-dash-show').forEach(el => {
       el.addEventListener('click', () => {
         const id = (el as HTMLElement).dataset.id
         if (id) this.selectShow(id)

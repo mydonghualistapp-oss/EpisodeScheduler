@@ -5,8 +5,11 @@
  *   scheduled:{id} — JSON string of ScheduledPost
  *   scheduled:status:{status} — Hash of {postId -> '1'}
  */
-import type {ScheduledPost, ScheduledPostStatus} from '../../shared/models/ScheduledPost.ts'
-import {StorageService} from '../services/storage/StorageService.ts'
+import type {
+  ScheduledPost,
+  ScheduledPostStatus,
+} from '../../shared/models/ScheduledPost.ts'
+import type {StorageService} from '../services/storage/StorageService.ts'
 
 /**
  * Map `episodeId` → the MOST RECENTLY CREATED ScheduledPost.
@@ -17,7 +20,9 @@ import {StorageService} from '../services/storage/StorageService.ts'
  * need a single status per episode (dashboard grid, discussion hub) must use
  * the latest record, not whatever `find()` happens to return first.
  */
-export function indexLatestPosts(posts: ScheduledPost[]): Map<string, ScheduledPost> {
+export function indexLatestPosts(
+  posts: ScheduledPost[],
+): Map<string, ScheduledPost> {
   const latest = new Map<string, ScheduledPost>()
   const sorted = [...posts].sort(
     (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
@@ -52,8 +57,10 @@ export class PostRepository {
   async getByStatus(status: ScheduledPostStatus): Promise<ScheduledPost[]> {
     const ids = await this.storage.hkeys(`scheduled:status:${status}`)
     if (ids.length === 0) return []
-    const raw = await this.storage.mget(ids.map((id) => `scheduled:${id}`))
-    return raw.filter((r): r is string => r !== null).map((r) => JSON.parse(r) as ScheduledPost)
+    const raw = await this.storage.mget(ids.map(id => `scheduled:${id}`))
+    return raw
+      .filter((r): r is string => r !== null)
+      .map(r => JSON.parse(r) as ScheduledPost)
   }
 
   /** Get all posts due for execution (scheduled status with scheduledAt <= now).
@@ -64,7 +71,7 @@ export class PostRepository {
     const posts = await this.getByStatus('scheduled')
     const now = new Date()
     return posts
-      .filter((p) => new Date(p.scheduledAt) <= now)
+      .filter(p => new Date(p.scheduledAt) <= now)
       .sort((a, b) => {
         const ta = new Date(a.scheduledAt).getTime()
         const tb = new Date(b.scheduledAt).getTime()
@@ -78,11 +85,19 @@ export class PostRepository {
 
   /** Get posts by tracked show. */
   async getByTrackedShowId(trackedShowId: string): Promise<ScheduledPost[]> {
-    const allStatuses: ScheduledPostStatus[] = ['pending', 'scheduled', 'posting', 'posted', 'retrying', 'failed', 'cancelled']
+    const allStatuses: ScheduledPostStatus[] = [
+      'pending',
+      'scheduled',
+      'posting',
+      'posted',
+      'retrying',
+      'failed',
+      'cancelled',
+    ]
     const results: ScheduledPost[] = []
     for (const status of allStatuses) {
       const posts = await this.getByStatus(status)
-      results.push(...posts.filter((p) => p.trackedShowId === trackedShowId))
+      results.push(...posts.filter(p => p.trackedShowId === trackedShowId))
     }
     return results
   }
@@ -100,7 +115,9 @@ export class PostRepository {
     const post = await this.getById(id)
     if (!post) return null
     if (post.redditPostId) {
-      console.log(`[PostRepo] claimForPosting: post "${id}" already posted (redditPostId="${post.redditPostId}") — skip`)
+      console.log(
+        `[PostRepo] claimForPosting: post "${id}" already posted (redditPostId="${post.redditPostId}") — skip`,
+      )
       return null
     }
     if (post.status !== 'scheduled') {
@@ -114,17 +131,22 @@ export class PostRepository {
   }
 
   /** Update the status of a post (state machine transition). */
-  async updateStatus(id: string, newStatus: ScheduledPostStatus): Promise<ScheduledPost | null> {
+  async updateStatus(
+    id: string,
+    newStatus: ScheduledPostStatus,
+  ): Promise<ScheduledPost | null> {
     const post = await this.getById(id)
     if (!post) {
-      console.warn(`[PostRepo] updateStatus: post "${id}" not found, cannot transition to ${newStatus}`)
+      console.warn(
+        `[PostRepo] updateStatus: post "${id}" not found, cannot transition to ${newStatus}`,
+      )
       return null
     }
 
     console.log(
       `[PostRepo] status transition: id="${id}" ` +
-      `"${post.status}" → "${newStatus}" ` +
-      `trackedShowId="${post.trackedShowId}" episodeId="${post.episodeId}"`,
+        `"${post.status}" → "${newStatus}" ` +
+        `trackedShowId="${post.trackedShowId}" episodeId="${post.episodeId}"`,
     )
 
     // Remove from old status index
@@ -140,7 +162,7 @@ export class PostRepository {
   /** Get posts that are in retrying status and ready for retry. */
   async getRetryablePosts(): Promise<ScheduledPost[]> {
     const posts = await this.getByStatus('retrying')
-    return posts.filter((p) => p.retryCount < p.maxRetries)
+    return posts.filter(p => p.retryCount < p.maxRetries)
   }
 
   /** Mark old posted records as archived. */

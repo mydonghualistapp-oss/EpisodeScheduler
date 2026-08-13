@@ -4,15 +4,24 @@
  * Storage pattern:
  *   settings:{subreddit} — JSON string of AppSettings
  */
-import type {AppSettings} from '../../shared/models/AppSettings.ts'
-import {StorageService} from '../services/storage/StorageService.ts'
-import {DEFAULT_POST_LEAD_TIME_MINUTES, DEFAULT_SCHEDULE_CHECK_INTERVAL_MINUTES, MAX_POSTS_PER_TICK} from '../../shared/constants/index.ts'
 
-const DEFAULTS: Omit<AppSettings, 'id' | 'subreddit' | 'createdAt' | 'updatedAt'> = {
+import {
+  DEFAULT_POST_LEAD_TIME_MINUTES,
+  DEFAULT_SCHEDULE_CHECK_INTERVAL_MINUTES,
+  MAX_POSTS_PER_TICK,
+} from '../../shared/constants/index.ts'
+import type {AppSettings} from '../../shared/models/AppSettings.ts'
+import type {StorageService} from '../services/storage/StorageService.ts'
+
+const DEFAULTS: Omit<
+  AppSettings,
+  'id' | 'subreddit' | 'createdAt' | 'updatedAt'
+> = {
   defaultPostLeadTimeMinutes: DEFAULT_POST_LEAD_TIME_MINUTES,
   maxPostsPerTick: MAX_POSTS_PER_TICK,
   scheduleCheckIntervalMinutes: DEFAULT_SCHEDULE_CHECK_INTERVAL_MINUTES,
   schedulingEnabled: true,
+  timezone: 'UTC',
   defaultTitleTemplate: '[Episode Discussion] {title} S{season}E{episode}',
   stickyCommentEnabled: false,
 }
@@ -32,9 +41,17 @@ export class SettingsRepository {
   }
 
   /** Save or update settings for a subreddit. */
-  async save(subreddit: string, settings: Partial<AppSettings>): Promise<AppSettings> {
+  async save(
+    subreddit: string,
+    settings: Partial<AppSettings>,
+  ): Promise<AppSettings> {
     const current = await this.getBySubreddit(subreddit)
-    const updated: AppSettings = {...current, ...settings, subreddit, updatedAt: new Date()}
+    const updated: AppSettings = {
+      ...current,
+      ...settings,
+      subreddit,
+      updatedAt: new Date(),
+    }
     await this.storage.set(`settings:${subreddit}`, JSON.stringify(updated))
     return updated
   }
