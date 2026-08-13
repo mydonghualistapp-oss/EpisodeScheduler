@@ -19,9 +19,18 @@ import {TitleFormatter} from '../../formatters/TitleFormatter.ts'
 import {DiscussionFormatter} from '../../formatters/DiscussionFormatter.ts'
 import {RedditPostService} from '../reddit/RedditPostService.ts'
 import {SettingsService} from '../SettingsService.ts'
+import {providerRegistry} from '../../providers/ProviderRegistry.ts'
 
 const DEFAULT_LEAD_TIME_MINUTES = 60
 const MAX_POSTS_PER_TICK = 5
+
+/** Extract the bare provider ID from the internal show ID for backward
+ *  compatibility when show.externalId is not set. */
+function extractExternalIdFromShowId(showId: string): string {
+  const idx = showId.indexOf('-')
+  if (idx < 0) return showId
+  return showId.slice(idx + 1)
+}
 
 /** Tiny deterministic hash used to skip redundant hub edits between ticks. */
 function simpleHash(input: string): string {
@@ -209,6 +218,12 @@ export class ScheduleService {
         // of a stub with zeros.
         const episode = await this.episodeRepo.getById(post.episodeId)
         const trackedShow = await this.loadTrackedShow(post.trackedShowId)
+        // Make sure the synopsis source exists BEFORE the body is built: search
+        // results have no summary and the periodic sync can lag, so fetch the
+        // provider's show detail on demand (no-op once the summary is cached).
+        if (trackedShow) {
+          await this.ensureShowSummary(trackedShow)
+        }
         const show: Show | null = trackedShow ? trackedShow.show : await this.loadShowByEpisode(episode)
 
         const title = episode && trackedShow
@@ -349,14 +364,61 @@ export class ScheduleService {
   }
 
   /**
-   * Backfill missing "Episode Discussion Hub" / "Previous Episode" links on
-   * already-posted threads.
+   * If the tracked show has no summary/description, fetch the provider's full
+   * detail and persist it so episode-discussion bodies can fall back to the
+   * show description as their synopsis.
+   *
+   * Search results don't carry a summary, and the periodic sync can lag behind
+   * the posting tick — so before a post's body is built (or a posted body is
+   * repaired) this ensures the synopsis source is actually available. Once the
+   * summary is present it becomes a no-op (one provider call, then cached in
+   * the tracked show record).
+   */
+  private async ensureShowSummary(trackedShow: TrackedShow): Promise<void> {
+    if (trackedShow.show.summary?.trim()) return
+    const externalId = trackedShow.show.externalId ?? extractExternalIdFromShowId(trackedShow.show.id)
+    // Guard: a corrupted show id (e.g. "simkl-undefined") must never reach a provider.
+    if (!externalId || externalId === 'undefined' || externalId === 'null') return
+
+    const sourceProvider = trackedShow.show.source
+      ? providerRegistry.getProvider(trackedShow.show.source)
+      : null
+    const providers = sourceProvider ? [sourceProvider] : providerRegistry.getAllProviders()
+
+    for (const provider of providers) {
+      try {
+        const freshShow = await provider.getShow(externalId)
+        if (!freshShow?.summary?.trim()) continue
+        if (!freshShow.externalId) freshShow.externalId = externalId
+        // Guard: never replace a valid show with a corrupted one.
+        const idOk = freshShow.id && !freshShow.id.endsWith('undefined')
+        if (!idOk || !freshShow.title) continue
+        freshShow.createdAt = trackedShow.show.createdAt
+        freshShow.updatedAt = new Date()
+        trackedShow.show = freshShow
+        await this.storage.set(`tracked:${trackedShow.id}`, JSON.stringify(trackedShow))
+        await this.storage.set(`show:${trackedShow.show.id}`, JSON.stringify(trackedShow.show))
+        console.log(
+          `[Schedule] Refreshed show summary for "${trackedShow.show.title}": ` +
+          `${freshShow.summary.length} chars`,
+        )
+        return
+      } catch {
+        continue // try next provider
+      }
+    }
+  }
+
+  /**
+   * Backfill missing "Episode Discussion Hub" / "Previous Episode" links and
+   * the synopsis line on already-posted threads.
    *
    * Post bodies are immutable after creation, so a thread posted before its
-   * predecessor posted (or before the hub post existed) can never have its
-   * links at creation. This pass rebuilds the discussion body with the links
-   * that are now available and edits the Reddit post ONLY when a link is
-   * actually missing — manual edits are otherwise left untouched.
+   * predecessor posted (or before the hub post existed, or while the show
+   * summary was still empty) can never have its links/synopsis at creation.
+   * This pass rebuilds the discussion body with the content that is now
+   * available and edits the Reddit post ONLY when something is actually
+   * missing — manual edits are otherwise left untouched.
    *
    * A body hash stored on each post keeps this cheap: posts whose stored hash
    * matches the rebuilt body are skipped without any Reddit API call. Posts
@@ -371,9 +433,12 @@ export class ScheduleService {
     for (const tracked of trackedShows) {
       if (tracked.isActive === false) continue
       try {
-        // Re-read the tracked show so we see the latest hubPostId.
+        // Re-read the tracked show so we see the latest hubPostId, and make
+        // sure the show description is available for the rebuilt synopsis.
         const fresh = await this.loadTrackedShow(tracked.id)
-        if (!fresh?.hubPostId) continue // no hub yet — nothing to link back to
+        if (!fresh) continue
+        await this.ensureShowSummary(fresh)
+        if (!fresh.hubPostId) continue // no hub yet — nothing to link back to
         const hubUrl = `https://reddit.com/comments/${cleanPostId(fresh.hubPostId)}`
 
         const posts = await this.postRepo.getByTrackedShowId(fresh.id)
@@ -404,7 +469,11 @@ export class ScheduleService {
           }
           const missingHub = hubUrl.length > 0 && !currentBody.includes(hubUrl)
           const missingPrev = !!previousPostUrl && !currentBody.includes(previousPostUrl)
-          if (!missingHub && !missingPrev) {
+          // A post created while the show summary was still empty never got a
+          // synopsis line — backfill it just like a missing link.
+          const missingSynopsis =
+            rebuilt.includes('**Synopsis:**') && !currentBody.includes('**Synopsis:**')
+          if (!missingHub && !missingPrev && !missingSynopsis) {
             // Links already present (body differs only for other reasons, e.g.
             // a manual edit) — record the hash so we stop re-checking.
             const record = await this.postRepo.getById(post.id)
@@ -424,7 +493,8 @@ export class ScheduleService {
           repaired++
           console.log(
             `[Schedule] Link repair: ${post.id} (${post.redditPostId}) ` +
-            `hub=${missingHub ? 'added' : 'ok'} previous=${missingPrev ? 'added' : 'ok'}`,
+            `hub=${missingHub ? 'added' : 'ok'} previous=${missingPrev ? 'added' : 'ok'} ` +
+            `synopsis=${missingSynopsis ? 'added' : 'ok'}`,
           )
         }
       } catch (err) {
