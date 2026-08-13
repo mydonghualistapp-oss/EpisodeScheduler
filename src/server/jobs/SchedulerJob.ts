@@ -88,7 +88,7 @@ export class SchedulerJob {
         const trackedShows = await this.loadTrackedShows()
         const result = await this.scheduleService.processScheduleTick(trackedShows)
         console.log(
-          `[Scheduler] Tick: ${result.discovered} discovered, ${result.scheduled} scheduled, ${result.posted} posted`,
+          `[Scheduler] Tick: ${result.discovered} discovered, ${result.scheduled} scheduled, ${result.posted} posted (pid=${process.pid})`,
         )
       } catch (err) {
         console.error('[Scheduler] Tick failed:', err)
@@ -120,7 +120,7 @@ export class SchedulerJob {
       const trackedShows = await this.loadTrackedShows()
       const initialResult = await this.scheduleService.processScheduleTick(trackedShows)
       console.log(
-        `[Scheduler] Initial tick: ${initialResult.discovered} discovered, ${initialResult.scheduled} scheduled, ${initialResult.posted} posted`,
+        `[Scheduler] Initial tick: ${initialResult.discovered} discovered, ${initialResult.scheduled} scheduled, ${initialResult.posted} posted (pid=${process.pid})`,
       )
     } catch (err) {
       console.error('[Scheduler] Initial tick failed:', err)

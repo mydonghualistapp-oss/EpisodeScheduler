@@ -23,17 +23,68 @@
 import type {IncomingMessage, ServerResponse} from 'node:http'
 import {reddit} from '@devvit/web/server'
 import type {Post} from '@devvit/reddit'
+import {TEST_SUBREDDIT} from '../../shared/api.ts'
 import {StorageService} from '../services/storage/StorageService.ts'
 import {PostRepository} from '../repositories/PostRepository.ts'
 import type {ScheduledPost, ScheduledPostStatus} from '../../shared/models/ScheduledPost.ts'
 
-// TEMPORARY — playtest subreddit name. Must match devvit.json dev.subreddit.
-const PLAYTEST_SUBREDDIT = 'episodescheduler_dev'
+// TEMPORARY — playtest subreddit name. Must match devvit.json dev.subreddit
+// and src/shared/api.ts TEST_SUBREDDIT.
+const PLAYTEST_SUBREDDIT = TEST_SUBREDDIT
 
-// Posts to EXCLUDE from deletion (app UI post, etc.)
+// Posts to EXCLUDE from deletion — the app's own UI custom post(s).
+// 1. Title match (case-insensitive): the app UI post is created with the app
+//    slug as its title, e.g. "episodescheduler".
+// 2. Exact Reddit post ID match: bulletproof — the app UI post is never
+//    deleted even if its title ever differs.
 const EXCLUDED_TITLES = new Set([
-  'episodescheduler', // the app's own UI custom post
+  'episodescheduler', // the app's own UI custom post (title)
 ])
+const EXCLUDED_POST_IDS = new Set([
+  't3_1vj9bo4', // the app UI post in the playtest subreddit
+])
+
+/** True if a post (by title and full t3_ ID) is protected from deletion. */
+function isProtectedPost(fullPostId: string, title: string): boolean {
+  return EXCLUDED_POST_IDS.has(fullPostId) || EXCLUDED_TITLES.has(title.trim().toLowerCase())
+}
+
+/**
+ * True if the error thrown by reddit.getPostById()/delete() means the post
+ * no longer exists on Reddit (already removed manually or by an earlier run).
+ * Such posts are "already gone" — not a failure.
+ */
+function isPostAlreadyGone(message: string): boolean {
+  const lower = message.toLowerCase()
+  return (
+    lower.includes('not found') ||
+    lower.includes('404') ||
+    lower.includes('does not exist') ||
+    lower.includes('no such post') ||
+    lower.includes('no longer exists') ||
+    lower.includes('was deleted') ||
+    lower.includes('has been deleted') ||
+    lower.includes('is deleted') ||
+    lower.includes('gone')
+  )
+}
+
+/**
+ * True if the app cannot delete a post because it is not the post's author
+ * (e.g. "App 'episodescheduler' is not the author of Post t3_..., delete not
+ * allowed"). The app's bot account can only author-delete its own posts —
+ * these must be removed manually by a moderator.
+ */
+function isNotAuthorError(message: string): boolean {
+  const lower = message.toLowerCase()
+  return (
+    lower.includes('not the author') ||
+    lower.includes('not author') ||
+    lower.includes('not allowed') ||
+    lower.includes('no permission') ||
+    lower.includes('forbidden')
+  )
+}
 
 // TEMPORARY — result summary.
 interface CleanupResult {
@@ -42,7 +93,10 @@ interface CleanupResult {
   fromReddit: number
   total: number
   deleted: number
+  alreadyGone: number
+  notAuthor: number
   errors: number
+  recordsCleaned: number
   posts: {id: string; title: string}[]
 }
 
@@ -116,9 +170,14 @@ export async function handleDevCleanup(
     const seenIds = new Set<string>()
     const merged: {redditId: string; title: string}[] = []
 
-    // Add DB records first
+    // Add DB records first (skipping protected app UI posts)
     for (const p of dbPosts) {
-      const id = p.redditPostId!.startsWith('t3_') ? p.redditPostId! : `t3_${p.redditPostId!}`
+      const rawId = p.redditPostId!
+      const id = rawId.startsWith('t3_') ? rawId : `t3_${rawId}`
+      if (isProtectedPost(id, p.title)) {
+        console.log(`[DevCleanup] Skipping protected DB record: ${id} "${p.title}"`)
+        continue
+      }
       if (!seenIds.has(id)) {
         seenIds.add(id)
         merged.push({redditId: id, title: p.title})
@@ -127,7 +186,7 @@ export async function handleDevCleanup(
 
     // Add Reddit API posts (dedup), excluding protected posts
     for (const p of redditPosts) {
-      if (!seenIds.has(p.id) && !EXCLUDED_TITLES.has(p.title)) {
+      if (!seenIds.has(p.id) && !isProtectedPost(p.id, p.title)) {
         seenIds.add(p.id)
         merged.push({redditId: p.id, title: p.title})
       }
@@ -143,7 +202,10 @@ export async function handleDevCleanup(
       fromReddit: redditPosts.length,
       total: merged.length,
       deleted: 0,
+      alreadyGone: 0,
+      notAuthor: 0,
       errors: 0,
+      recordsCleaned: 0,
       posts: [],
     }
 
@@ -164,24 +226,52 @@ export async function handleDevCleanup(
           result.deleted++
           console.log(`[DevCleanup] TEMPORARY — Deleted: ${redditId} "${title}"`)
         } catch (err) {
-          result.errors++
           const message = err instanceof Error ? err.message : String(err)
-          console.error(
-            `[DevCleanup] TEMPORARY — Failed to delete ${redditId}: ${message}`,
-          )
+          if (isNotAuthorError(message)) {
+            // The app's bot account is not the author of this post — it can only
+            // author-delete its own posts. The moderator must remove it manually.
+            result.notAuthor++
+            console.warn(
+              `[DevCleanup] TEMPORARY — Cannot delete (not the app's post): ${redditId} "${title}" — remove manually in Reddit`,
+            )
+          } else if (isPostAlreadyGone(message)) {
+            // The post no longer exists on Reddit (deleted in an earlier run or
+            // manually) — the DB record is stale, not a failure.
+            result.alreadyGone++
+            console.log(
+              `[DevCleanup] TEMPORARY — Already removed from Reddit: ${redditId} "${title}"`,
+            )
+          } else {
+            result.errors++
+            console.error(
+              `[DevCleanup] TEMPORARY — Failed to delete ${redditId}: ${message}`,
+            )
+          }
         }
       }
     }
 
-    // --- Also update remaining DB records to cancelled ---
+    // --- Delete all app-created post records for the playtest subreddit ---
+    // The Reddit-side loop above handles actual Reddit posts; this step
+    // removes the app's ScheduledPost records — including stale records whose
+    // Reddit post no longer exists — so the subreddit is truly reset and the
+    // dry-run stops reporting phantom "test posts". Protected app UI posts are
+    // never touched (they are not ScheduledPosts, but guard anyway).
     if (mode === 'delete') {
       for (const p of allRecords) {
-        if (p.status !== 'cancelled' && p.subreddit === PLAYTEST_SUBREDDIT) {
-          try {
-            await postRepo.updateStatus(p.id, 'cancelled')
-          } catch {
-            // ignore — non-critical cleanup
-          }
+        if (p.subreddit !== PLAYTEST_SUBREDDIT) continue
+        const rawId = p.redditPostId
+        const fullId = rawId ? (rawId.startsWith('t3_') ? rawId : `t3_${rawId}`) : ''
+        if (fullId && isProtectedPost(fullId, p.title)) {
+          console.log(`[DevCleanup] Skipping protected DB record: ${fullId} "${p.title}"`)
+          continue
+        }
+        try {
+          await postRepo.delete(p.id)
+          result.recordsCleaned++
+          console.log(`[DevCleanup] Removed DB record: ${p.id} (${p.status})`)
+        } catch {
+          // ignore — non-critical cleanup
         }
       }
     }
@@ -189,7 +279,10 @@ export async function handleDevCleanup(
     // --- Final summary ---
     if (mode === 'delete') {
       console.log(
-        `[DevCleanup] TEMPORARY — DONE. Deleted ${result.deleted} test posts. (${result.errors} errors)`,
+        `[DevCleanup] TEMPORARY — DONE. Deleted ${result.deleted} test posts, ` +
+        `${result.alreadyGone} already removed from Reddit, ` +
+        `${result.notAuthor} not the app's post (remove manually), ` +
+        `${result.errors} errors. ${result.recordsCleaned} DB records cleaned.`,
       )
       console.log(
         '[DevCleanup] TEMPORARY — Remove src/server/workers/DevCleanupAction.ts and its route in server.ts now.',
@@ -208,10 +301,17 @@ export async function handleDevCleanup(
         ? {
             success: true,
             mode: 'delete',
-            summary: `Deleted ${result.deleted} test posts.`,
+            summary:
+              `Deleted ${result.deleted} test posts. ` +
+              `${result.alreadyGone} already removed from Reddit. ` +
+              `${result.notAuthor} could not be deleted by the app (not its post) — remove them manually in Reddit. ` +
+              `${result.recordsCleaned} records cleaned up.`,
             deleted: result.deleted,
+            alreadyGone: result.alreadyGone,
+            notAuthor: result.notAuthor,
             errors: result.errors,
             totalFound: result.total,
+            recordsCleaned: result.recordsCleaned,
             posts: result.posts,
           }
         : {

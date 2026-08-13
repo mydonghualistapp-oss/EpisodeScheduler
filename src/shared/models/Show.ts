@@ -28,6 +28,12 @@ export interface Show {
   /** Genres as an array of strings (e.g., ["Drama", "Sci-Fi"]). */
   genres?: string[]
 
+  /** Animation studios (e.g., ["Shenman Entertainment"]). Provider-dependent. */
+  studios?: string[]
+
+  /** Production companies / producers (e.g., ["Tencent Penguin Pictures"]). Provider-dependent. */
+  producers?: string[]
+
   /** ISO 639-1 language code (e.g., "en", "ja"). */
   language?: string
 

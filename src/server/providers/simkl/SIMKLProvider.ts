@@ -27,21 +27,40 @@ const SIMKL_BASE_URL = 'https://api.simkl.com'
 // ── SIMKL API response types ─────────────────────────────────
 
 interface SimklSearchItem {
-  simkl_id: number
+  /** Top-level SIMKL ID — present on some responses (e.g. detail). */
+  simkl_id?: number
+  /** Nested IDs — search items nest simkl_id here instead of top-level. */
+  ids?: {simkl_id: number; slug?: string; tmdb?: string}
+  /** Primary title as returned by SIMKL (often romanized/Chinese, e.g. "Du Shi Gu Xian Yi"). */
   title: string
+  /** English title when available (e.g. "Urban Miracle Doctor") — preferred for display/search. */
+  title_en?: string
   year: number
   poster: string
+  type?: string
   anime_type?: string
   status?: string
+}
+
+/** Resolve the SIMKL numeric ID from either shape (top-level or nested `ids`). */
+function resolveSimklId(item: SimklSearchItem): number | undefined {
+  return item.simkl_id ?? item.ids?.simkl_id
 }
 
 interface SimklSearchResponse {
   data: SimklSearchItem[]
 }
 
+/** SIMKL returns a bare array from /search/anime — not `{data: [...]}`. Keep the
+ *  object shape for safety in case SIMKL ever changes, but handle both. */
+type SimklSearchBody = SimklSearchResponse | SimklSearchItem[]
+
 interface SimklAnimeDetail {
   simkl_id: number
   title: string
+  /** English title — the detail endpoint returns it as `en_title` (NOT `title_en`). */
+  title_en?: string
+  en_title?: string
   year: number
   poster: string
   status?: string
@@ -51,6 +70,10 @@ interface SimklAnimeDetail {
   overview?: string
   country?: string
   network?: string
+  /** Animation studios, e.g. [{name: "Shenman Entertainment"}]. */
+  studios?: {name: string}[]
+  /** Production companies / producers. Not always present in the API. */
+  producers?: {name: string}[]
 }
 
 interface SimklEpisode {
@@ -91,29 +114,48 @@ export class SIMKLProvider implements IEpisodeProvider {
 
   async searchShows(query: string): Promise<ProviderSearchResult[]> {
     debugLog('Search query:', query)
-    const url = this.buildUrl(`/search/anime?q=${encodeURIComponent(query)}`)
+    // extended=full adds `status` (and more) to each search hit so the
+    // SearchService can filter out ended/cancelled shows.
+    const url = this.buildUrl(`/search/anime?q=${encodeURIComponent(query)}&extended=full`)
     const r = await fetch(url, {headers: this.authHeaders(), signal: AbortSignal.timeout(10_000)})
     if (r.status === 429) { console.error('SIMKL rate limited'); return [] }
     if (!r.ok) { console.error(`SIMKL search failed: ${r.status}`); return [] }
-    const data = (await r.json()) as SimklSearchResponse
-    const items = data.data ?? []
+    const json = (await r.json()) as SimklSearchBody
+    // SIMKL returns a bare array from /search/anime. Support the array shape
+    // directly (and the `{data: [...]}` shape defensively).
+    const items = Array.isArray(json) ? json : (json.data ?? [])
     debugLog('Search result count:', items.length)
-    return items.map((item, idx) => {
+    const results: ProviderSearchResult[] = []
+    items.forEach((item, idx) => {
+      const simklId = resolveSimklId(item)
       if (idx < 3) debugLog('Candidate:', JSON.stringify({
-        title: item.title, simklId: item.simkl_id,
-        year: item.year, type: item.anime_type, status: item.status,
+        title: item.title, simklId, year: item.year, type: item.type ?? item.anime_type, status: item.status,
       }))
+      if (simklId === undefined) {
+        console.warn(`[SIMKL] Skipping search result without an ID: "${item.title}"`)
+        return
+      }
       debugLog('Selected show:', item.title)
-      debugLog('SIMKL show ID:', item.simkl_id)
-      return {show: this.mapItemToShow(item), confidence: Math.max(0.4, 1 - idx * 0.07)}
+      debugLog('SIMKL show ID:', simklId)
+      results.push({show: this.mapItemToShow(item, simklId), confidence: Math.max(0.4, 1 - idx * 0.07)})
     })
+    return results
   }
 
   async getShow(externalId: string): Promise<Show | null> {
     const url = this.buildUrl(`/anime/${externalId}?extended=full`)
     const r = await fetch(url, {headers: this.authHeaders(), signal: AbortSignal.timeout(10_000)})
     if (!r.ok) return null
-    return this.mapDetailToShow((await r.json()) as SimklAnimeDetail)
+    const detail = (await r.json()) as SimklAnimeDetail
+    // SIMKL returns HTTP 200 with a generic trending/related listing when the
+    // requested id is not a real show (e.g. externalId = "undefined" after a
+    // corrupted show id). That body has no simkl_id/title — never let it be
+    // turned into a Show, otherwise it would overwrite a valid tracked show.
+    if (!detail || typeof detail.simkl_id !== 'number' || !detail.title) {
+      console.warn(`[SIMKL] getShow(${externalId}) returned an invalid detail — treating as not found`)
+      return null
+    }
+    return this.mapDetailToShow(detail)
   }
 
   async getEpisodes(showExternalId: string): Promise<Episode[]> {
@@ -172,12 +214,12 @@ export class SIMKLProvider implements IEpisodeProvider {
     } catch { return false }
   }
 
-  private mapItemToShow(item: SimklSearchItem): Show {
+  private mapItemToShow(item: SimklSearchItem, simklId: number): Show {
     return {
-      id: `simkl-${item.simkl_id}`, externalId: String(item.simkl_id),
-      title: item.title, year: item.year || 0,
+      id: `simkl-${simklId}`, externalId: String(simklId),
+      title: item.title_en ?? item.title, year: item.year || 0,
       imageUrl: item.poster ? `https://simkl.in/posters/${item.poster}_m.jpg` : undefined,
-      status: item.status ?? undefined, type: item.anime_type?.toLowerCase(),
+      status: item.status ?? undefined, type: (item.type ?? item.anime_type)?.toLowerCase(),
       source: 'SIMKL', createdAt: new Date(), updatedAt: new Date(),
     }
   }
@@ -185,11 +227,15 @@ export class SIMKLProvider implements IEpisodeProvider {
   private mapDetailToShow(d: SimklAnimeDetail): Show {
     return {
       id: `simkl-${d.simkl_id}`, externalId: String(d.simkl_id),
-      title: d.title, year: d.year || 0,
+      // The detail endpoint returns the English title as `en_title` (the search
+      // endpoint uses `title_en`) — accept both, then fall back to the raw title.
+      title: d.en_title ?? d.title_en ?? d.title, year: d.year || 0,
       imageUrl: d.poster ? `https://simkl.in/posters/${d.poster}_m.jpg` : undefined,
       summary: d.overview, network: d.network,
       status: d.status ?? undefined,
       genres: d.genres?.length ? d.genres : undefined,
+      studios: d.studios?.length ? d.studios.map((s) => s.name) : undefined,
+      producers: d.producers?.length ? d.producers.map((p) => p.name) : undefined,
       language: d.country?.toLowerCase(), type: d.anime_type?.toLowerCase(),
       source: 'SIMKL', createdAt: new Date(), updatedAt: new Date(),
     }

@@ -24,6 +24,12 @@ export interface EpisodeActionsSheetOptions {
   episodeLabel: string
   /** Whether this episode has a live Reddit post (controls whether View/Edit/Delete show at all). */
   hasPost: boolean
+  /**
+   * Whether the posted-post editor should be offered. The Edit action is only
+   * shown when the ScheduledPost is in "posted" status (it needs a live Reddit
+   * post to edit). Defaults to `hasPost` for backward compatibility.
+   */
+  canEdit?: boolean
   onView?: () => void
   onEdit?: () => void
   onDelete?: () => void
@@ -48,7 +54,7 @@ export function openEpisodeActionsSheet(opts: EpisodeActionsSheetOptions): void 
   if (opts.hasPost && opts.onView) {
     items.push(`<button class="ep-actions-item" data-action="view">${ICONS.view}<span>View Post</span></button>`)
   }
-  if (opts.hasPost && opts.onEdit) {
+  if (opts.hasPost && opts.onEdit && (opts.canEdit ?? opts.hasPost)) {
     items.push(`<button class="ep-actions-item" data-action="edit">${ICONS.edit}<span>Edit</span></button>`)
   }
   if (opts.hasPost && opts.onDelete) {

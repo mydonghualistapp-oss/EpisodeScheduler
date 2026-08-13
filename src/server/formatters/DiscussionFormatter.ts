@@ -5,6 +5,7 @@
  */
 import type {Episode} from '../../shared/models/Episode.ts'
 import type {Show} from '../../shared/models/Show.ts'
+import type {EpisodeWithStatus} from '../../shared/api.ts'
 import {MarkdownFormatter} from './MarkdownFormatter.ts'
 import {formatDateInTimezone, formatTimeInTimezone} from '../utils/dateUtils.ts'
 
@@ -53,19 +54,29 @@ export class DiscussionFormatter {
       sections.push(`**Network:** ${show.network}`, '')
     }
 
+    // Studios (anime/donghua, when the provider supplies it)
+    if (show.studios?.length) {
+      sections.push(`**Studios:** ${show.studios.join(', ')}`, '')
+    }
+
+    // Producers (anime/donghua, when the provider supplies it)
+    if (show.producers?.length) {
+      sections.push(`**Producers:** ${show.producers.join(', ')}`, '')
+    }
+
     // Synopsis — inline bold label matching Airdate/Network style
     if (episode.summary || show.summary) {
       sections.push(`**Synopsis:** ${episode.summary || show.summary || ''}`, '')
     }
 
-    // Episode Discussion Hub
+    // Episode Discussion Hub — the label itself is the clickable link
     if (opts?.hubUrl) {
-      sections.push(`**Episode Discussion Hub:** ${opts.hubUrl}`, '')
+      sections.push(`**[Episode Discussion Hub](${opts.hubUrl})**`, '')
     }
 
-    // Previous episode link
+    // Previous episode link — the label itself is the clickable link
     if (opts?.previousPostUrl) {
-      sections.push(`**Previous Episode:** ${opts.previousPostUrl}`, '')
+      sections.push(`**[Previous Episode](${opts.previousPostUrl})**`, '')
     }
 
     sections.push('---', '')
@@ -77,6 +88,73 @@ export class DiscussionFormatter {
     )
 
     return sections.join('\n')
+  }
+
+  /**
+   * Format a "Discussion Hub" post body — one post per show/season that lists
+   * every episode with its air date and a link/status for its thread.
+   *
+   * The post TITLE carries the "«Show» | Episode Discussion Hub" header, so
+   * the body intentionally does NOT repeat it (avoids a doubled title).
+   * Statuses use plain text badges (Reddit post bodies are markdown-only, no
+   * SVG/HTML), matching the legend:
+   *   [Posted](url) — aired, thread live
+   *   Scheduled       — upcoming, thread not yet created
+   *   Pending         — aired/upcoming, thread queued but not yet posted
+   *   Not covered     — aired before the show was tracked, no thread created
+   *
+   * @param episodes - Season episodes with their post status (sorted by episode number)
+   * @param show     - The show the hub belongs to
+   * @param opts     - timezone for air dates, and the bot account username for the footer
+   */
+  formatHubBody(
+    episodes: EpisodeWithStatus[],
+    show: Show,
+    opts: {timezone?: string; botUsername: string},
+  ): string {
+    const timeZone = opts.timezone ?? 'UTC'
+
+    const rows = episodes.map((ep) => {
+      const airDateStr = ep.airDate ? formatDateInTimezone(ep.airDate, timeZone) : 'TBA'
+      let statusCell: string
+
+      if (ep.redditPostId) {
+        const cleanId = ep.redditPostId.startsWith('t3_') ? ep.redditPostId.slice(3) : ep.redditPostId
+        statusCell = `✅ [Thread](https://reddit.com/comments/${cleanId})`
+      } else if (ep.isAired) {
+        // Aired but no thread — either backfill was off, or it's still pending creation
+        statusCell = ep.postStatus === 'cancelled' ? '⏳ Not covered' : '🕐 Pending'
+      } else {
+        const timeStr = ep.airTime ? formatTimeInTimezone(ep.airDate, ep.airTime, timeZone) : ''
+        statusCell = `🕐 Scheduled${timeStr ? ` — ${timeStr}` : ''}`
+      }
+
+      return `| ${ep.episodeNumber} | ${ep.title} | ${airDateStr} | ${statusCell} |`
+    }).join('\n')
+
+    return [
+      `All episode discussion threads for **${show.title}** in one place. Click an episode to jump to its thread.`,
+      '',
+      'This hub updates automatically as new episodes air. Bookmark this post for easy navigation all season.',
+      '',
+      '---',
+      '',
+      '| # | Episode | Air Date | Discussion |',
+      '|---|---------|----------|------------|',
+      rows,
+      '',
+      '---',
+      '',
+      '**Legend:**',
+      '- ✅ **[Thread]** — aired, discussion thread live',
+      '- 🕐 **Scheduled** — upcoming, thread not yet created',
+      '- 🕐 **Pending** — aired or upcoming, thread queued but not yet posted',
+      '- ⏳ **Not covered** — aired before this show was tracked, no thread was created',
+      '',
+      'Missing an episode or see an error above? Message the mods.',
+      '',
+      `*Hub maintained by u/${opts.botUsername} via [Episode Scheduler](https://developers.reddit.com/apps/episodescheduler)*`,
+    ].join('\n')
   }
 
   /**

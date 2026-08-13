@@ -30,7 +30,7 @@ import {ScheduleService} from '../../services/schedule/ScheduleService.ts'
 import type {TrackedShow} from '../../../shared/models/TrackedShow.ts'
 import {EpisodeRepository} from '../../repositories/EpisodeRepository.ts'
 import type {Episode} from '../../../shared/models/Episode.ts'
-import {PostRepository} from '../../repositories/PostRepository.ts'
+import {PostRepository, indexLatestPosts} from '../../repositories/PostRepository.ts'
 import type {EpisodeWithStatus, ScheduledPostStatusForUI} from '../../../shared/api.ts'
 import {reddit} from '@devvit/web/server'
 import {ImageUploadService} from '../../services/ImageUploadService.ts'
@@ -276,12 +276,15 @@ export async function handleGetTrackedEpisodes(
     const postRepo = new PostRepository(storage)
     const episodes = await episodeRepo.getByShowId(tracked.show.id)
     const posts = await postRepo.getByTrackedShowId(trackedId)
+    // Multiple records can exist per episode (legacy duplicate-creation bug) —
+    // surface only the most recently created record's status.
+    const latestPostByEpisode = indexLatestPosts(posts)
 
     const data: EpisodeWithStatus[] = episodes
       .filter((ep) => ep.seasonNumber === tracked.season)
       .sort((a, b) => a.episodeNumber - b.episodeNumber)
       .map((ep) => {
-        const post = posts.find((p) => p.episodeId === ep.id)
+        const post = latestPostByEpisode.get(ep.id)
         return {
           episodeId: ep.id,
           episodeNumber: ep.episodeNumber,
@@ -386,6 +389,7 @@ export async function handleTrackShow(
       stickyPost: body.stickyPost ?? false,
       contestMode: body.contestMode ?? false,
       lockAfterDays: body.lockAfterDays ?? null,
+      backfillAiredEpisodes: body.backfillAiredEpisodes ?? false,
       createdAt: now,
       updatedAt: now,
     }
@@ -394,6 +398,51 @@ export async function handleTrackShow(
     await storage.hset('tracked:all', id, '1')
     await storage.hset(`tracked:subreddit:${body.subreddit}`, id, '1')
     await storage.set(`show:${body.show.id}`, JSON.stringify(trackedShow.show))
+
+    // Enrich the tracked show with the provider's full detail right away.
+    // Search results omit the synopsis (and often network/genres/studios) —
+    // the episode-discussion body falls back to show.summary whenever an
+    // episode has no synopsis, so without this the very first posts would
+    // show no synopsis at all until the next 2-hour sync refreshed the show.
+    // Best-effort: failure is non-fatal (the periodic sync will catch up).
+    try {
+      const showExternalId =
+        trackedShow.show.externalId ??
+        trackedShow.show.id.replace(/^(tvmaze|animeschedule|simkl)-/, '')
+      const sourceProvider = trackedShow.show.source
+        ? providerRegistry.getProvider(trackedShow.show.source)
+        : null
+      const providers = sourceProvider ? [sourceProvider] : providerRegistry.getAllProviders()
+      for (const provider of providers) {
+        const freshShow = await provider.getShow(showExternalId)
+        if (!freshShow) continue
+        if (!freshShow.externalId) freshShow.externalId = showExternalId
+        // Guard: never replace a valid show with a corrupted one.
+        const idOk = freshShow.id && !freshShow.id.endsWith('undefined')
+        if (!idOk || !freshShow.title) {
+          console.warn(
+            `[shows] Track enrichment returned an invalid show ` +
+            `(id="${freshShow.id}", title="${freshShow.title}") — keeping search result data`,
+          )
+          break
+        }
+        freshShow.createdAt = trackedShow.show.createdAt
+        freshShow.updatedAt = new Date()
+        trackedShow.show = freshShow
+        await storage.set(`tracked:${id}`, JSON.stringify(trackedShow))
+        await storage.set(`show:${trackedShow.show.id}`, JSON.stringify(trackedShow.show))
+        console.log(
+          `[shows] Enriched tracked show "${trackedShow.show.title}" with provider detail ` +
+          `(summary ${freshShow.summary ? '✓' : '✗'})`,
+        )
+        break
+      }
+    } catch (err) {
+      console.warn(
+        '[shows] Track-time show enrichment failed (2-hour sync will retry): ' +
+        (err instanceof Error ? err.message : String(err)),
+      )
+    }
 
     // Immediately discover episodes for the tracked season so the dashboard
     // and schedule populate right away instead of waiting for the next
@@ -547,6 +596,7 @@ export async function handleGetShowSettings(
         stickyPost: t.stickyPost,
         contestMode: t.contestMode,
         lockAfterDays: t.lockAfterDays ?? null,
+        backfillAiredEpisodes: t.backfillAiredEpisodes ?? false,
       },
     }, rspMsg)
   } catch (err) {
@@ -569,6 +619,7 @@ export async function handleUpdateShowSettings(
       stickyPost?: boolean
       contestMode?: boolean
       lockAfterDays?: number | null
+      backfillAiredEpisodes?: boolean
     }>(reqMsg)
     if (!body.trackedId) {
       writeJson(400, {error: 'Missing trackedId', status: 400}, rspMsg)
@@ -585,6 +636,7 @@ export async function handleUpdateShowSettings(
     if (body.stickyPost !== undefined) t.stickyPost = body.stickyPost
     if (body.contestMode !== undefined) t.contestMode = body.contestMode
     if (body.lockAfterDays !== undefined) t.lockAfterDays = body.lockAfterDays
+    if (body.backfillAiredEpisodes !== undefined) t.backfillAiredEpisodes = body.backfillAiredEpisodes
     t.updatedAt = new Date()
     await storage.hset(`tracked:${body.trackedId}`, body.trackedId, JSON.stringify(t))
     writeJson(200, {success: true as const}, rspMsg)

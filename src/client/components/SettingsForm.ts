@@ -17,22 +17,22 @@ function showToast(message: string, type: 'success' | 'error' = 'success'): void
 
 /** Mock episode data for template preview. */
 const previewEpisode = {
-  seasonNumber: 1,
-  episodeNumber: 193,
-  title: 'The Final Battle Begins',
-  airDate: '2024-03-17',
-  airTime: '21:00',
-  summary: 'The heroes face their greatest challenge yet as the ancient prophecy unfolds. An epic confrontation that will change everything.',
-  runtime: 24,
+  seasonNumber: 2,
+  episodeNumber: 1,
+  title: 'A Quiet Life',
+  airDate: '2026-08-28',
+  airTime: '12:00',
+  summary: 'Jason Dessen wakes in a world that is not his own and must find his way back to the family he loves.',
+  runtime: 54,
 }
 
 /** Mock show data for template preview. */
 const previewShow = {
-  title: 'Swallowed Star',
-  year: 2020,
-  network: 'Tencent Video',
-  genres: ['Action', 'Sci-Fi', 'Animation'],
-  summary: 'In a world overrun by monsters, Luo Feng must fight to survive and become stronger.',
+  title: 'Dark Matter',
+  year: 2024,
+  network: 'Apple TV',
+  genres: ['Sci-Fi', 'Thriller', 'Drama'],
+  summary: 'A physicist is pulled into a multiverse of parallel realities where he must fight to get back to the family he left behind.',
 }
 
 function formatTitle(template: string): string {
@@ -67,9 +67,7 @@ function formatDiscussionBody(): string {
     '',
     `**Network:** ${s.network}`,
     '',
-    '## Summary',
-    '',
-    e.summary,
+    `**Synopsis:** ${e.summary}`,
     '',
     '## Show Overview',
     '',
@@ -91,7 +89,7 @@ function formatDiscussionBody(): string {
     '',
     '---',
     '',
-    '*Discussion post for [Swallowed Star](https://www.tvmaze.com/shows/1)*',
+    '*Discussion post for [Dark Matter](https://www.tvmaze.com/shows/dark-matter)*',
   ].join('\n')
 }
 

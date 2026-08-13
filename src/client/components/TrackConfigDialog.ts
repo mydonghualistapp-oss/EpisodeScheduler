@@ -17,6 +17,7 @@ export interface TrackConfig {
   stickyPost: boolean
   contestMode: boolean
   lockAfterDays: number | null
+  backfillAiredEpisodes: boolean
   scheduleOverride?: ScheduleOverride
 }
 
@@ -116,6 +117,8 @@ export class TrackConfigDialog {
       if (contestCheck && this.initial.contestMode !== undefined) contestCheck.checked = this.initial.contestMode
       const lockInput = this.overlay.querySelector('#track-lock-days') as HTMLInputElement | null
       if (lockInput && this.initial.lockAfterDays !== undefined && this.initial.lockAfterDays !== null) lockInput.value = String(this.initial.lockAfterDays)
+      const backfillCheck = this.overlay.querySelector('#track-backfill') as HTMLInputElement | null
+      if (backfillCheck && this.initial.backfillAiredEpisodes !== undefined) backfillCheck.checked = this.initial.backfillAiredEpisodes
     }
 
     const titleInput = this.overlay.querySelector('#track-title-template') as HTMLInputElement | null
@@ -180,6 +183,7 @@ export class TrackConfigDialog {
         stickyPost: (this.overlay!.querySelector('#track-sticky') as HTMLInputElement).checked,
         contestMode: (this.overlay!.querySelector('#track-contest') as HTMLInputElement).checked,
         lockAfterDays,
+        backfillAiredEpisodes: (this.overlay!.querySelector('#track-backfill') as HTMLInputElement).checked,
         scheduleOverride,
       }
       console.log('[TrackDialog] Save clicked, config:', JSON.stringify(config, null, 2))
@@ -273,7 +277,14 @@ export class TrackConfigDialog {
                 <input type="checkbox" id="track-contest" />
                 <span>Contest mode</span>
               </label>
+              <label class="track-dialog-check">
+                <input type="checkbox" id="track-backfill" />
+                <span>Backfill already-aired episodes</span>
+              </label>
             </div>
+            <span class="track-dialog-hint" style="margin-bottom:14px;display:block;">
+              Backfill creates discussion threads for episodes that already aired before this show was tracked (they post immediately, not stickied). Leave unchecked to only cover episodes airing from today onward.
+            </span>
             <div class="form-group">
               <label for="track-lock-days" class="track-dialog-label">Auto-lock after</label>
               <input type="number" id="track-lock-days" class="form-input" value="" min="1" max="365" placeholder="days (empty = never)" />

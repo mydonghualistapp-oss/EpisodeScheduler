@@ -41,6 +41,19 @@ export interface TrackedShow {
   /** Number of days after posting before the thread is auto-locked. null/undefined = never lock. */
   lockAfterDays?: number | null
 
+  /**
+   * When true, the first discovery of a brand-new tracked show also creates
+   * discussion posts for already-aired episodes of the chosen season (backfill).
+   * Future episodes behave normally. Defaults to false.
+   */
+  backfillAiredEpisodes?: boolean
+
+  /** Reddit post ID (t3_...) of this show's Discussion Hub post, once created. */
+  hubPostId?: string
+
+  /** Hash of the last hub body written, to avoid redundant edits every tick. */
+  hubBodyHash?: string
+
   /** When tracking was first started. */
   createdAt: Date
 

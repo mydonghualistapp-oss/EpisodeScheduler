@@ -153,10 +153,12 @@ export class SearchService {
     // Drop ended/cancelled shows FIRST — before title dedup — so that when
     // two different shows share a title (e.g. Dark Matter 2015 vs 2024),
     // the ended one is removed and the active one survives dedup.
+    // Matches provider-specific status wording: TVMaze ("Ended", "Canceled",
+    // "Finished"), SIMKL ("ended", "canceled", "completed"), etc.
     const active = relevant.filter((s) => {
-      const st = s.result.show.status?.toLowerCase()
+      const st = s.result.show.status?.toLowerCase().trim()
       if (!st) return true // unknown status → keep
-      return !['ended', 'canceled/ended', 'finished', 'cancelled'].includes(st)
+      return !/ended|finish|cancel|completed/.test(st)
     })
     if (active.length < relevant.length) {
       console.log(`[SearchService] Status filter: ${relevant.length} → ${active.length} (removed ended/cancelled)`)

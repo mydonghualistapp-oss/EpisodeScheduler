@@ -57,6 +57,13 @@ export class EpisodeWorker {
     const show = trackedShow.show
     const externalId = show.externalId ?? extractExternalIdFromShowId(show.id)
 
+    // Guard: a corrupted show id (e.g. "simkl-undefined") would make the
+    // provider hit a garbage endpoint — skip discovery entirely.
+    if (!externalId || externalId === 'undefined' || externalId === 'null') {
+      console.warn(`[EpisodeWorker] Invalid externalId "${externalId}" for tracked show "${trackedShow.show.title}" (${trackedShow.id}) — skipping discovery`)
+      return created
+    }
+
     // Only call the provider that sourced this show — avoid 404s from
     // running TVMaze IDs against AnimeSchedule APIs and vice versa.
     const sourceProvider = show.source ? providerRegistry.getProvider(show.source) : null
@@ -87,23 +94,30 @@ export class EpisodeWorker {
           // it inserts with a fresh id.
           const saved = await this.episodeRepo.upsert(ep)
 
-          // Never create posts for episodes that have already aired.
+          // Never create posts for episodes that have already aired — UNLESS
+          // the moderator opted into backfill for this show.
           // The isAired flag comes from the provider (TVMaze timezone-corrected
           // or AnimeSchedule date comparison). Without this gate, each scheduler
           // tick creates pending posts for aired episodes, then the next tick
           // cancels them (air-date-in-past), causing the UI to flip between
-          // "Aired" and "Pending" on every refresh.
-          if (saved.isAired) {
+          // "Aired" and "Pending" on every refresh. With backfill enabled, aired
+          // episodes DO get pending posts so they can be posted immediately.
+          if (saved.isAired && !trackedShow.backfillAiredEpisodes) {
             continue
           }
 
-          // Check if this episode already has an active ScheduledPost.
+          // Check if this episode already has ANY live ScheduledPost.
+          // Only cancelled/archived records are "dead" — pending, scheduled,
+          // posting, posted, retrying, and failed all mean a record exists
+          // for this episode and must NOT be created again.
+          // (This previously only blocked pending/scheduled, which let the next
+          // tick create a duplicate as soon as a post reached "posted".)
           const existingPosts = await this.postRepo.getByTrackedShowId(trackedShow.id)
-          const hasActivePost = existingPosts.some(
-            (p) => p.episodeId === saved.id && (p.status === 'pending' || p.status === 'scheduled'),
+          const hasPost = existingPosts.some(
+            (p) => p.episodeId === saved.id && p.status !== 'cancelled' && p.status !== 'archived',
           )
 
-          if (hasActivePost) {
+          if (hasPost) {
             continue
           }
 
@@ -132,6 +146,8 @@ export class EpisodeWorker {
             id: `sp-${Date.now()}-${saved.seasonNumber}-${saved.episodeNumber}`,
             trackedShowId: trackedShow.id,
             episodeId: saved.id,
+            seasonNumber: saved.seasonNumber,
+            episodeNumber: saved.episodeNumber,
             subreddit: trackedShow.subreddit,
             title,
             scheduledAt,

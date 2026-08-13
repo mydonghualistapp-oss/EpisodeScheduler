@@ -24,6 +24,17 @@ export class RedditApiError extends Error {
   }
 }
 
+/**
+ * Minimal post content the edit dialog needs. Deliberately small — just the
+ * fields the editor displays and lets the moderator modify.
+ */
+export interface RedditPostContent {
+  /** Current title of the Reddit post. */
+  title: string
+  /** Current Reddit markdown body of the post. */
+  body: string
+}
+
 export class RedditPostService {
   /** The Reddit API client (injectable for testing). */
   private redditApiClient: any
@@ -224,19 +235,61 @@ export class RedditPostService {
   }
 
   /**
-   * Edit the body text of an existing post.
+   * Fetch the current title and body of an existing Reddit post.
+   *
+   * This is the source of truth for the edit dialog: the ScheduledPost model
+   * does NOT persist the post body, and the Reddit post may have been edited
+   * manually since it was published — so we always read straight from Reddit
+   * instead of regenerating content from episode/show data.
    *
    * @param postId - Reddit post ID (with or without t3_ prefix)
-   * @param newBody - New post body in Reddit markdown
-   * @throws {RedditApiError} if the post cannot be found or edited
+   * @throws {RedditApiError} if the post cannot be found or fetched
    */
-  async editPost(postId: string, newBody: string): Promise<void> {
+  async getPostContent(postId: string): Promise<RedditPostContent> {
     const fullPostId = (postId.startsWith('t3_') ? postId : `t3_${postId}`) as `t3_${string}`
 
     try {
       const post = await this.redditApiClient.getPostById(fullPostId)
+      return {title: post.title ?? '', body: post.body ?? ''}
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      const code = this.inferErrorCode(message)
+      throw new RedditApiError(
+        `Failed to load post ${postId}: ${message}`,
+        'getPostContent',
+        code,
+      )
+    }
+  }
+
+  /**
+   * Edit the body text of an existing post.
+   *
+   * @param postId - Reddit post ID (with or without t3_ prefix)
+   * @param newBody - New post body in Reddit markdown
+   * @param newTitle - Optional new title. Devvit's Reddit API (v0.13.9) only
+   *   supports editing the body text via `Post.edit({text})` — the underlying
+   *   `EditUserText` proto carries no title field and Reddit does not allow
+   *   renaming an already-published post. A requested title change is therefore
+   *   rejected with a clear `TITLE_EDIT_UNSUPPORTED` error BEFORE the body is
+   *   mutated, so nothing is half-applied.
+   * @throws {RedditApiError} if the post cannot be found or edited
+   */
+  async editPost(postId: string, newBody: string, newTitle?: string): Promise<void> {
+    const fullPostId = (postId.startsWith('t3_') ? postId : `t3_${postId}`) as `t3_${string}`
+
+    try {
+      const post = await this.redditApiClient.getPostById(fullPostId)
+      if (newTitle !== undefined && newTitle.trim() !== (post.title ?? '').trim()) {
+        throw new RedditApiError(
+          'Reddit does not allow changing the title of an already-published post. The title change was not saved.',
+          'editPost',
+          'TITLE_EDIT_UNSUPPORTED',
+        )
+      }
       await post.edit({text: newBody})
     } catch (err) {
+      if (err instanceof RedditApiError) throw err
       const message = err instanceof Error ? err.message : String(err)
       const code = this.inferErrorCode(message)
       throw new RedditApiError(

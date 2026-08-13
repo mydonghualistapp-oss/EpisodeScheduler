@@ -25,6 +25,19 @@ export interface ScheduledPost {
   /** The Reddit post ID (t3_) once the post has been created. */
   redditPostId?: string
 
+  /** Season number of the episode this post is for (used for deterministic
+   *  due-order sorting so posts within a show are created episode-by-episode). */
+  seasonNumber?: number
+
+  /** Episode number of the episode this post is for. */
+  episodeNumber?: number
+
+  /** Hash of the last discussion body written to Reddit. The link-repair pass
+   *  uses it to detect posts created before the hub/previous-thread existed
+   *  (missing "Episode Discussion Hub" / "Previous Episode" links) without
+   *  re-fetching every post body every tick. */
+  bodyHash?: string
+
   /** The subreddit where the post was/will be submitted. */
   subreddit: string
 

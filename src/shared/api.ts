@@ -46,6 +46,7 @@ export type TrackShowReq = {
   stickyPost?: boolean
   contestMode?: boolean
   lockAfterDays?: number | null
+  backfillAiredEpisodes?: boolean
   scheduleOverride?: ScheduleOverride
 }
 
@@ -100,6 +101,8 @@ export type EpisodeWithStatus = {
   errorMessage?: string
   /** Tracked show ID for retry */
   trackedShowId: string
+  /** ScheduledPost ID (used for retry/edit/delete actions) */
+  postId?: string
 }
 
 export type ScheduledPostStatusForUI = 'pending' | 'scheduled' | 'posting' | 'posted' | 'retrying' | 'failed' | 'cancelled' | 'archived'
@@ -118,6 +121,11 @@ export type ScheduleItem = {
 /** Get schedule response. */
 export type GetScheduleRsp =
   | {success: true; data: ScheduleItem[]}
+  | ErrorRsp
+
+/** Clear failed posts / reset episodes response. */
+export type ClearFailedPostsRsp =
+  | {success: true; cleared: number; episodesReset: number}
   | ErrorRsp
 
 /** Sync-all response. */
@@ -192,3 +200,40 @@ export const EndpointMethod = {
   [Endpoint.OnAppInstall]: 'POST',
   [Endpoint.OnMenuNewPost]: 'POST',
 } as const satisfies {[endpoint: string]: 'GET' | 'POST'}
+
+/**
+ * The developer/test subreddit where dev-only tooling is allowed.
+ * Must match `devvit.json` → `dev.subreddit`. The "Delete Test Posts" action
+ * is only surfaced in this subreddit (and in local dev/playtest, where the
+ * current subreddit resolves to an empty string) so it never appears in other
+ * subreddits once the app is published.
+ */
+export const TEST_SUBREDDIT = 'episodescheduler_dev'
+
+/** Response from the dev-only cleanup endpoint (dry-run or confirmed delete). */
+export type DevCleanupRsp =
+  | {
+      success: true
+      mode: 'dry-run' | 'delete'
+      summary: string
+      /** dry-run only: number of posts that would be deleted */
+      matched?: number
+      /** delete only: number of posts deleted */
+      deleted?: number
+      /** delete only: posts already removed from Reddit (stale records) */
+      alreadyGone?: number
+      /** delete only: posts the app cannot delete (not its own post) */
+      notAuthor?: number
+      /** delete only: errors encountered during deletion */
+      errors?: number
+      /** delete only: ScheduledPost records deleted from storage */
+      recordsCleaned?: number
+      /** dry-run only */
+      fromDb?: number
+      /** dry-run only */
+      fromReddit?: number
+      /** delete only */
+      totalFound?: number
+      posts?: {id: string; title: string}[]
+    }
+  | ErrorRsp

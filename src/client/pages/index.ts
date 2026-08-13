@@ -2,14 +2,16 @@
  * Page-level components for the application.
  * Each page composes multiple components into a full view.
  */
+import {TEST_SUBREDDIT} from '../../shared/api.ts'
 import type {SearchShowsResult} from '../../shared/api.ts'
 import {ShowSearch} from '../components/ShowSearch.ts'
 import {EpisodeDashboard} from '../components/EpisodeDashboard.ts'
 import {useApiClient} from '../hooks/useApiClient.ts'
 import type {ApiClient} from '../services/apiClient.ts'
 import {Icons} from '../components/Icons.ts'
-import {navigateToRedditPost} from '../utils/navigation.ts'
+import {navigateToRedditPost, navigateToUrl} from '../utils/navigation.ts'
 import {openEpisodeActionsSheet} from '../components/EpisodeActionsSheet.ts'
+import {EditPostDialog, renderRedditMarkdown} from '../components/EditPostDialog.ts'
 import {TrackConfigDialog} from '../components/TrackConfigDialog.ts'
 import type {TrackConfig} from '../components/TrackConfigDialog.ts'
 import {TimezoneSelectorUtils} from '../utils/TimezoneSelectorUtils.ts'
@@ -126,6 +128,8 @@ export class ShowDetailPage {
           <div class="show-actions-left">
             <button class="btn" id="btn-edit-settings">Edit Settings</button>
             <button class="btn" id="btn-sync-now">Sync Now</button>
+            <button class="btn" id="btn-clear-failed" hidden>Clear Failed</button>
+            <button class="btn" id="btn-reset-episodes" hidden>Reset &amp; Re-sync</button>
           </div>
           <button class="btn" id="btn-untrack-show">Untrack</button>
         </div>
@@ -139,6 +143,8 @@ export class ShowDetailPage {
     this.container.querySelector('#btn-back-shows')?.addEventListener('click', () => this.goBack())
     this.container.querySelector('#btn-untrack-show')?.addEventListener('click', () => this.showUntrackConfirm())
     this.container.querySelector('#btn-sync-now')?.addEventListener('click', () => this.syncNow())
+    this.container.querySelector('#btn-clear-failed')?.addEventListener('click', () => this.clearFailed())
+    this.container.querySelector('#btn-reset-episodes')?.addEventListener('click', () => this.resetEpisodes())
     this.container.querySelector('#btn-edit-settings')?.addEventListener('click', async () => {
       if (!this.currentTrackedId) return
       const settings = await this.apiClient.getTrackedShowSettings(this.currentTrackedId)
@@ -153,6 +159,7 @@ export class ShowDetailPage {
             stickyPost: config.stickyPost,
             contestMode: config.contestMode,
             lockAfterDays: config.lockAfterDays,
+            backfillAiredEpisodes: config.backfillAiredEpisodes,
           })
           if (ok) {
             document.dispatchEvent(new CustomEvent('dashboard-refresh'))
@@ -168,6 +175,7 @@ export class ShowDetailPage {
           stickyPost: settings.stickyPost,
           contestMode: settings.contestMode,
           lockAfterDays: settings.lockAfterDays,
+          backfillAiredEpisodes: settings.backfillAiredEpisodes,
         },
       )
       dialog.open()
@@ -220,6 +228,28 @@ export class ShowDetailPage {
       .finally(() => { if (btn) { btn.disabled = false; btn.textContent = 'Sync Now' } })
   }
 
+  /** Delete every failed post record for this show (they are pure metadata — no Reddit thread exists). */
+  private clearFailed(): void {
+    if (!this.currentTrackedId) return
+    if (!confirm('Delete all failed post records for this show?')) return
+    this.apiClient.clearFailedPosts(this.currentTrackedId, false).then(({cleared}) => {
+      if (this.currentTrackedId && this.titleEl) this.loadShow(this.currentTrackedId, this.titleEl.textContent ?? '')
+      document.dispatchEvent(new CustomEvent('dashboard-refresh'))
+      if (cleared === 0) alert('No failed posts to clear.')
+    }).catch(() => alert('Clear failed posts failed.'))
+  }
+
+  /** Wipe this show's episode records and re-sync them from the provider (purges contaminated data). */
+  private resetEpisodes(): void {
+    if (!this.currentTrackedId) return
+    if (!confirm('Delete ALL episode records for this show and re-sync from the provider?\n\nUse this if the dashboard shows episodes from other shows (data contamination).')) return
+    this.apiClient.clearFailedPosts(this.currentTrackedId, true).then(({episodesReset}) => {
+      if (this.currentTrackedId && this.titleEl) this.loadShow(this.currentTrackedId, this.titleEl.textContent ?? '')
+      document.dispatchEvent(new CustomEvent('dashboard-refresh'))
+      if (episodesReset === 0) alert('Episodes re-synced (no new posts scheduled).')
+    }).catch(() => alert('Reset failed.'))
+  }
+
   private async loadShow(trackedId: string, title: string): Promise<void> {
     this.currentTrackedId = trackedId
     if (this.titleEl) this.titleEl.textContent = title
@@ -249,13 +279,22 @@ export class ShowDetailPage {
       retrying: 'Retrying', failed: 'Failed', cancelled: 'Cancelled', archived: 'Archived',
     }
     if (episodes.length === 0) { this.gridEl.innerHTML = '<div class="empty-state">No episodes found.</div>'; return }
+    const hasFailed = episodes.some((ep: any) => ep.postStatus === 'failed' || ep.postStatus === 'retrying')
+    const clearFailedBtn = this.container.querySelector<HTMLElement>('#btn-clear-failed')
+    if (clearFailedBtn) clearFailedBtn.hidden = !hasFailed
+    const resetEpisodesBtn = this.container.querySelector<HTMLElement>('#btn-reset-episodes')
+    if (resetEpisodesBtn) resetEpisodesBtn.hidden = false
     const rows = episodes.map((ep: any) => {
       const rawStatus = ep.postStatus || 'none'
       const displayStatus = (rawStatus === 'cancelled' && ep.isAired) || (rawStatus === 'none' && ep.isAired) ? 'aired' : rawStatus
       const icon = displayStatus === 'aired' ? Icons.statusPosted : (STATUS_ICONS[displayStatus] || '')
       const label = displayStatus === 'aired' ? 'Aired' : (STATUS_LABELS[displayStatus] || 'No post')
-      const cleanId = ep.redditPostId?.startsWith('t3_') ? ep.redditPostId.slice(3) : ep.redditPostId
-      const actionsBtn = ep.redditPostId ? `<button class="ep-grid-menu-btn" data-pid="${cleanId}" title="Actions">⋮</button>` : ''
+      const redditId = ep.redditPostId
+      const cleanId = redditId?.startsWith('t3_') ? redditId.slice(3) : redditId
+      const canEdit = ep.postStatus === 'posted'
+      const actionsBtn = redditId
+        ? `<button class="ep-grid-menu-btn" data-pid="${ep.postId ?? ''}" data-reddit-pid="${cleanId ?? ''}" data-can-edit="${canEdit ? '1' : '0'}" title="Actions">⋮</button>`
+        : ''
       const error = ep.errorMessage ? `<div class="ep-grid-error">${this.esc(ep.errorMessage)}</div>` : ''
       return `<div class="episode-grid-item status-${displayStatus}"><span class="ep-grid-number">${ep.episodeNumber}</span><span class="ep-grid-title">${this.esc(ep.title)}</span><span class="ep-grid-date">${this.formatDate(ep.airDate)}${ep.airTime ? ' ' + ep.airTime : ''}</span><span class="ep-grid-status">${icon}<span class="ep-grid-status-label">${label}</span></span>${actionsBtn}${error}</div>`
     }).join('')
@@ -265,31 +304,32 @@ export class ShowDetailPage {
     this.gridEl.querySelectorAll<HTMLElement>('.ep-grid-menu-btn').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation()
+        // `data-pid` is the ScheduledPost ID (what the edit/delete endpoints
+        // expect); `data-reddit-pid` is the Reddit post ID used for View Post.
         const pid = (btn as HTMLElement).dataset.pid
+        const rid = (btn as HTMLElement).dataset.redditPid
         if (!pid) return
         const episodeNumber = btn.closest('.episode-grid-item')?.querySelector('.ep-grid-number')?.textContent || '?'
         openEpisodeActionsSheet({
           episodeLabel: `Episode ${episodeNumber}`,
-          hasPost: true,
-          onView: () => navigateToRedditPost(pid),
-          onEdit: () => this.showEditPrompt(pid),
+          hasPost: !!rid,
+          canEdit: (btn as HTMLElement).dataset.canEdit === '1',
+          onView: () => navigateToRedditPost(rid ?? ''),
+          onEdit: () => this.openEditPostDialog(pid, `Episode ${episodeNumber}`),
           onDelete: () => this.showDeleteConfirm(pid),
         })
       })
     })
   }
 
-  private showEditPrompt(postId: string): void {
-    const currentBody = prompt('Enter new Reddit markdown for this post:')
-    if (currentBody === null) return
-    const newBody = currentBody.trim()
-    if (!newBody) return
-    const saveBtn = document.activeElement as HTMLElement | null
-    if (saveBtn) saveBtn.textContent = 'Saving...'
-    this.apiClient.editPost(postId, newBody).then((ok) => {
-      if (ok) this.loadShow(this.currentTrackedId!, this.titleEl?.textContent ?? '')
-      else { alert('Edit failed.'); if (saveBtn) saveBtn.textContent = 'Edit' }
-    }).catch(() => { alert('Edit failed.'); if (saveBtn) saveBtn.textContent = 'Edit' })
+  private openEditPostDialog(postId: string, episodeLabel: string): void {
+    const dialog = new EditPostDialog(
+      postId,
+      episodeLabel,
+      this.apiClient,
+      () => this.loadShow(this.currentTrackedId!, this.titleEl?.textContent ?? ''),
+    )
+    dialog.open()
   }
 
   private showDeleteConfirm(postId: string): void {
@@ -598,19 +638,59 @@ export class TemplatesPage {
 
   private updatePreview(): void {
     const template = this.templateInput?.value ?? '{title} | S{season}E{episode}{episodeTitle} | Episode Discussion'
-    const vars: Record<string, string> = { title: 'Swallowed Star', season: '1', episode: '193', episodeTitle: ' "The Final Battle Begins"', year: '2020', network: 'Tencent Video' }
+    const vars: Record<string, string> = { title: 'Dark Matter', season: '2', episode: '1', episodeTitle: ' "A Quiet Life"', year: '2024', network: 'Apple TV' }
     const title = template.replace(/\{(\w+)\}/g, (_: string, key: string) => vars[key] ?? `{${key}}`)
     if (this.titlePreviewEl) this.titlePreviewEl.textContent = title
-    if (this.bodyPreviewEl) this.bodyPreviewEl.textContent = ['# Season 1, Episode 193: The Final Battle Begins', '', '**Airdate:** Monday, August 5, 2024 at 10:00 UTC', '', '**Network:** Tencent Video', '', '## Synopsis', '', 'Luo Feng arrives at the Blood Luo Continent and faces new challenges...', '', '**Episode Discussion Hub:** [link]', '', '**Previous Episode:** [link]', '', '---', '', 'Hello everyone, this is the discussion thread for episode 193 of Swallowed Star. Please do not post any spoilers for future episodes.'].join('\n')
+    // Render the generated body as markdown so links (network, hub, previous
+    // episode) are actually clickable in the preview.
+    const bodyMarkdown = [
+      '# Season 2, Episode 1: A Quiet Life',
+      '',
+      '**Airdate:** Friday, August 28, 2026 at 12:00 UTC',
+      '',
+      '**Network:** [Apple TV](https://tv.apple.com/)',
+      '',
+      '**Synopsis:** Jason Dessen wakes in a world that is not his own and must find his way back to the family he loves.',
+      '',
+      '**[Episode Discussion Hub](https://reddit.com/r/episodescheduler_dev/)**',
+      '',
+      '**[Previous Episode](https://reddit.com/r/episodescheduler_dev/comments/1vj9bo4)**',
+      '',
+      '---',
+      '',
+      'Hello everyone, this is the discussion thread for episode 1 of Dark Matter. Please do not post any spoilers for future episodes.',
+    ].join('\n')
+    if (this.bodyPreviewEl) this.bodyPreviewEl.innerHTML = renderRedditMarkdown(bodyMarkdown)
   }
 
   private render(): void {
-    this.container.innerHTML = `<div class="page-inner templates-inner"><div class="page-header"><h2>Templates</h2><p class="page-subtitle">Customize how episode discussion post titles look</p></div><div class="form-group"><label for="title-template">Title Template</label><textarea id="title-template" class="form-input" rows="2" style="resize:vertical;font-family:monospace;font-size:13px;">{title} | S{season}E{episode}{episodeTitle} | Episode Discussion</textarea><span>Variables: <code>{title}</code> <code>{season}</code> <code>{episode}</code> <code>{episodeTitle}</code> <code>{year}</code> <code>{network}</code></span></div><div class="template-preview" style="margin-top:20px;"><h3 style="font-size:14px;font-weight:600;margin-bottom:8px;">Preview</h3><div style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:10px;"><div style="font-size:10px;color:var(--text-secondary);text-transform:uppercase;margin-bottom:4px;">Generated Title</div><div id="preview-title" style="font-size:14px;font-weight:600;color:var(--primary);word-break:break-word;"></div></div><div style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px;"><div style="font-size:10px;color:var(--text-secondary);text-transform:uppercase;margin-bottom:4px;">Generated Post Body</div><pre id="preview-body" style="margin:0;font-size:11px;font-family:monospace;white-space:pre-wrap;word-break:break-word;color:var(--text);line-height:1.5;max-height:300px;overflow-y:auto;"></pre></div></div><button class="btn btn-primary" id="save-template" style="margin-top:16px;width:100%;">Save Template</button><div style="margin-top:20px;padding:12px 14px;border:1px solid var(--border);border-radius:var(--radius);font-size:11px;color:var(--text-secondary);line-height:1.6;"><strong style="font-size:12px;display:block;margin-bottom:4px;">Data Sources</strong>Episode data provided by <a href="https://www.tvmaze.com/" target="_blank" rel="noopener" style="color:var(--primary);text-decoration:none;">TVMaze</a> (Western TV) and <a href="https://animeschedule.net/" target="_blank" rel="noopener" style="color:var(--primary);text-decoration:none;">AnimeSchedule.net</a> (anime & donghua).</div></div>`
+    this.container.innerHTML = `<div class="page-inner templates-inner"><div class="page-header"><h2>Templates</h2><p class="page-subtitle">Customize episode discussion posts and the season discussion hub</p></div><div class="template-tabs"><button class="template-tab active" id="template-tab-episode" type="button">Episode</button><button class="template-tab" id="template-tab-hub" type="button">Hub</button></div><div id="template-panel-episode"><div class="form-group"><label for="title-template">Title Template</label><textarea id="title-template" class="form-input" rows="2" style="resize:vertical;font-family:monospace;font-size:13px;">{title} | S{season}E{episode}{episodeTitle} | Episode Discussion</textarea><span>Variables: <code>{title}</code> <code>{season}</code> <code>{episode}</code> <code>{episodeTitle}</code> <code>{year}</code> <code>{network}</code></span></div><div class="template-preview" style="margin-top:20px;"><h3 style="font-size:14px;font-weight:600;margin-bottom:8px;">Preview</h3><div style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:10px;"><div style="font-size:10px;color:var(--text-secondary);text-transform:uppercase;margin-bottom:4px;">Generated Title</div><div id="preview-title" style="font-size:14px;font-weight:600;color:var(--primary);word-break:break-word;"></div></div><div style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px;"><div style="font-size:10px;color:var(--text-secondary);text-transform:uppercase;margin-bottom:4px;">Generated Post Body</div><div class="edit-post-preview" id="preview-body"></div></div></div><button class="btn btn-primary" id="save-template" style="margin-top:16px;width:100%;">Save Template</button></div><div id="template-panel-hub" hidden><div class="form-group"><label for="hub-template">Hub Post Template</label><textarea id="hub-template" class="form-input" rows="2" style="resize:vertical;font-family:monospace;font-size:13px;" readonly>{title} | Episode Discussion Hub</textarea><span>One hub post per show/season, created automatically on the first sync and updated as episode threads go live.</span></div><div class="template-preview" style="margin-top:20px;"><h3 style="font-size:14px;font-weight:600;margin-bottom:8px;">Hub Preview</h3><div style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:10px;"><div style="font-size:10px;color:var(--text-secondary);text-transform:uppercase;margin-bottom:4px;">Generated Title</div><div id="hub-title-preview" style="font-size:14px;font-weight:600;color:var(--primary);word-break:break-word;"></div></div><div style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px;"><div style="font-size:10px;color:var(--text-secondary);text-transform:uppercase;margin-bottom:4px;">Generated Post Body</div><div class="edit-post-preview" id="hub-preview"></div></div></div></div><div style="margin-top:20px;padding:12px 14px;border:1px solid var(--border);border-radius:var(--radius);font-size:11px;color:var(--text-secondary);line-height:1.6;"><strong style="font-size:12px;display:block;margin-bottom:4px;">Data Sources</strong>Episode data provided by <a href="https://www.tvmaze.com/" target="_blank" rel="noopener" style="color:var(--primary);text-decoration:none;">TVMaze</a> (Western TV) and <a href="https://animeschedule.net/" target="_blank" rel="noopener" style="color:var(--primary);text-decoration:none;">AnimeSchedule.net</a> (anime & donghua).</div></div>`
     this.templateInput = this.container.querySelector('#title-template')!
     this.titlePreviewEl = this.container.querySelector('#preview-title')!
     this.bodyPreviewEl = this.container.querySelector('#preview-body')!
     this.templateInput.addEventListener('input', () => this.updatePreview())
     this.updatePreview()
+
+    // Links in the rendered preview navigate through the native container
+    // (regular <a target="_blank"> is blocked in the sandboxed webview).
+    this.bodyPreviewEl?.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement | null
+      const anchor = target?.closest?.('a')
+      if (anchor?.href) {
+        e.preventDefault()
+        navigateToUrl(anchor.href)
+      }
+    })
+
+    // Hub tab preview (mirrors the server's formatHubBody output for the mock show)
+    const hubPreviewEl = this.container.querySelector('#hub-preview') as HTMLElement | null
+    if (hubPreviewEl) hubPreviewEl.innerHTML = renderRedditMarkdown(buildHubPreviewMarkdown())
+    const hubTitlePreviewEl = this.container.querySelector('#hub-title-preview') as HTMLElement | null
+    if (hubTitlePreviewEl) hubTitlePreviewEl.textContent = 'Dark Matter | Episode Discussion Hub'
+
+    // Episode / Hub tab switching
+    this.container.querySelector('#template-tab-episode')?.addEventListener('click', () => this.showTemplateTab('episode'))
+    this.container.querySelector('#template-tab-hub')?.addEventListener('click', () => this.showTemplateTab('hub'))
 
     useApiClient().getSettings().then((settings) => { if (settings && typeof settings === 'object' && 'defaultTitleTemplate' in settings) { const saved = (settings as Record<string, unknown>).defaultTitleTemplate as string; if (saved && this.templateInput) { this.templateInput.value = saved; this.updatePreview() } } }).catch(() => {})
 
@@ -622,6 +702,47 @@ export class TemplatesPage {
       finally { btn.disabled = false; btn.textContent = 'Save Template' }
     })
   }
+
+  /** Toggle between the Episode and Hub template panels. */
+  private showTemplateTab(tab: 'episode' | 'hub'): void {
+    this.container.querySelector('#template-tab-episode')?.classList.toggle('active', tab === 'episode')
+    this.container.querySelector('#template-tab-hub')?.classList.toggle('active', tab === 'hub')
+    const epPanel = this.container.querySelector('#template-panel-episode') as HTMLElement | null
+    const hubPanel = this.container.querySelector('#template-panel-hub') as HTMLElement | null
+    if (epPanel) epPanel.hidden = tab !== 'episode'
+    if (hubPanel) hubPanel.hidden = tab !== 'hub'
+  }
+}
+
+/** Mock hub body for the Template page preview — mirrors the server's formatHubBody(). */
+function buildHubPreviewMarkdown(): string {
+  return [
+    'All episode discussion threads for **Dark Matter** in one place. Click an episode to jump to its thread.',
+    '',
+    'This hub updates automatically as new episodes air. Bookmark this post for easy navigation all season.',
+    '',
+    '---',
+    '',
+    '| # | Episode | Air Date | Discussion |',
+    '|---|---------|----------|------------|',
+    '| 1 | A Quiet Life | Friday, August 28, 2026 | ✅ [Thread](https://reddit.com/comments/1vj9bo4) |',
+    '| 2 | TBA | Friday, September 4, 2026 | 🕐 Scheduled — 12:00 |',
+    '| 3 | TBA | Friday, September 11, 2026 | 🕐 Scheduled |',
+    '| 4 | TBA | Friday, September 18, 2026 | 🕐 Scheduled |',
+    '| 5 | TBA | Friday, September 25, 2026 | ⏳ Not covered |',
+    '',
+    '---',
+    '',
+    '**Legend:**',
+    '- ✅ **[Thread]** — aired, discussion thread live',
+    '- 🕐 **Scheduled** — upcoming, thread not yet created',
+    '- 🕐 **Pending** — aired or upcoming, thread queued but not yet posted',
+    '- ⏳ **Not covered** — aired before this show was tracked, no thread was created',
+    '',
+    'Missing an episode or see an error above? Message the mods.',
+    '',
+    '*Hub maintained by u/episodescheduler via [Episode Scheduler](https://developers.reddit.com/apps/episodescheduler)*',
+  ].join('\n')
 }
 
 export class GeneralSettingsPage {
@@ -631,7 +752,26 @@ export class GeneralSettingsPage {
   private async render(): Promise<void> {
     const detectedTz = Intl.DateTimeFormat().resolvedOptions().timeZone
     const tzOptions = generateTimezoneOptions(detectedTz)
-    this.container.innerHTML = `<div class="page-inner settings-inner"><div class="page-header"><h2>General Settings</h2><p class="page-subtitle">Manage app behavior and preferences</p></div><div class="settings-section"><div class="settings-section-title">Scheduling</div><label class="settings-row"><div class="settings-row-text"><span>Automatic Scheduling</span><span class="settings-label">Auto-create discussion posts on schedule</span></div><input type="checkbox" id="scheduling-toggle" checked /></label><label class="settings-row"><div class="settings-row-text"><span>Auto Sync Episode Data</span><span class="settings-label">Every</span></div><select class="form-input" id="sync-interval" style="width:auto;min-width:130px;"><option value="1">1 hour</option><option value="3">3 hours</option><option value="6" selected>6 hours</option><option value="12">12 hours</option><option value="24">24 hours</option></select></label></div><div class="settings-section"><div class="settings-section-title">Defaults</div><div class="form-group"><label for="default-tz">Default Time Zone</label><div class="timezone-select-wrapper"><input type="text" class="timezone-search" id="default-tz-search" placeholder="Search timezone..." autocomplete="off" /><select id="default-tz" class="form-input">${tzOptions}</select></div></div><div class="form-group"><label for="default-lead">Default Post Lead Time</label><select id="default-lead" class="form-input"><option value="0">At air time</option><option value="5">5 minutes before</option><option value="15">15 minutes before</option><option value="30" selected>30 minutes before</option><option value="60">1 hour before</option><option value="120">2 hours before</option></select></div><div class="form-group"><label for="default-flair">Default Post Flair</label><select id="default-flair" class="form-input"><option value="">None</option></select></div></div><div class="settings-section"><div class="settings-section-title">Notifications</div><label class="settings-row"><div class="settings-row-text"><span>Failed posts</span></div><input type="checkbox" id="notify-failed" checked /></label><label class="settings-row"><div class="settings-row-text"><span>Episode schedule changes</span></div><input type="checkbox" id="notify-schedule" checked /></label><label class="settings-row"><div class="settings-row-text"><span>Provider outages</span></div><input type="checkbox" id="notify-outage" /></label></div><div class="settings-section"><div class="settings-section-title">Maintenance</div><div style="display:flex;gap:10px;"><button class="btn" id="btn-sync-all" style="flex:1;">Sync All Shows</button><button class="btn" id="btn-refresh-cache" style="flex:1;">Refresh Cache</button></div></div><div class="settings-section danger"><div class="settings-section-title">Danger Zone</div><label class="settings-row"><div class="settings-row-text"><span>Pause Automatic Posting</span></div><input type="checkbox" id="pause-posting" /></label></div><button class="btn btn-primary" id="save-general" style="margin-top:20px;width:100%;">Save Settings</button></div>`
+    const apiClient = useApiClient()
+
+    // Dev-only "Delete Test Posts" tool. Only surfaced in the test subreddit
+    // (and in local dev/playtest, where the current subreddit resolves to '')
+    // so it never appears in other subreddits once the app is published.
+    const currentSubreddit = (await apiClient.getCurrentSubreddit()) || ''
+    const isTestSubreddit = currentSubreddit === TEST_SUBREDDIT || currentSubreddit === ''
+    const deleteTestPostsHtml = isTestSubreddit
+      ? `
+      <label class="settings-row">
+        <div class="settings-row-text">
+          <span>Delete Test Posts</span>
+          <span class="settings-label">Permanently delete all posts this app created in this subreddit</span>
+        </div>
+        <button class="btn btn-danger" id="btn-delete-test-posts" type="button">Delete Test Posts</button>
+      </label>
+      <div class="cleanup-status" id="cleanup-status" hidden></div>`
+      : ''
+
+    this.container.innerHTML = `<div class="page-inner settings-inner"><div class="page-header"><h2>General Settings</h2><p class="page-subtitle">Manage app behavior and preferences</p></div><div class="settings-section"><div class="settings-section-title">Scheduling</div><label class="settings-row"><div class="settings-row-text"><span>Automatic Scheduling</span><span class="settings-label">Auto-create discussion posts on schedule</span></div><input type="checkbox" id="scheduling-toggle" checked /></label><label class="settings-row"><div class="settings-row-text"><span>Auto Sync Episode Data</span><span class="settings-label">Every</span></div><select class="form-input" id="sync-interval" style="width:auto;min-width:130px;"><option value="1">1 hour</option><option value="3">3 hours</option><option value="6" selected>6 hours</option><option value="12">12 hours</option><option value="24">24 hours</option></select></label></div><div class="settings-section"><div class="settings-section-title">Defaults</div><div class="form-group"><label for="default-tz">Default Time Zone</label><div class="timezone-select-wrapper"><input type="text" class="timezone-search" id="default-tz-search" placeholder="Search timezone..." autocomplete="off" /><select id="default-tz" class="form-input">${tzOptions}</select></div></div><div class="form-group"><label for="default-lead">Default Post Lead Time</label><select id="default-lead" class="form-input"><option value="0">At air time</option><option value="5">5 minutes before</option><option value="15">15 minutes before</option><option value="30" selected>30 minutes before</option><option value="60">1 hour before</option><option value="120">2 hours before</option></select></div><div class="form-group"><label for="default-flair">Default Post Flair</label><select id="default-flair" class="form-input"><option value="">None</option></select></div></div><div class="settings-section"><div class="settings-section-title">Notifications</div><label class="settings-row"><div class="settings-row-text"><span>Failed posts</span></div><input type="checkbox" id="notify-failed" checked /></label><label class="settings-row"><div class="settings-row-text"><span>Episode schedule changes</span></div><input type="checkbox" id="notify-schedule" checked /></label><label class="settings-row"><div class="settings-row-text"><span>Provider outages</span></div><input type="checkbox" id="notify-outage" /></label></div><div class="settings-section"><div class="settings-section-title">Maintenance</div><div style="display:flex;gap:10px;"><button class="btn" id="btn-sync-all" style="flex:1;">Sync All Shows</button><button class="btn" id="btn-refresh-cache" style="flex:1;">Refresh Cache</button></div></div><div class="settings-section danger"><div class="settings-section-title">Danger Zone</div><label class="settings-row"><div class="settings-row-text"><span>Pause Automatic Posting</span></div><input type="checkbox" id="pause-posting" /></label>${deleteTestPostsHtml}</div><button class="btn btn-primary" id="save-general" style="margin-top:20px;width:100%;">Save Settings</button></div>`
     const btn = this.container.querySelector('#save-general')!
     btn.addEventListener('click', () => { const toast = document.getElementById('toast-container'); if (toast) { const el = document.createElement('div'); el.className = 'toast'; el.textContent = 'Settings saved!'; toast.appendChild(el); setTimeout(() => el.remove(), 2500) } })
     this.container.querySelector('#btn-sync-all')?.addEventListener('click', async () => {
@@ -643,7 +783,8 @@ export class GeneralSettingsPage {
     })
     this.container.querySelector('#btn-refresh-cache')?.addEventListener('click', () => { const toast = document.getElementById('toast-container'); if (toast) { const el = document.createElement('div'); el.className = 'toast'; el.textContent = 'Cache refreshed!'; toast.appendChild(el); setTimeout(() => el.remove(), 2500) } })
     this.loadFlairs()
-    
+    this.wireDeleteTestPosts(apiClient)
+
     // Add search functionality for timezone selector
     const tzSearch = this.container.querySelector('#default-tz-search') as HTMLInputElement | null
     const tzSelect = this.container.querySelector('#default-tz') as HTMLSelectElement | null
@@ -652,6 +793,77 @@ export class GeneralSettingsPage {
         this.filterTimezoneOptions(tzSelect, tzSearch.value)
       })
     }
+  }
+
+  /**
+   * Wire the dev-only "Delete Test Posts" action in the Danger Zone.
+   * Two-step confirm: first click dry-runs the cleanup and arms the button,
+   * second click actually deletes. Kept fully client-side (server enforces the
+   * test-subreddit guard independently).
+   */
+  private wireDeleteTestPosts(apiClient: ApiClient): void {
+    const btn = this.container.querySelector('#btn-delete-test-posts') as HTMLButtonElement | null
+    const statusEl = this.container.querySelector('#cleanup-status') as HTMLElement | null
+    if (!btn) return
+
+    const showStatus = (message: string, ok: boolean): void => {
+      if (!statusEl) return
+      statusEl.textContent = message
+      statusEl.classList.toggle('cleanup-status-ok', ok)
+      statusEl.classList.toggle('cleanup-status-err', !ok)
+      statusEl.hidden = false
+    }
+
+    btn.addEventListener('click', async () => {
+      if (btn.dataset.armed === '1') {
+        // Second click — actually delete.
+        btn.disabled = true
+        btn.textContent = 'Deleting...'
+        const result = await apiClient.runDevCleanup()
+        btn.disabled = false
+        delete btn.dataset.armed
+        btn.textContent = 'Delete Test Posts'
+        if (!result || !('success' in result)) {
+          const detail = result && 'error' in result ? result.error : 'request failed'
+          showStatus(`Delete failed: ${detail}`, false)
+          return
+        }
+        // Green only if something was actually removed; otherwise keep it
+        // amber/red so it's clear the Reddit posts may still exist.
+        const removed = (result.deleted ?? 0) + (result.recordsCleaned ?? 0)
+        showStatus(result.summary, removed > 0)
+        return
+      }
+
+      // First click — dry-run preview of what would be deleted.
+      btn.disabled = true
+      btn.textContent = 'Checking...'
+      const preview = await apiClient.previewDevCleanup()
+      btn.disabled = false
+      if (!preview || !('success' in preview)) {
+        const detail = preview && 'error' in preview ? preview.error : 'request failed'
+        showStatus(`Could not run cleanup: ${detail}`, false)
+        btn.textContent = 'Delete Test Posts'
+        return
+      }
+      const count = preview.matched ?? preview.totalFound ?? 0
+      if (count === 0) {
+        showStatus('No test posts found to delete.', true)
+        btn.textContent = 'Delete Test Posts'
+        return
+      }
+      const fromDb = preview.fromDb ?? 0
+      const fromReddit = preview.fromReddit ?? 0
+      const source = fromReddit > 0
+        ? `${fromDb} in records, ${fromReddit} live on Reddit`
+        : `${fromDb} in records, none live on Reddit`
+      showStatus(
+        `Found ${count} test post${count === 1 ? '' : 's'} (${source}). Click again to permanently delete them.`,
+        false,
+      )
+      btn.dataset.armed = '1'
+      btn.textContent = 'Confirm Delete'
+    })
   }
 
   private async loadFlairs(): Promise<void> { const select = this.container.querySelector('#default-flair') as HTMLSelectElement | null; if (!select) return; try { const rsp = await fetch('/api/v1/flairs'); if (!rsp.ok) return; const data = await rsp.json() as {success: boolean; flairs: {id: string; text: string}[]}; if (data.success && data.flairs.length > 0) for (const flair of data.flairs) { const opt = document.createElement('option'); opt.value = flair.id; opt.textContent = flair.text; select.appendChild(opt) } } catch {} }

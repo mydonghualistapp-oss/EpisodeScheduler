@@ -4,7 +4,7 @@ import {context, reddit} from '@devvit/web/server'
 import type {PartialJsonValue, TriggerResponse, UiResponse} from '@devvit/web/shared'
 import {Endpoint, EndpointMethod, type ErrorRsp} from '../shared/api.ts'
 import {handleSearchShows, handleTrackShow, handleListTracked, handleUntrackShow, handleGetSeasons, handleGetSubreddit, handleGetUpcomingEpisode, handleGetTrackedEpisodes, handleSyncShow, handleGetShowSettings, handleUpdateShowSettings, ensureProvidersInitialized} from './api/v1/shows.ts'
-import {handleGetSchedule, handleTriggerSchedule, handleRetryPost, handleDeletePost, handleEditPost} from './api/v1/schedule.ts'
+import {handleGetSchedule, handleTriggerSchedule, handleRetryPost, handleDeletePost, handleEditPost, handleGetPostContent, handleClearFailedPosts} from './api/v1/schedule.ts'
 import {handleGetSettings, handleUpdateSettings, handleGetFlairs} from './api/v1/settings.ts'
 import {handleDevCleanup} from './workers/DevCleanupAction.ts'
 import {SchedulerJob} from './jobs/SchedulerJob.ts'
@@ -138,15 +138,29 @@ async function route(
     return
   }
 
+  // POST /api/v1/schedule/clear-failed — clear stuck failed posts (and
+  // optionally wipe + re-sync the show's episode data)
+  if (pathOnly === '/api/v1/schedule/clear-failed') {
+    await handleClearFailedPosts(reqMsg, rspMsg)
+    return
+  }
+
   // POST /api/v1/schedule/delete — delete a Reddit post
   if (pathOnly === '/api/v1/schedule/delete') {
     await handleDeletePost(reqMsg, rspMsg)
     return
   }
 
-  // POST /api/v1/schedule/edit — edit a Reddit post body
+  // POST /api/v1/schedule/edit — edit a Reddit post body/title
   if (pathOnly === '/api/v1/schedule/edit') {
     await handleEditPost(reqMsg, rspMsg)
+    return
+  }
+
+  // GET /api/v1/schedule/post-content?postId=... — fetch current Reddit post
+  // title/body for the edit dialog
+  if (pathOnly === '/api/v1/schedule/post-content') {
+    await handleGetPostContent(reqMsg, rspMsg)
     return
   }
 

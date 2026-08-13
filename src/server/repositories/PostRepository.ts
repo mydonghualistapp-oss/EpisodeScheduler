@@ -8,6 +8,26 @@
 import type {ScheduledPost, ScheduledPostStatus} from '../../shared/models/ScheduledPost.ts'
 import {StorageService} from '../services/storage/StorageService.ts'
 
+/**
+ * Map `episodeId` → the MOST RECENTLY CREATED ScheduledPost.
+ *
+ * Older versions of the duplicate guard in EpisodeWorker could create several
+ * records for the same episode (a post is only blocked while pending/scheduled,
+ * so once one went "posted" the next tick created a fresh one). Consumers that
+ * need a single status per episode (dashboard grid, discussion hub) must use
+ * the latest record, not whatever `find()` happens to return first.
+ */
+export function indexLatestPosts(posts: ScheduledPost[]): Map<string, ScheduledPost> {
+  const latest = new Map<string, ScheduledPost>()
+  const sorted = [...posts].sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+  )
+  for (const post of sorted) {
+    if (!latest.has(post.episodeId)) latest.set(post.episodeId, post)
+  }
+  return latest
+}
+
 export class PostRepository {
   private storage: StorageService
 
@@ -36,11 +56,24 @@ export class PostRepository {
     return raw.filter((r): r is string => r !== null).map((r) => JSON.parse(r) as ScheduledPost)
   }
 
-  /** Get all posts due for execution (scheduled status with scheduledAt <= now). */
+  /** Get all posts due for execution (scheduled status with scheduledAt <= now).
+   *  Sorted by scheduledAt then season/episode so posts within a show are
+   *  created episode-by-episode — the "Previous Episode" link of a post can
+   *  only resolve once its predecessor's redditPostId exists in storage. */
   async getDuePosts(): Promise<ScheduledPost[]> {
     const posts = await this.getByStatus('scheduled')
     const now = new Date()
-    return posts.filter((p) => new Date(p.scheduledAt) <= now)
+    return posts
+      .filter((p) => new Date(p.scheduledAt) <= now)
+      .sort((a, b) => {
+        const ta = new Date(a.scheduledAt).getTime()
+        const tb = new Date(b.scheduledAt).getTime()
+        if (ta !== tb) return ta - tb
+        const sa = a.seasonNumber ?? 0
+        const sb = b.seasonNumber ?? 0
+        if (sa !== sb) return sa - sb
+        return (a.episodeNumber ?? 0) - (b.episodeNumber ?? 0)
+      })
   }
 
   /** Get posts by tracked show. */
@@ -52,6 +85,32 @@ export class PostRepository {
       results.push(...posts.filter((p) => p.trackedShowId === trackedShowId))
     }
     return results
+  }
+
+  /**
+   * Claim a post for posting: transition "scheduled" → "posting" ONLY if it is
+   * still scheduled and has no redditPostId yet. Returns the claimed post, or
+   * null when another scheduler instance already claimed it (status moved off
+   * "scheduled") or it was already posted.
+   *
+   * Guards against duplicate Reddit threads when multiple scheduler processes
+   * run concurrently (e.g. dev watch + playtest against the same storage).
+   */
+  async claimForPosting(id: string): Promise<ScheduledPost | null> {
+    const post = await this.getById(id)
+    if (!post) return null
+    if (post.redditPostId) {
+      console.log(`[PostRepo] claimForPosting: post "${id}" already posted (redditPostId="${post.redditPostId}") — skip`)
+      return null
+    }
+    if (post.status !== 'scheduled') {
+      console.log(
+        `[PostRepo] claimForPosting: post "${id}" not claimable (status="${post.status}") — another scheduler instance likely claimed it`,
+      )
+      return null
+    }
+    await this.updateStatus(id, 'posting')
+    return post
   }
 
   /** Update the status of a post (state machine transition). */
@@ -104,5 +163,25 @@ export class PostRepository {
     if (!post) return
     await this.storage.hdel(`scheduled:status:${post.status}`, [id])
     await this.storage.del(`scheduled:${id}`)
+  }
+
+  /**
+   * Delete every failed post record for a tracked show.
+   *
+   * Failed posts are pure metadata (the post never made it to Reddit, so there
+   * is no redditPostId to clean up) — deleting the record is safe and complete.
+   * This is used by the on-demand "Clear Failed" action; the periodic
+   * CleanupWorker only auto-removes failed posts older than its retention window.
+   */
+  async deleteFailedForTrackedShow(trackedShowId: string): Promise<number> {
+    const failed = await this.getByStatus('failed')
+    let deleted = 0
+    for (const post of failed) {
+      if (post.trackedShowId === trackedShowId) {
+        await this.delete(post.id)
+        deleted++
+      }
+    }
+    return deleted
   }
 }

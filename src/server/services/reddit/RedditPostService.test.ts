@@ -228,6 +228,156 @@ describe('RedditPostService', () => {
     })
   })
 
+  describe('getPostContent', () => {
+    it('should return the current title and body from Reddit', async () => {
+      const post = mockPost({title: 'Manually Edited Title', body: 'Manual body with **markdown**'})
+      const mockReddit = createMockReddit()
+      mockReddit.getPostById.mock.mockImplementation(async () => post)
+      const service = new RedditPostService(mockReddit as any)
+
+      const content = await service.getPostContent('t3_abc123')
+
+      assert.deepEqual(content, {title: 'Manually Edited Title', body: 'Manual body with **markdown**'})
+      const [getArg] = mockReddit.getPostById.mock.calls[0]!.arguments as [string]
+      assert.equal(getArg, 't3_abc123')
+    })
+
+    it('should prepend t3_ prefix to bare post IDs', async () => {
+      const mockReddit = createMockReddit()
+      mockReddit.getPostById.mock.mockImplementation(async () => mockPost())
+      const service = new RedditPostService(mockReddit as any)
+
+      await service.getPostContent('abc123')
+
+      const [getArg] = mockReddit.getPostById.mock.calls[0]!.arguments as [string]
+      assert.equal(getArg, 't3_abc123')
+    })
+
+    it('should throw RedditApiError when the post is not found', async () => {
+      const mockReddit = createMockReddit()
+      mockReddit.getPostById.mock.mockImplementation(async () => {
+        throw new Error('not found')
+      })
+      const service = new RedditPostService(mockReddit as any)
+
+      await assert.rejects(
+        () => service.getPostContent('t3_nonexistent'),
+        (err: unknown) => {
+          assert(err instanceof RedditApiError)
+          assert.equal(err.operation, 'getPostContent')
+          assert.equal(err.code, 'NOT_FOUND')
+          return true
+        },
+      )
+    })
+  })
+
+  describe('editPost', () => {
+    it('should apply the body edit when the title is unchanged', async () => {
+      const post = mockPost({edit: mock.fn<() => Promise<void>>()})
+      const mockReddit = createMockReddit()
+      mockReddit.getPostById.mock.mockImplementation(async () => post)
+      const service = new RedditPostService(mockReddit as any)
+
+      await service.editPost('t3_abc123', 'New body', 'Test Post')
+
+      assert.equal((post.edit as any).mock.callCount(), 1)
+      const [editOpts] = (post.edit as any).mock.calls[0]!.arguments as [Record<string, unknown>]
+      assert.equal(editOpts.text, 'New body')
+    })
+
+    it('should prepend t3_ prefix and apply the body edit without a title argument', async () => {
+      const post = mockPost({edit: mock.fn<() => Promise<void>>()})
+      const mockReddit = createMockReddit()
+      mockReddit.getPostById.mock.mockImplementation(async () => post)
+      const service = new RedditPostService(mockReddit as any)
+
+      await service.editPost('abc123', 'New body')
+
+      const [getArg] = mockReddit.getPostById.mock.calls[0]!.arguments as [string]
+      assert.equal(getArg, 't3_abc123')
+      assert.equal((post.edit as any).mock.callCount(), 1)
+    })
+
+    it('should reject a title change with TITLE_EDIT_UNSUPPORTED and NOT touch the body', async () => {
+      const post = mockPost({edit: mock.fn<() => Promise<void>>()})
+      const mockReddit = createMockReddit()
+      mockReddit.getPostById.mock.mockImplementation(async () => post)
+      const service = new RedditPostService(mockReddit as any)
+
+      await assert.rejects(
+        () => service.editPost('t3_abc123', 'New body', 'A Different Title'),
+        (err: unknown) => {
+          assert(err instanceof RedditApiError)
+          assert.equal(err.code, 'TITLE_EDIT_UNSUPPORTED')
+          return true
+        },
+      )
+      assert.equal((post.edit as any).mock.callCount(), 0)
+    })
+
+    it('should throw RedditApiError when the post is not found', async () => {
+      const mockReddit = createMockReddit()
+      mockReddit.getPostById.mock.mockImplementation(async () => {
+        throw new Error('not found')
+      })
+      const service = new RedditPostService(mockReddit as any)
+
+      await assert.rejects(
+        () => service.editPost('t3_nonexistent', 'New body'),
+        (err: unknown) => {
+          assert(err instanceof RedditApiError)
+          assert.equal(err.code, 'NOT_FOUND')
+          return true
+        },
+      )
+    })
+  })
+
+  describe('lockPost', () => {
+    it('should fetch the post and call lock', async () => {
+      const post = mockPost({lock: mock.fn<() => Promise<void>>()})
+      const mockReddit = createMockReddit()
+      mockReddit.getPostById.mock.mockImplementation(async () => post)
+      const service = new RedditPostService(mockReddit as any)
+
+      await service.lockPost('t3_abc123')
+
+      assert.equal(mockReddit.getPostById.mock.callCount(), 1)
+      assert.equal((post.lock as any).mock.callCount(), 1)
+    })
+
+    it('should prepend t3_ prefix to bare post IDs', async () => {
+      const post = mockPost({lock: mock.fn<() => Promise<void>>()})
+      const mockReddit = createMockReddit()
+      mockReddit.getPostById.mock.mockImplementation(async () => post)
+      const service = new RedditPostService(mockReddit as any)
+
+      await service.lockPost('abc123')
+
+      const [getArg] = mockReddit.getPostById.mock.calls[0]!.arguments as [string]
+      assert.equal(getArg, 't3_abc123')
+    })
+
+    it('should throw RedditApiError when the post is not found', async () => {
+      const mockReddit = createMockReddit()
+      mockReddit.getPostById.mock.mockImplementation(async () => {
+        throw new Error('not found')
+      })
+      const service = new RedditPostService(mockReddit as any)
+
+      await assert.rejects(
+        () => service.lockPost('t3_nonexistent'),
+        (err: unknown) => {
+          assert(err instanceof RedditApiError)
+          assert.equal(err.operation, 'lockPost')
+          assert.equal(err.code, 'NOT_FOUND')
+          return true
+        },
+      )
+    })
+  })
+
   describe('RedditApiError', () => {
     it('should set name, operation, and code', () => {
       const err = new RedditApiError('test message', 'testOp', 'RATE_LIMITED')

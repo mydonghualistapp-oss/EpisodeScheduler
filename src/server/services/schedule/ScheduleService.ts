@@ -8,10 +8,12 @@ import type {Episode} from '../../../shared/models/Episode.ts'
 import type {Show} from '../../../shared/models/Show.ts'
 import type {AppSettings} from '../../../shared/models/AppSettings.ts'
 import type {ScheduledPost, ScheduledPostStatus} from '../../../shared/models/ScheduledPost.ts'
+import type {EpisodeWithStatus, ScheduledPostStatusForUI} from '../../../shared/api.ts'
+import {reddit} from '@devvit/web/server'
 import {StorageService} from '../storage/StorageService.ts'
 import {EpisodeRepository} from '../../repositories/EpisodeRepository.ts'
 import {ShowRepository} from '../../repositories/ShowRepository.ts'
-import {PostRepository} from '../../repositories/PostRepository.ts'
+import {PostRepository, indexLatestPosts} from '../../repositories/PostRepository.ts'
 import {EpisodeWorker} from '../../workers/EpisodeWorker.ts'
 import {TitleFormatter} from '../../formatters/TitleFormatter.ts'
 import {DiscussionFormatter} from '../../formatters/DiscussionFormatter.ts'
@@ -20,6 +22,21 @@ import {SettingsService} from '../SettingsService.ts'
 
 const DEFAULT_LEAD_TIME_MINUTES = 60
 const MAX_POSTS_PER_TICK = 5
+
+/** Tiny deterministic hash used to skip redundant hub edits between ticks. */
+function simpleHash(input: string): string {
+  let h = 2166136261
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return (h >>> 0).toString(36)
+}
+
+/** Strip the t3_ prefix from a Reddit post ID for use in a URL. */
+function cleanPostId(postId: string): string {
+  return postId.startsWith('t3_') ? postId.slice(3) : postId
+}
 
 export class ScheduleService {
   private postRepo: PostRepository
@@ -65,8 +82,19 @@ export class ScheduleService {
     const newPosts = await this.episodeWorker.discoverNewEpisodes(trackedShows)
     discovered = newPosts.length
 
-    // Step 2: Find pending posts and calculate if they should be scheduled
-    const pending = await this.postRepo.getByStatus('pending')
+    // Step 2: Find pending posts and calculate if they should be scheduled.
+    // Sort by scheduledAt then season/episode so backfill batches are processed
+    // episode-by-episode (keeps "Previous Episode" links resolvable).
+    const pending = (await this.postRepo.getByStatus('pending'))
+      .sort((a, b) => {
+        const ta = new Date(a.scheduledAt).getTime()
+        const tb = new Date(b.scheduledAt).getTime()
+        if (ta !== tb) return ta - tb
+        const sa = a.seasonNumber ?? 0
+        const sb = b.seasonNumber ?? 0
+        if (sa !== sb) return sa - sb
+        return (a.episodeNumber ?? 0) - (b.episodeNumber ?? 0)
+      })
     const postsToSchedule = pending.slice(0, MAX_POSTS_PER_TICK)
 
     for (const post of postsToSchedule) {
@@ -81,14 +109,26 @@ export class ScheduleService {
       // Calculate scheduled time (air date minus per-show lead time,
       // falling back to the app default). Skip posts whose air time has
       // already passed — we never want to create threads for old episodes.
+      // Exception: if the moderator opted into backfill for this show, let
+      // past-dated posts fall through — their scheduled time has already
+      // passed, so they post immediately. This only affects the initial
+      // backfill batch (the episodes' air dates were already in the past at
+      // discovery); future episodes discovered late still get cancelled.
       const airDate = new Date(post.scheduledAt)
       if (airDate <= new Date()) {
+        const tracked = await this.loadTrackedShow(post.trackedShowId)
+        if (!tracked?.backfillAiredEpisodes) {
+          console.log(
+            `[ScheduleService] CANCELLED (air date in past): id="${post.id}" ` +
+            `airDate="${post.scheduledAt}"`,
+          )
+          await this.postRepo.updateStatus(post.id, 'cancelled')
+          continue
+        }
         console.log(
-          `[ScheduleService] CANCELLED (air date in past): id="${post.id}" ` +
+          `[ScheduleService] BACKFILL (air date in past, backfill enabled): id="${post.id}" ` +
           `airDate="${post.scheduledAt}"`,
         )
-        await this.postRepo.updateStatus(post.id, 'cancelled')
-        continue
       }
 
       const leadTimeMinutes = await this.getLeadTimeForPost(post) ?? DEFAULT_LEAD_TIME_MINUTES
@@ -103,9 +143,31 @@ export class ScheduleService {
       scheduled++
     }
 
-    // Step 3: Execute due posts (if RedditPostService is available)
+    // Step 3: Sync each active show's Discussion Hub post FIRST — create it on
+    // the first tick where episodes exist, then edit it whenever statuses change.
+    // The hub must exist before episodes are posted so their discussion bodies
+    // can link back to it ("Episode Discussion Hub" link). Otherwise the very
+    // first batch of threads is created without the hub link (the hub only
+    // materializes in a later step and post bodies are immutable after creation).
+    if (this.redditPostService) {
+      for (const tracked of trackedShows) {
+        if (tracked.isActive === false) continue
+        await this.syncHubPost(tracked)
+      }
+    }
+
+    // Step 4: Execute due posts (if RedditPostService is available)
     if (this.redditPostService) {
       posted = await this.executeDuePosts()
+    }
+
+    // Step 5: Backfill missing links on already-posted threads. Posts created
+    // before their predecessor posted (or before the hub existed) can't have
+    // their body retroactively amended at creation — repair them by editing
+    // the body to add whatever "Episode Discussion Hub" / "Previous Episode"
+    // links are still missing. Best-effort; capped per tick.
+    if (this.redditPostService) {
+      await this.repairMissingLinks(trackedShows)
     }
 
     return {discovered, scheduled, posted}
@@ -119,9 +181,28 @@ export class ScheduleService {
     for (const post of duePosts) {
       if (posted >= MAX_POSTS_PER_TICK) break
 
+      // Instance identity for cross-process duplicate tracing. In dev, several
+      // server processes (watch + playtest + manual builds) can run the
+      // scheduler at once — each must post each post exactly once.
+      const instance = `pid=${process.pid}`
+
       try {
-        // Mark as posting (in-flight)
-        await this.postRepo.updateStatus(post.id, 'posting')
+        // Claim this post — only ONE instance may win. The claim only proceeds
+        // when the post is still "scheduled" with no redditPostId; a concurrent
+        // instance that already claimed it is skipped, preventing duplicate
+        // Reddit threads.
+        const claimed = await this.postRepo.claimForPosting(post.id)
+        if (!claimed) {
+          console.log(
+            `[ScheduleService] SKIP (already claimed/posted): id="${post.id}" ` +
+            `episodeId="${post.episodeId}" ${instance}`,
+          )
+          continue
+        }
+        console.log(
+          `[ScheduleService] CLAIMED: id="${post.id}" episodeId="${post.episodeId}" ` +
+          `trackedShowId="${post.trackedShowId}" ${instance}`,
+        )
 
         // Load the real episode and show data so the generated thread is
         // complete (season/episode numbers, air date, summary, etc.) instead
@@ -158,15 +239,33 @@ export class ScheduleService {
         }
 
         // Load settings for timezone-aware date formatting in the discussion body
+        const hubUrl = trackedShow?.hubPostId
+          ? `https://reddit.com/comments/${cleanPostId(trackedShow.hubPostId)}`
+          : undefined
+        const previousPostUrl = await this.getPreviousPostUrl(trackedShow, episode)
         const body = this.discussionFormatter.formatDiscussionBody(episode, show, {
           timezone: await this.getSubredditTimezone(post.subreddit),
+          hubUrl,
+          previousPostUrl,
         })
 
         console.log(
           `[ScheduleService] POSTING TO REDDIT: id="${post.id}" ` +
           `title="${title}" subreddit="${post.subreddit}" ` +
-          `episodeId="${post.episodeId}"`,
+          `episodeId="${post.episodeId}" ${instance}`,
         )
+
+        // Belt-and-braces: if another instance finished posting while we were
+        // formatting (it would have persisted redditPostId), don't create a
+        // duplicate thread.
+        const freshCheck = await this.postRepo.getById(post.id)
+        if (freshCheck?.redditPostId) {
+          console.log(
+            `[ScheduleService] SKIP — post already posted by another instance ` +
+            `(redditPostId="${freshCheck.redditPostId}") ${instance}`,
+          )
+          continue
+        }
 
         if (this.redditPostService) {
           const redditPostId = await this.redditPostService.createDiscussionPost(
@@ -176,19 +275,18 @@ export class ScheduleService {
           )
           console.log(
             `[ScheduleService] POSTED SUCCESS: id="${post.id}" ` +
-            `redditPostId="${redditPostId}"`,
+            `redditPostId="${redditPostId}" ${instance}`,
           )
 
           post.redditPostId = redditPostId
           post.postedAt = new Date().toISOString()
 
-          // Per-show post options: sticky post + contest mode. Best-effort —
-          // if they fail the post is still considered posted but we log it.
+          // Per-show post options: contest mode + auto-lock-after-days.
+          // Episode threads are intentionally NOT stickied — the Discussion
+          // Hub is the only sticky post (it links to every episode).
+          // Best-effort — if these fail the post is still considered posted.
           try {
             const tracked = await this.loadTrackedShow(post.trackedShowId)
-            if (tracked?.stickyPost) {
-              await this.redditPostService.setStickyPost(redditPostId)
-            }
             if (post.contestMode) {
               await this.redditPostService.setContestMode(redditPostId)
             }
@@ -228,6 +326,10 @@ export class ScheduleService {
             fresh.redditPostId = redditPostId
             fresh.postedAt = new Date().toISOString()
             fresh.lockAfterDays = post.lockAfterDays ?? fresh.lockAfterDays
+            // Remember what body we wrote so the link-repair pass can detect
+            // posts created before the hub/predecessor existed (missing links)
+            // without re-fetching every post body on every tick.
+            fresh.bodyHash = simpleHash(body)
             await this.postRepo.save(fresh)
           }
 
@@ -246,10 +348,262 @@ export class ScheduleService {
     return posted
   }
 
+  /**
+   * Backfill missing "Episode Discussion Hub" / "Previous Episode" links on
+   * already-posted threads.
+   *
+   * Post bodies are immutable after creation, so a thread posted before its
+   * predecessor posted (or before the hub post existed) can never have its
+   * links at creation. This pass rebuilds the discussion body with the links
+   * that are now available and edits the Reddit post ONLY when a link is
+   * actually missing — manual edits are otherwise left untouched.
+   *
+   * A body hash stored on each post keeps this cheap: posts whose stored hash
+   * matches the rebuilt body are skipped without any Reddit API call. Posts
+   * with a stale/missing hash are verified against their live body first.
+   * Best-effort and capped per tick so a large back-catalog repairs gradually.
+   */
+  private async repairMissingLinks(trackedShows: TrackedShow[]): Promise<void> {
+    if (!this.redditPostService) return
+    const maxRepairsPerTick = 10
+    let repaired = 0
+
+    for (const tracked of trackedShows) {
+      if (tracked.isActive === false) continue
+      try {
+        // Re-read the tracked show so we see the latest hubPostId.
+        const fresh = await this.loadTrackedShow(tracked.id)
+        if (!fresh?.hubPostId) continue // no hub yet — nothing to link back to
+        const hubUrl = `https://reddit.com/comments/${cleanPostId(fresh.hubPostId)}`
+
+        const posts = await this.postRepo.getByTrackedShowId(fresh.id)
+        for (const post of posts) {
+          if (repaired >= maxRepairsPerTick) return
+          if (post.status !== 'posted' || !post.redditPostId) continue
+
+          const episode = await this.episodeRepo.getById(post.episodeId)
+          if (!episode) continue
+
+          const previousPostUrl = await this.getPreviousPostUrl(fresh, episode)
+          const rebuilt = this.discussionFormatter.formatDiscussionBody(episode, fresh.show, {
+            timezone: await this.getSubredditTimezone(fresh.subreddit),
+            hubUrl,
+            previousPostUrl,
+          })
+          const rebuiltHash = simpleHash(rebuilt)
+          if (post.bodyHash === rebuiltHash) continue // already up to date
+
+          // Compare against the LIVE body before editing — only add missing
+          // links, never overwrite a moderator's manual edit.
+          let currentBody = ''
+          try {
+            const content = await this.redditPostService.getPostContent(post.redditPostId)
+            currentBody = content.body ?? ''
+          } catch {
+            // treat as unknown → repair
+          }
+          const missingHub = hubUrl.length > 0 && !currentBody.includes(hubUrl)
+          const missingPrev = !!previousPostUrl && !currentBody.includes(previousPostUrl)
+          if (!missingHub && !missingPrev) {
+            // Links already present (body differs only for other reasons, e.g.
+            // a manual edit) — record the hash so we stop re-checking.
+            const record = await this.postRepo.getById(post.id)
+            if (record) {
+              record.bodyHash = rebuiltHash
+              await this.postRepo.save(record)
+            }
+            continue
+          }
+
+          await this.redditPostService.editPost(post.redditPostId, rebuilt)
+          const record = await this.postRepo.getById(post.id)
+          if (record) {
+            record.bodyHash = rebuiltHash
+            await this.postRepo.save(record)
+          }
+          repaired++
+          console.log(
+            `[Schedule] Link repair: ${post.id} (${post.redditPostId}) ` +
+            `hub=${missingHub ? 'added' : 'ok'} previous=${missingPrev ? 'added' : 'ok'}`,
+          )
+        }
+      } catch (err) {
+        console.error(
+          `[Schedule] Link repair failed for trackedShow=${tracked.id}: ` +
+          (err instanceof Error ? err.message : String(err)),
+        )
+      }
+    }
+
+    if (repaired > 0) console.log(`[Schedule] Link repair complete: ${repaired} post(s) updated`)
+  }
+
+  /**
+   * Create (once) or update (repeatedly) a show's Discussion Hub post.
+   *
+   * The hub is a single Reddit post that lists every episode of the tracked
+   * season with its air date and thread link/status. It's created on the first
+   * tick where episodes exist (stored on the TrackedShow via hubPostId), then
+   * edited in place whenever episode statuses change. A body hash guards
+   * against redundant edits on ticks with no changes.
+   */
+  private async syncHubPost(trackedShow: TrackedShow): Promise<void> {
+    if (!this.redditPostService) return
+
+    // Re-read the tracked show from storage before creating: post creation and
+    // persisting hubPostId are not atomic, so a concurrent/previous tick may
+    // have already created the hub. Using the fresh copy prevents duplicates.
+    try {
+      const raw = await this.storage.get(`tracked:${trackedShow.id}`)
+      if (raw) {
+        const fresh = JSON.parse(raw) as TrackedShow
+        if (fresh.hubPostId) {
+          trackedShow.hubPostId = fresh.hubPostId
+          trackedShow.hubBodyHash = fresh.hubBodyHash
+        }
+      }
+    } catch {
+      // ignore — proceed with the in-memory copy
+    }
+
+    try {
+      const episodes = await this.episodeRepo.getByShowId(trackedShow.show.id)
+      const seasonEps = episodes
+        .filter((ep) => ep.seasonNumber === trackedShow.season)
+        .sort((a, b) => a.episodeNumber - b.episodeNumber)
+      if (seasonEps.length === 0) return
+
+      const posts = await this.postRepo.getByTrackedShowId(trackedShow.id)
+      // Multiple records can exist per episode (legacy duplicate-creation bug) —
+      // the hub must show the most recent record's status, not a stale one.
+      const latestPostByEpisode = indexLatestPosts(posts)
+      const rows: EpisodeWithStatus[] = seasonEps.map((ep) => {
+        const post = latestPostByEpisode.get(ep.id)
+        return {
+          episodeId: ep.id,
+          episodeNumber: ep.episodeNumber,
+          seasonNumber: ep.seasonNumber,
+          title: ep.title,
+          airDate: ep.airDate,
+          airTime: ep.airTime,
+          isAired: ep.isAired,
+          postStatus: (post?.status ?? null) as ScheduledPostStatusForUI | null,
+          redditPostId: post?.redditPostId,
+          scheduledAt: post?.scheduledAt,
+          errorMessage: post?.errorMessage,
+          trackedShowId: trackedShow.id,
+          postId: post?.id,
+        }
+      })
+
+      const body = this.discussionFormatter.formatHubBody(rows, trackedShow.show, {
+        timezone: await this.getSubredditTimezone(trackedShow.subreddit),
+        botUsername: await this.getBotUsername(),
+      })
+      // The show title can occasionally be missing on a freshly-synced tracked
+      // record (e.g. a provider detail response that lacked a title) — fall back
+      // to the show ID so the hub title never becomes "undefined | ...".
+      const rawTitle = trackedShow.show.title?.trim()
+      const rawId = trackedShow.show.id
+      const showTitle = rawTitle || (rawId && !rawId.includes('undefined') ? rawId : 'Show')
+      const title = `${showTitle} | Episode Discussion Hub`
+      const hash = simpleHash(body)
+
+      // No change since the last sync — skip the Reddit call entirely.
+      if (trackedShow.hubPostId && trackedShow.hubBodyHash === hash) return
+
+      const hubPostId = trackedShow.hubPostId
+        ? trackedShow.hubPostId
+        : await this.redditPostService.createDiscussionPost(trackedShow.subreddit, title, body)
+
+      if (trackedShow.hubPostId) {
+        await this.redditPostService.editPost(hubPostId, body)
+        console.log(`[Schedule] Hub updated: "${title}" -> ${hubPostId}`)
+      } else {
+        trackedShow.hubPostId = hubPostId
+        console.log(`[Schedule] Hub created: "${title}" -> ${hubPostId}`)
+      }
+      trackedShow.hubBodyHash = hash
+      await this.saveTrackedShow(trackedShow)
+
+      // The hub is the subreddit's anchor post: ALWAYS sticky (the only one)
+      // and always locked so there are no comments under it — it's a pure
+      // navigation index. Runs on every create/edit (best-effort).
+      await this.ensureHubPinned(hubPostId)
+    } catch (err) {
+      console.error(
+        `[Schedule] Hub sync failed for trackedShow=${trackedShow.id}: ` +
+        (err instanceof Error ? err.message : String(err)),
+      )
+    }
+  }
+
+  /** Best-effort: make the hub post sticky and locked. Never fails the sync. */
+  private async ensureHubPinned(hubPostId: string): Promise<void> {
+    if (!this.redditPostService) return
+    try {
+      await this.redditPostService.setStickyPost(hubPostId)
+    } catch (err) {
+      console.error(`[Schedule] Hub stickying failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    try {
+      await this.redditPostService.lockPost(hubPostId)
+    } catch (err) {
+      console.error(`[Schedule] Hub locking failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  /** The app (bot) account username for the hub footer. Falls back gracefully. */
+  private async getBotUsername(): Promise<string> {
+    try {
+      const name = await reddit.getCurrentUsername()
+      return name || 'EpisodeScheduler'
+    } catch {
+      return 'EpisodeScheduler'
+    }
+  }
+
+  /** Persist a TrackedShow back to storage (used after hub fields change). */
+  private async saveTrackedShow(trackedShow: TrackedShow): Promise<void> {
+    try {
+      await this.storage.set(`tracked:${trackedShow.id}`, JSON.stringify(trackedShow))
+    } catch (err) {
+      console.error(`[Schedule] Failed to persist tracked show ${trackedShow.id}:`, err)
+    }
+  }
+
   /** Resolve the per-show lead time for a post by loading its TrackedShow. */
   private async getLeadTimeForPost(post: ScheduledPost): Promise<number | null> {
     const tracked = await this.loadTrackedShow(post.trackedShowId)
     return tracked?.postLeadTimeMinutes ?? null
+  }
+
+  /**
+   * Build the "Previous Episode" link for a discussion post: look up the
+   * preceding episode of the same season and return its thread URL if it has
+   * already been posted. Returns undefined for episode 1 or when there is no
+   * previous thread yet.
+   */
+  private async getPreviousPostUrl(
+    trackedShow: TrackedShow | null,
+    episode: Episode | null,
+  ): Promise<string | undefined> {
+    if (!trackedShow || !episode || episode.episodeNumber <= 1) return undefined
+    try {
+      const episodes = await this.episodeRepo.getByShowId(episode.showId)
+      const previous = episodes.find(
+        (ep) => ep.seasonNumber === episode.seasonNumber && ep.episodeNumber === episode.episodeNumber - 1,
+      )
+      if (!previous) return undefined
+      const posts = await this.postRepo.getByTrackedShowId(trackedShow.id)
+      const previousPost = indexLatestPosts(posts).get(previous.id)
+      if (previousPost?.redditPostId) {
+        return `https://reddit.com/comments/${cleanPostId(previousPost.redditPostId)}`
+      }
+    } catch {
+      // best-effort — a missing previous link should never fail the post
+    }
+    return undefined
   }
 
   /** Load a TrackedShow from storage by id. */

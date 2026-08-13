@@ -858,6 +858,24 @@
         font-size: 11px;
         color: var(--text-secondary);
       }
+      .cleanup-status {
+        margin-top: 2px;
+        padding: 8px 10px;
+        border-radius: 6px;
+        font-size: 12px;
+        line-height: 1.45;
+        word-break: break-word;
+      }
+      .cleanup-status-ok {
+        background: var(--success-dim);
+        border: 1px solid var(--success);
+        color: var(--success);
+      }
+      .cleanup-status-err {
+        background: var(--live-dim);
+        border: 1px solid var(--danger);
+        color: var(--danger);
+      }
       .shows-flex {
         display: flex;
         flex-direction: column;
@@ -1051,6 +1069,160 @@
           padding-bottom: max(0px, env(safe-area-inset-bottom));
         }
       }
+
+      /* ---------- Edit post dialog ---------- */
+      .edit-post-dialog { max-width: 640px; }
+      .edit-post-title-display {
+        padding: 10px 14px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        color: var(--text);
+        font-size: 14px;
+        line-height: 1.45;
+        word-break: break-word;
+        overflow-wrap: anywhere;
+        opacity: 0.85;
+      }
+      .edit-post-heading {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        min-width: 0;
+        margin-right: 10px;
+      }
+      .edit-post-heading h3 { white-space: nowrap; }
+      .edit-post-subtitle {
+        margin: 0;
+        font-family: var(--font-mono);
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--text-secondary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .edit-post-body-input {
+        min-height: 300px;
+        font-family: var(--font-mono);
+        font-size: 13px;
+        line-height: 1.5;
+        resize: vertical;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      .edit-post-loading {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        padding: 44px 20px;
+        color: var(--text-secondary);
+        font-size: 13.5px;
+      }
+      .edit-post-loading p { margin: 0; }
+      .edit-post-error {
+        margin-top: 12px;
+        padding: 10px 12px;
+        background: var(--live-dim);
+        border: 1px solid var(--danger);
+        border-radius: 6px;
+        color: var(--danger);
+        font-size: 12.5px;
+        line-height: 1.5;
+        word-break: break-word;
+      }
+      .edit-post-preview {
+        margin-top: 10px;
+        padding: 14px 16px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        max-height: 40vh;
+        overflow-y: auto;
+        font-size: 13.5px;
+        line-height: 1.55;
+        word-break: break-word;
+      }
+      .edit-post-preview h1, .edit-post-preview h2, .edit-post-preview h3 {
+        margin: 8px 0 6px;
+        font-weight: 600;
+        color: var(--text);
+      }
+      .edit-post-preview h1 { font-size: 17px; }
+      .edit-post-preview h2 { font-size: 15px; }
+      .edit-post-preview h3 { font-size: 14px; }
+      .edit-post-preview p { margin: 6px 0; }
+      .edit-post-preview-gap { height: 8px; }
+      .edit-post-preview ul { margin: 6px 0; padding-left: 20px; }
+      .edit-post-preview li { margin: 2px 0; }
+      .edit-post-preview blockquote {
+        margin: 6px 0;
+        padding: 4px 12px;
+        border-left: 3px solid var(--border-strong);
+        color: var(--text-secondary);
+      }
+      .edit-post-preview hr { border: none; border-top: 1px solid var(--border-strong); margin: 10px 0; }
+      .edit-post-preview a { color: var(--primary); }
+      .edit-post-preview code {
+        background: var(--primary-dim);
+        color: var(--primary);
+        padding: 1px 4px;
+        border-radius: 3px;
+        font-family: var(--font-mono);
+        font-size: 12px;
+      }
+      .edit-post-preview strong { font-weight: 700; }
+
+      /* Discussion hub table (rendered in the preview) */
+      .edit-post-preview table {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 6px 0;
+        font-size: 12.5px;
+      }
+      .edit-post-preview th, .edit-post-preview td {
+        border: 1px solid var(--border);
+        padding: 5px 8px;
+        text-align: left;
+        word-break: break-word;
+      }
+      .edit-post-preview th { background: var(--bg-elevated); font-weight: 600; }
+
+      /* Template page tabs (Episode / Hub) */
+      .template-tabs {
+        display: flex;
+        gap: 8px;
+        margin-bottom: 18px;
+        border-bottom: 1px solid var(--border);
+        padding-bottom: 10px;
+      }
+      .template-tab {
+        padding: 8px 16px;
+        border: 1px solid var(--border);
+        background: var(--card-bg);
+        color: var(--text-secondary);
+        border-radius: var(--radius-sm);
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        font-family: var(--font-body);
+        transition: background 0.15s, color 0.15s, border-color 0.15s;
+      }
+      .template-tab.active {
+        background: var(--primary-dim);
+        color: var(--primary);
+        border-color: var(--primary);
+      }
+
+      @media (max-width: 640px) {
+        .edit-post-overlay { padding: 10px; align-items: flex-end; }
+        .edit-post-dialog { max-height: 94dvh; }
+        .edit-post-body-input { min-height: 38vh; }
+        .edit-post-preview { max-height: 34vh; }
+      }
     .landing-spinner{width:36px;height:36px;border:3px solid var(--border);border-top-color:var(--primary);border-radius:50%;animation:spin 0.7s linear infinite;margin:0 auto}@keyframes spin{to{transform:rotate(360deg)}}</style>
   </head>
   <body><div id="landing-page" style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100dvh;overflow-y:auto;padding:32px 24px;text-align:center;background:radial-gradient(circle at 50% 20%,rgba(53,201,224,0.08),transparent 60%),var(--bg);">
@@ -1090,11 +1262,6 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             General Settings
           </button>
-          <!-- TEMPORARY — Dev-only cleanup. Remove when deleting DevCleanupAction.ts. -->
-          <button class="sidebar-item sidebar-item-danger" data-page="cleanup" style="color:var(--danger);border-left-color:var(--danger);">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
-            Delete Test Posts
-          </button>
         </nav>
       </aside>
       <main class="content">
@@ -1104,8 +1271,6 @@
         <div class="page" id="page-countdown"></div>
         <div class="page" id="page-templates"></div>
         <div class="page" id="page-settings"></div>
-        <!-- TEMPORARY — Dev-only cleanup page. Remove when deleting DevCleanupAction.ts. -->
-        <div class="page" id="page-cleanup"></div>
         <div class="page" id="page-shows"></div>
       </main>
     </div>

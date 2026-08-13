@@ -26,10 +26,12 @@ function extractExternalIdFromShowId(showId: string): string {
 }
 
 export class SyncWorker {
+  private storage: StorageService
   private showRepo: ShowRepository
   private episodeRepo: EpisodeRepository
 
   constructor(storage: StorageService) {
+    this.storage = storage
     this.showRepo = new ShowRepository(storage)
     this.episodeRepo = new EpisodeRepository(storage)
   }
@@ -41,6 +43,14 @@ export class SyncWorker {
     // Prefer explicit externalId; fall back to parsing the internal ID for
     // backward compatibility with shows saved before the field was added.
     const externalId = show.externalId ?? extractExternalIdFromShowId(show.id)
+
+    // Guard: a corrupted show id (e.g. "simkl-undefined") yields an externalId
+    // of "undefined" which SIMKL answers with a garbage 200 — skip entirely so
+    // the corrupted state can never be refreshed further.
+    if (!externalId || externalId === 'undefined' || externalId === 'null') {
+      console.warn(`[Sync] Invalid externalId "${externalId}" for tracked show "${trackedShow.show.title}" (${trackedShow.id}) — skipping sync`)
+      return
+    }
 
     // Only call the provider that sourced this show — avoid 404s from
     // running TVMaze IDs against AnimeSchedule APIs and vice versa.
@@ -56,10 +66,25 @@ export class SyncWorker {
           if (!freshShow.externalId) {
             freshShow.externalId = externalId
           }
-          freshShow.createdAt = trackedShow.show.createdAt
-          freshShow.updatedAt = new Date()
-          await this.showRepo.save(freshShow)
-          trackedShow.show = freshShow
+          // Guard: never replace a valid tracked show with a corrupted one
+          // (e.g. id "simkl-undefined" / missing title). A bad freshShow must
+          // not clobber the good show object the user tracked.
+          const idOk = freshShow.id && !freshShow.id.endsWith('undefined')
+          if (!idOk || !freshShow.title) {
+            console.warn(
+              `[Sync] getShow(${externalId}) returned an invalid show ` +
+              `(id="${freshShow.id}", title="${freshShow.title}") — keeping existing tracked show data`,
+            )
+          } else {
+            freshShow.createdAt = trackedShow.show.createdAt
+            freshShow.updatedAt = new Date()
+            await this.showRepo.save(freshShow)
+            // Persist the enriched show back into the tracked show too, so the
+            // posting flow (which reads trackedShow.show) picks up metadata the
+            // search result didn't have (e.g. SIMKL studios/producers).
+            trackedShow.show = freshShow
+            await this.storage.set(`tracked:${trackedShow.id}`, JSON.stringify(trackedShow))
+          }
         }
 
         // Refresh episodes — upsert instead of delete+save so existing

@@ -3,7 +3,7 @@
  * Supports variables like {title}, {season}, {episode}, {year}, {network}.
  *
  * Variables:
- *   {title}   — Show title (e.g., "Swallowed Star")
+ *   {title}   — Show title (e.g., "Dark Matter")
  *   {season}  — Season number (e.g., "1")
  *   {episode} — Episode number (e.g., "193")
  *   {year}    — Show year (e.g., "2020")
@@ -28,10 +28,13 @@ export class TitleFormatter {
    *   {year}         — Show year (e.g., "2024")
    *   {network}      — Network name (e.g., "FX")
    */
-  formatTitle(template: string, episode: Pick<Episode, 'seasonNumber' | 'episodeNumber' | 'title'>, show: Pick<Show, 'title' | 'year' | 'network'>): string {
+  formatTitle(template: string, episode: Pick<Episode, 'seasonNumber' | 'episodeNumber' | 'title'>, show: Pick<Show, 'id' | 'title' | 'year' | 'network'>): string {
     const quotedTitle = episode.title ? ` "${episode.title}"` : ''
+    // If the show title is missing (corrupted tracked-show record), fall back
+    // to the show id so {title} never renders as a literal placeholder.
+    const showTitle = (show.title ?? '').trim() || (show.id ?? 'Show')
     const vars: Record<string, string> = {
-      title: show.title,
+      title: showTitle,
       season: String(episode.seasonNumber),
       episode: String(episode.episodeNumber),
       episodeTitle: quotedTitle,
@@ -48,7 +51,7 @@ export class TitleFormatter {
   /**
    * Convenience: format with the default template (no template string needed).
    */
-  formatDefaultTitle(episode: Pick<Episode, 'seasonNumber' | 'episodeNumber' | 'title'>, show: Pick<Show, 'title' | 'year' | 'network'>): string {
+  formatDefaultTitle(episode: Pick<Episode, 'seasonNumber' | 'episodeNumber' | 'title'>, show: Pick<Show, 'id' | 'title' | 'year' | 'network'>): string {
     return this.formatTitle(this.defaultTemplate, episode, show)
   }
 }
