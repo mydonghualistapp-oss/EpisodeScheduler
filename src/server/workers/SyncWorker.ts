@@ -13,7 +13,10 @@ import {providerRegistry} from '../providers/ProviderRegistry.ts'
 import {EpisodeRepository} from '../repositories/EpisodeRepository.ts'
 import {ShowRepository} from '../repositories/ShowRepository.ts'
 import type {StorageService} from '../services/storage/StorageService.ts'
-import {enrichEpisodesAirTimeFromAnimeSchedule} from '../utils/airTimeEnrichment.ts'
+import {
+  AIR_TIME_ENRICHMENT_VERSION,
+  enrichEpisodesAirTimeFromAnimeSchedule,
+} from '../utils/airTimeEnrichment.ts'
 import {enrichShowLinksFromAniList} from '../utils/anilistLinkEnrichment.ts'
 
 /**
@@ -143,7 +146,13 @@ export class SyncWorker {
             for (const ep of episodes) {
               if (ep.airTime) continue
               const prev = storedById.get(ep.externalId)
-              if (prev?.airTime) {
+              // Only carry forward values produced by the current enrichment
+              // logic — stale entries (older or missing version) are left for
+              // re-enrichment instead of reusing their buggy airDateTimeUtc.
+              if (
+                prev?.airTime &&
+                prev.airTimeVersion === AIR_TIME_ENRICHMENT_VERSION
+              ) {
                 ep.airTime = prev.airTime
                 ep.airDateTimeUtc = prev.airDateTimeUtc
               }

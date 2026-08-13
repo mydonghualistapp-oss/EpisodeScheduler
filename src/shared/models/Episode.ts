@@ -30,6 +30,11 @@ export interface Episode {
    * Prefer this over airDate+airTime for scheduling comparisons. */
   airDateTimeUtc?: string
 
+  /** Version of the cross-provider air-time enrichment that produced
+   * airTime/airDateTimeUtc. Stale entries (older or missing version) are
+   * re-enriched on the next sync after the enrichment logic changes. */
+  airTimeVersion?: number
+
   /** A brief summary or synopsis of the episode. */
   summary?: string
 

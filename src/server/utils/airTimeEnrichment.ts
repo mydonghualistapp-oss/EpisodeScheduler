@@ -15,6 +15,11 @@ import type {Episode} from '../../shared/models/Episode.ts'
 import type {TrackedShow} from '../../shared/models/TrackedShow.ts'
 import {providerRegistry} from '../providers/ProviderRegistry.ts'
 
+/** Bump when the enrichment's instant computation changes. Stored episodes
+ * with an older (or missing) airTimeVersion are re-enriched on the next sync
+ * instead of carrying forward their stale air time. */
+export const AIR_TIME_ENRICHMENT_VERSION = 1
+
 /** Extract the bare provider ID from the internal show ID (backward compat). */
 function extractExternalIdFromShowId(showId: string): string {
   const idx = showId.indexOf('-')
@@ -49,19 +54,24 @@ export async function enrichEpisodesAirTimeFromAnimeSchedule(
     if (!slot?.airTime) return
 
     let changed = 0
+    // The AnimeSchedule slot is the authoritative broadcast instant: its
+    // airDate/airTime are the UTC components of the real air time. SIMKL's
+    // donghua placeholder dates are typically the day AFTER the real broadcast
+    // (e.g. "2026-08-20T00:00:00+09:00" for an Aug 19 airing), so building the
+    // instant from the episode's own date would shift everything by a day.
+    // Base it on the slot instead, assuming the same weekly cadence
+    // AnimeSchedule itself uses (+7 days / +1 episode) when projecting ahead.
+    const slotMs = new Date(`${slot.airDate}T${slot.airTime}:00Z`).getTime()
+    const WEEK_MS = 7 * 86_400_000
     for (const ep of episodes) {
       if (ep.airTime) continue
       ep.airTime = slot.airTime
-      // Recompute a precise UTC instant from the episode's own date + slot.
-      const day = ep.airDate?.slice(0, 10)
-      if (day && /^\d{4}-\d{2}-\d{2}$/.test(day)) {
-        try {
-          const utc = new Date(`${day}T${slot.airTime}:00Z`)
-          if (!Number.isNaN(utc.getTime()))
-            ep.airDateTimeUtc = utc.toISOString()
-        } catch {
-          // keep whatever we had
-        }
+      if (!Number.isNaN(slotMs)) {
+        const weekOffset = (ep.episodeNumber ?? 1) - (slot.episodeNumber ?? 1)
+        ep.airDateTimeUtc = new Date(
+          slotMs + weekOffset * WEEK_MS,
+        ).toISOString()
+        ep.airTimeVersion = AIR_TIME_ENRICHMENT_VERSION
       }
       changed++
     }
