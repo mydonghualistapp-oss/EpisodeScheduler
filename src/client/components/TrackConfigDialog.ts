@@ -9,6 +9,7 @@
  * Only after the moderator clicks Save is the show actually tracked.
  */
 import type {SearchShowsResult, UpcomingEpisodePreview, ScheduleOverride} from '../../shared/api.ts'
+import {detectSeasonFromTitle} from '../../shared/utils/seasonDetection.ts'
 
 export interface TrackConfig {
   subreddit: string
@@ -18,6 +19,8 @@ export interface TrackConfig {
   contestMode: boolean
   lockAfterDays: number | null
   backfillAiredEpisodes: boolean
+  /** Optional season number shown in post titles (franchise season override). */
+  titleSeason?: number | null
   scheduleOverride?: ScheduleOverride
 }
 
@@ -45,6 +48,7 @@ export class TrackConfigDialog {
   private overlay: HTMLElement | null = null
   private show: SearchShowsResult
   private season: number
+  private titleSeason: number | null
   private onConfirm: (config: TrackConfig) => void
   private onCancel: () => void
   private subreddit: string | undefined
@@ -63,6 +67,9 @@ export class TrackConfigDialog {
   ) {
     this.show = show
     this.season = season
+    // Prefer an explicit override (Edit Settings), otherwise auto-detect the
+    // franchise season from the title (e.g. "Slay The Gods 2" → 2).
+    this.titleSeason = initial?.titleSeason ?? detectSeasonFromTitle(this.show.title) ?? null
     this.onConfirm = onConfirm
     this.onCancel = onCancel
     this.subreddit = subreddit ?? undefined
@@ -127,11 +134,15 @@ export class TrackConfigDialog {
       return
     }
     const previewEl = this.overlay.querySelector('#track-title-preview') as HTMLElement | null
+    const seasonInput = this.overlay.querySelector('#track-title-season') as HTMLInputElement | null
     const epNum = this.episode?.episodeNumber ?? 1
     const updatePreview = (): void => {
-      if (previewEl) previewEl.textContent = this.formatTitle(titleInput.value, epNum)
+      const raw = seasonInput?.value.trim()
+      const override = raw ? Math.max(1, Number(raw)) : null
+      if (previewEl) previewEl.textContent = this.formatTitle(titleInput.value, epNum, override)
     }
     titleInput.addEventListener('input', updatePreview)
+    seasonInput?.addEventListener('input', updatePreview)
 
     // Override toggle
     const overrideCheck = this.overlay.querySelector('#track-override') as HTMLInputElement | null
@@ -166,6 +177,9 @@ export class TrackConfigDialog {
       const leadSelect = this.overlay!.querySelector('#track-lead-time') as HTMLSelectElement
       const postLeadTimeMinutes = Number(leadSelect.value) || 30
 
+      const titleSeasonRaw = (this.overlay!.querySelector('#track-title-season') as HTMLInputElement).value.trim()
+      const titleSeason = titleSeasonRaw ? Math.max(1, Number(titleSeasonRaw)) : null
+
       // Schedule override
       let scheduleOverride: ScheduleOverride | undefined
       if (overrideCheck?.checked) {
@@ -184,6 +198,7 @@ export class TrackConfigDialog {
         contestMode: (this.overlay!.querySelector('#track-contest') as HTMLInputElement).checked,
         lockAfterDays,
         backfillAiredEpisodes: (this.overlay!.querySelector('#track-backfill') as HTMLInputElement).checked,
+        titleSeason,
         scheduleOverride,
       }
       console.log('[TrackDialog] Save clicked, config:', JSON.stringify(config, null, 2))
@@ -203,7 +218,8 @@ export class TrackConfigDialog {
   }
 
   private renderDialogHtml(defaultSubreddit: string, isEdit = false): string {
-    const seasonLabel = this.season > 1 ? `&mdash; Season ${this.season}` : ''
+    const displaySeason = this.titleSeason ?? this.season
+    const seasonLabel = displaySeason > 1 ? `&mdash; Season ${displaySeason}` : ''
     const leadOptionsHtml = LEAD_TIME_OPTIONS
       .map((opt) => `<option value="${opt.value}"${opt.value === 30 ? ' selected' : ''}>${opt.label}</option>`)
       .join('')
@@ -253,6 +269,11 @@ export class TrackConfigDialog {
               <label for="track-title-template" class="track-dialog-label">Post title template</label>
               <input type="text" id="track-title-template" class="form-input" value="${this.escapeHtml(DEFAULT_TEMPLATE)}" />
               <span class="track-dialog-hint">Variables: <code>{title}</code> <code>{season}</code> <code>{episode}</code> <code>{episodeTitle}</code> <code>{year}</code> <code>{network}</code></span>
+              <div class="form-group" style="margin-top:8px;">
+                <label for="track-title-season" class="track-dialog-label">Season number shown in titles (optional)</label>
+                <input type="number" id="track-title-season" class="form-input" value="${this.titleSeason ?? ''}" min="1" max="99" placeholder="default = real season" />
+                <span class="track-dialog-hint">For sequel shows whose internal season is 1 but the franchise season is higher (e.g. set <code>2</code> so "Slay The Gods 2" renders <code>S2E&hellip;</code>).</span>
+              </div>
               <div class="track-dialog-preview">
                 <span class="track-dialog-preview-label">Preview:</span>
                 <span id="track-title-preview">${this.escapeHtml(this.formatTitle(DEFAULT_TEMPLATE, this.episode?.episodeNumber ?? 1))}</span>
@@ -315,11 +336,11 @@ export class TrackConfigDialog {
     this.onCancel()
   }
 
-  private formatTitle(template: string, episode: number): string {
+  private formatTitle(template: string, episode: number, seasonOverride?: number | null): string {
     const epTitle = this.episode?.title && this.episode.title !== 'TBA' ? ` "${this.episode.title}"` : ''
     const vars: Record<string, string> = {
       title: this.show.title,
-      season: String(this.season),
+      season: String(seasonOverride ?? this.titleSeason ?? this.season),
       episode: String(episode),
       episodeTitle: epTitle,
       year: this.show.year > 0 ? String(this.show.year) : '',

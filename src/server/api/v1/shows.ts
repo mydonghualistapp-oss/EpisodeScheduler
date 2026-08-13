@@ -36,6 +36,7 @@ import {reddit} from '@devvit/web/server'
 import {ImageUploadService} from '../../services/ImageUploadService.ts'
 import {SIMKLProvider} from '../../providers/simkl/SIMKLProvider.ts'
 import {AniListProvider} from '../../providers/anilist/AniListProvider.ts'
+import {detectSeasonFromTitle} from '../../../shared/utils/seasonDetection.ts'
 import {settings} from '@devvit/web/server'
 
 // Provider registration is async because Devvit Global Secrets
@@ -401,6 +402,12 @@ export async function handleTrackShow(
       },
       subreddit: body.subreddit,
       season: body.season,
+      // Auto-detect the franchise season from the title when the client didn't
+      // explicitly provide one (e.g. "Slay The Gods 2" → 2). null = no override.
+      titleSeason:
+        body.titleSeason === undefined
+          ? detectSeasonFromTitle(body.show.title)
+          : (body.titleSeason ?? undefined),
       isActive: true,
       postLeadTimeMinutes: body.postLeadTimeMinutes ?? 60,
       titleTemplate: body.titleTemplate,
@@ -615,6 +622,7 @@ export async function handleGetShowSettings(
           source: t.show.source,
         },
         season: t.season,
+        titleSeason: t.titleSeason ?? null,
         titleTemplate: t.titleTemplate ?? '',
         postLeadTimeMinutes: t.postLeadTimeMinutes,
         stickyPost: t.stickyPost,
@@ -644,6 +652,7 @@ export async function handleUpdateShowSettings(
       contestMode?: boolean
       lockAfterDays?: number | null
       backfillAiredEpisodes?: boolean
+      titleSeason?: number | null
     }>(reqMsg)
     if (!body.trackedId) {
       writeJson(400, {error: 'Missing trackedId', status: 400}, rspMsg)
@@ -661,6 +670,8 @@ export async function handleUpdateShowSettings(
     if (body.contestMode !== undefined) t.contestMode = body.contestMode
     if (body.lockAfterDays !== undefined) t.lockAfterDays = body.lockAfterDays
     if (body.backfillAiredEpisodes !== undefined) t.backfillAiredEpisodes = body.backfillAiredEpisodes
+    // null clears the override (revert to the episode's real season).
+    if (body.titleSeason !== undefined) t.titleSeason = body.titleSeason ?? undefined
     t.updatedAt = new Date()
     await storage.hset(`tracked:${body.trackedId}`, body.trackedId, JSON.stringify(t))
     writeJson(200, {success: true as const}, rspMsg)

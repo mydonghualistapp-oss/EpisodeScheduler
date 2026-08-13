@@ -151,7 +151,7 @@ export class EpisodeWorker {
           }
 
           // No active post — create one.
-          const title = this.titleFormatter.formatTitle(titleTemplate, saved, show)
+          const title = this.titleFormatter.formatTitle(titleTemplate, saved, show, trackedShow.titleSeason)
 
           // Prefer the precomputed UTC timestamp (from TVMaze's timezone-
           // aware mapping) so downstream scheduling and comparison logic

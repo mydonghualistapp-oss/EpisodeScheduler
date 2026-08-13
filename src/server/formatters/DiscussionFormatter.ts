@@ -29,7 +29,13 @@ export class DiscussionFormatter {
   formatDiscussionBody(
     episode: Episode,
     show: Show,
-    opts?: {previousPostUrl?: string; hubUrl?: string; timezone?: string},
+    opts?: {
+      previousPostUrl?: string
+      hubUrl?: string
+      timezone?: string
+      /** Franchise season override for the heading (e.g. "Season 2, Episode 2"). */
+      seasonOverride?: number
+    },
   ): string {
     const sections: string[] = []
     // The subreddit's configured timezone is the fallback; the show's own
@@ -39,7 +45,9 @@ export class DiscussionFormatter {
     const displayTimeZone = show.timezone ?? timeZone
 
     // Heading
-    const headingParts = [`Season ${episode.seasonNumber}, Episode ${episode.episodeNumber}`]
+    const headingParts = [
+      `Season ${opts?.seasonOverride ?? episode.seasonNumber}, Episode ${episode.episodeNumber}`,
+    ]
     if (episode.title) headingParts.push(`: ${episode.title}`)
     sections.push(`# ${headingParts.join('')}`, '')
 

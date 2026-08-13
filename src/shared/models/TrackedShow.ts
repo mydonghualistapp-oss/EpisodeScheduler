@@ -20,6 +20,14 @@ export interface TrackedShow {
   /** The specific season number being tracked (e.g., 2 for Season 2). */
   season: number
 
+  /**
+   * Optional season number shown in POST TITLES, overriding `season`/the
+   * episode's real season. Useful for sequel entries whose internal season is
+   * 1 but whose franchise season is higher (e.g. "Slay The Gods 2" should
+   * render S2E… not S1E…). Discovery/filtering still uses `season`.
+   */
+  titleSeason?: number
+
   /** The last episode number that was processed within the tracked season. */
   lastProcessedEpisode?: number
 

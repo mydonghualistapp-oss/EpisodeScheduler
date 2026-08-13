@@ -41,6 +41,8 @@ export type TrackShowReq = {
   show: SearchShowsResult
   subreddit: string
   season: number
+  /** Optional season number shown in post titles (franchise season override). */
+  titleSeason?: number | null
   postLeadTimeMinutes?: number
   titleTemplate?: string
   stickyPost?: boolean

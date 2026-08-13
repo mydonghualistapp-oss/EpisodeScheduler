@@ -89,6 +89,7 @@ export class ApiClient {
       contestMode: boolean
       lockAfterDays: number | null
       backfillAiredEpisodes: boolean
+      titleSeason: number | null
     }>,
   ): Promise<string> {
     const rsp = await this.request<
@@ -317,6 +318,7 @@ export class ApiClient {
       source?: string
     }
     season: number
+    titleSeason: number | null
     titleTemplate: string
     postLeadTimeMinutes: number
     stickyPost: boolean
@@ -345,6 +347,7 @@ export class ApiClient {
       contestMode: boolean
       lockAfterDays: number | null
       backfillAiredEpisodes: boolean
+      titleSeason?: number | null
     },
   ): Promise<boolean> {
     try {

@@ -21,6 +21,7 @@ import {RedditPostService} from '../reddit/RedditPostService.ts'
 import {SettingsService} from '../SettingsService.ts'
 import {providerRegistry} from '../../providers/ProviderRegistry.ts'
 import {enrichShowLinksFromAniList} from '../../utils/anilistLinkEnrichment.ts'
+import {detectSeasonFromTitle} from '../../../shared/utils/seasonDetection.ts'
 
 const DEFAULT_LEAD_TIME_MINUTES = 60
 const MAX_POSTS_PER_TICK = 5
@@ -232,6 +233,7 @@ export class ScheduleService {
               trackedShow.titleTemplate ?? this.titleFormatter.defaultTemplate,
               episode,
               show ?? trackedShow.show,
+              trackedShow.titleSeason,
             )
           : post.title
 
@@ -263,6 +265,7 @@ export class ScheduleService {
           timezone: await this.getSubredditTimezone(post.subreddit),
           hubUrl,
           previousPostUrl,
+          seasonOverride: trackedShow?.titleSeason,
         })
 
         console.log(
@@ -384,6 +387,19 @@ export class ScheduleService {
    */
   private async ensureShowSummary(trackedShow: TrackedShow): Promise<void> {
     const show = trackedShow.show
+
+    // Franchise-season auto-heal: shows tracked before the override existed
+    // (or from a provider without season data) get it inferred from the title.
+    // Pure computation — no network, no throttle needed.
+    if (!trackedShow.titleSeason) {
+      const detected = detectSeasonFromTitle(show.title)
+      if (detected) {
+        trackedShow.titleSeason = detected
+        await this.storage.set(`tracked:${trackedShow.id}`, JSON.stringify(trackedShow))
+        console.log(`[Schedule] Auto-set titleSeason=${detected} for "${show.title}"`)
+      }
+    }
+
     const needsSummary = !show.summary?.trim()
     const needsTimezone = !show.timezone
     const needsLinks =
@@ -532,6 +548,7 @@ export class ScheduleService {
             timezone: await this.getSubredditTimezone(fresh.subreddit),
             hubUrl,
             previousPostUrl,
+            seasonOverride: fresh.titleSeason,
           })
           const rebuiltHash = simpleHash(rebuilt)
           if (post.bodyHash === rebuiltHash) continue // already up to date
@@ -562,7 +579,11 @@ export class ScheduleService {
           const airLine = (body: string): string => (body.match(/\*\*Airdate:\*\*[^\n]*/) ?? [])[0] ?? ''
           const rebuiltAir = airLine(rebuilt)
           const airLineDiffers = rebuiltAir !== airLine(currentBody) && rebuiltAir.includes(' at ')
-          if (!missingHub && !missingPrev && !missingSynopsis && !missingWatch && !airLineDiffers) {
+          // Posts created before a franchise-season override was set keep a
+          // stale "Season 1, Episode N" heading — fix it to match the title.
+          const headingLine = (body: string): string => (body.match(/^# Season \d+, Episode \d+[^\n]*/) ?? [])[0] ?? ''
+          const headingDiffers = headingLine(rebuilt) !== headingLine(currentBody)
+          if (!missingHub && !missingPrev && !missingSynopsis && !missingWatch && !airLineDiffers && !headingDiffers) {
             // Links already present (body differs only for other reasons, e.g.
             // a manual edit) — record the hash so we stop re-checking.
             const record = await this.postRepo.getById(post.id)
@@ -591,7 +612,8 @@ export class ScheduleService {
             `hub=${missingHub ? 'added' : 'ok'} previous=${missingPrev ? 'added' : 'ok'} ` +
             `synopsis=${missingSynopsis ? 'added' : 'ok'} ` +
             `watch=${missingWatch ? 'added' : 'ok'} ` +
-            `airTime=${airLineDiffers ? 'fixed' : 'ok'}`,
+            `airTime=${airLineDiffers ? 'fixed' : 'ok'} ` +
+            `heading=${headingDiffers ? 'fixed' : 'ok'}`,
           )
         }
       } catch (err) {

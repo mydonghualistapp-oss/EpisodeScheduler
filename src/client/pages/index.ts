@@ -10,6 +10,7 @@ import {useApiClient} from '../hooks/useApiClient.ts'
 import type {ApiClient} from '../services/apiClient.ts'
 import {Icons} from '../components/Icons.ts'
 import {navigateToRedditPost, navigateToUrl} from '../utils/navigation.ts'
+import {detectSeasonFromTitle} from '../../shared/utils/seasonDetection.ts'
 import {openEpisodeActionsSheet} from '../components/EpisodeActionsSheet.ts'
 import {EditPostDialog, renderRedditMarkdown} from '../components/EditPostDialog.ts'
 import {TrackConfigDialog} from '../components/TrackConfigDialog.ts'
@@ -160,6 +161,7 @@ export class ShowDetailPage {
             contestMode: config.contestMode,
             lockAfterDays: config.lockAfterDays,
             backfillAiredEpisodes: config.backfillAiredEpisodes,
+            titleSeason: config.titleSeason ?? null,
           })
           if (ok) {
             document.dispatchEvent(new CustomEvent('dashboard-refresh'))
@@ -176,6 +178,7 @@ export class ShowDetailPage {
           contestMode: settings.contestMode,
           lockAfterDays: settings.lockAfterDays,
           backfillAiredEpisodes: settings.backfillAiredEpisodes,
+          titleSeason: settings.titleSeason,
         },
       )
       dialog.open()
@@ -257,7 +260,13 @@ export class ShowDetailPage {
     if (this.actionsEl) this.actionsEl.style.display = 'flex'
     if (!this.gridEl) return
     this.gridEl.innerHTML = '<div class="episode-grid-loading">Loading episodes...</div>'
-    try { const episodes = await this.apiClient.getTrackedEpisodes(trackedId); this.renderGrid(episodes, title) }
+    try {
+      const [episodes, settings] = await Promise.all([
+        this.apiClient.getTrackedEpisodes(trackedId),
+        this.apiClient.getTrackedShowSettings(trackedId),
+      ])
+      this.renderGrid(episodes, title, settings?.titleSeason ?? undefined)
+    }
     catch (err) { this.gridEl.innerHTML = `<div class="search-error">Failed to load: ${err instanceof Error ? err.message : ''}</div>` }
   }
 
@@ -267,8 +276,11 @@ export class ShowDetailPage {
     catch { return iso }
   }
 
-  private renderGrid(episodes: any[], title: string): void {
-    if (episodes.length > 0 && this.subtitleEl) this.subtitleEl.textContent = `Season ${episodes[0].seasonNumber}`
+  private renderGrid(episodes: any[], title: string, titleSeason?: number): void {
+    if (episodes.length > 0 && this.subtitleEl) {
+      const displaySeason = titleSeason ?? detectSeasonFromTitle(title) ?? episodes[0].seasonNumber
+      this.subtitleEl.textContent = `Season ${displaySeason}`
+    }
     if (!this.gridEl) return
     const STATUS_ICONS: Record<string, string> = {
       pending: Icons.statusPending, scheduled: Icons.statusScheduled, posting: Icons.statusPending, posted: Icons.statusPosted,

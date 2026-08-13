@@ -27,15 +27,23 @@ export class TitleFormatter {
    *   {episodeTitle} — Episode title quoted (e.g., "Broken to the Fist")
    *   {year}         — Show year (e.g., "2024")
    *   {network}      — Network name (e.g., "FX")
+   *
+   * @param seasonOverride Optional season number to render for {season}
+   *   instead of the episode's real season (per-show franchise season override).
    */
-  formatTitle(template: string, episode: Pick<Episode, 'seasonNumber' | 'episodeNumber' | 'title'>, show: Pick<Show, 'id' | 'title' | 'year' | 'network'>): string {
+  formatTitle(
+    template: string,
+    episode: Pick<Episode, 'seasonNumber' | 'episodeNumber' | 'title'>,
+    show: Pick<Show, 'id' | 'title' | 'year' | 'network'>,
+    seasonOverride?: number,
+  ): string {
     const quotedTitle = episode.title ? ` "${episode.title}"` : ''
     // If the show title is missing (corrupted tracked-show record), fall back
     // to the show id so {title} never renders as a literal placeholder.
     const showTitle = (show.title ?? '').trim() || (show.id ?? 'Show')
     const vars: Record<string, string> = {
       title: showTitle,
-      season: String(episode.seasonNumber),
+      season: String(seasonOverride ?? episode.seasonNumber),
       episode: String(episode.episodeNumber),
       episodeTitle: quotedTitle,
       year: show.year > 0 ? String(show.year) : '',
@@ -51,7 +59,11 @@ export class TitleFormatter {
   /**
    * Convenience: format with the default template (no template string needed).
    */
-  formatDefaultTitle(episode: Pick<Episode, 'seasonNumber' | 'episodeNumber' | 'title'>, show: Pick<Show, 'id' | 'title' | 'year' | 'network'>): string {
-    return this.formatTitle(this.defaultTemplate, episode, show)
+  formatDefaultTitle(
+    episode: Pick<Episode, 'seasonNumber' | 'episodeNumber' | 'title'>,
+    show: Pick<Show, 'id' | 'title' | 'year' | 'network'>,
+    seasonOverride?: number,
+  ): string {
+    return this.formatTitle(this.defaultTemplate, episode, show, seasonOverride)
   }
 }
