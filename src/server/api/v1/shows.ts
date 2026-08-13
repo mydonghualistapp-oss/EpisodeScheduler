@@ -171,11 +171,19 @@ export async function handleGetUpcomingEpisode(
   }
 
   try {
-    const externalId = showId.replace(
-      /^(tvmaze|animeschedule|simkl|anilist)-/,
-      '',
-    )
-    for (const provider of providerRegistry.getAllProviders()) {
+    const sourceMatch = showId.match(/^(tvmaze|animeschedule|simkl|anilist)-/)
+    const externalId = sourceMatch
+      ? showId.slice(sourceMatch[0].length)
+      : showId
+    // Only query the provider that sourced this show — avoids 404s from
+    // running SIMKL/AnimeSchedule IDs against TVMaze and vice versa.
+    const sourceProvider = sourceMatch
+      ? providerRegistry.getProvider(sourceMatch[1]!)
+      : null
+    const providers = sourceProvider
+      ? [sourceProvider]
+      : providerRegistry.getAllProviders()
+    for (const provider of providers) {
       try {
         const episodes = await provider.getEpisodes(externalId)
         if (episodes.length === 0) continue
@@ -684,7 +692,7 @@ export async function handleGetShowSettings(
       writeJson(400, {error: 'Missing trackedId', status: 400}, rspMsg)
       return
     }
-    const raw = await storage.hget(`tracked:${trackedId}`, trackedId)
+    const raw = await storage.get(`tracked:${trackedId}`)
     if (!raw) {
       writeJson(404, {error: 'Tracked show not found', status: 404}, rspMsg)
       return
