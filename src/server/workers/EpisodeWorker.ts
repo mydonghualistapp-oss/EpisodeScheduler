@@ -20,6 +20,7 @@ import {EpisodeRepository} from '../repositories/EpisodeRepository.ts'
 import {PostRepository} from '../repositories/PostRepository.ts'
 import {TitleFormatter} from '../formatters/TitleFormatter.ts'
 import {StorageService} from '../services/storage/StorageService.ts'
+import {enrichEpisodesAirTimeFromAnimeSchedule} from '../utils/airTimeEnrichment.ts'
 
 /**
  * Extract the bare provider ID from the internal show ID for backward
@@ -77,6 +78,34 @@ export class EpisodeWorker {
         // Normalize showId to the internal prefixed format so lookups match.
         for (const ep of episodes) {
           ep.showId = show.id
+        }
+
+        // Cross-provider air-time enrichment (shared with SyncWorker): SIMKL
+        // stores donghua dates as midnight placeholders with no real air time;
+        // AnimeSchedule knows the actual weekly slot. Without this the 15-min
+        // discovery tick would re-persist the placeholder dates and wipe the
+        // real air time the sync computed.
+        if (episodes.some((ep) => !ep.airTime)) {
+          // Carry forward already-enriched air times from storage before
+          // hitting AnimeSchedule again — SIMKL never provides times, so the
+          // fresh fetch is always empty; this keeps the API call to a
+          // one-time enrichment per episode instead of every tick.
+          const stored = await this.episodeRepo.getByShowId(show.id)
+          const storedById = new Map(stored.map((s) => [s.externalId, s]))
+          for (const ep of episodes) {
+            if (ep.airTime) continue
+            const prev = storedById.get(ep.externalId)
+            if (prev?.airTime) {
+              ep.airTime = prev.airTime
+              ep.airDateTimeUtc = prev.airDateTimeUtc
+            }
+          }
+        }
+        if (episodes.some((ep) => !ep.airTime)) {
+          await enrichEpisodesAirTimeFromAnimeSchedule(trackedShow, episodes)
+          // The util may have backfilled the broadcast timezone.
+          await this.storage.set(`tracked:${trackedShow.id}`, JSON.stringify(trackedShow))
+          await this.storage.set(`show:${trackedShow.show.id}`, JSON.stringify(trackedShow.show))
         }
 
         // Filter to tracked season only

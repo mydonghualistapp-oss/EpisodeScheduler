@@ -34,19 +34,31 @@ export function formatDateInTimezone(iso: string, timeZone: string): string {
 
 /**
  * Format a time string (HH:mm) in a given IANA timezone.
- * If the input already has a timezone offset embedded, it's used directly.
+ * When a precise UTC instant (airDateTimeUtc) is available it is used directly —
+ * converting an absolute instant to any timezone is always correct. Otherwise
+ * falls back to combining the date part of `iso` with `airTime`.
  *
  * @param iso - ISO 8601 date or datetime string
  * @param airTime - Optional air time string (e.g. "21:00")
  * @param timeZone - IANA timezone name
+ * @param airDateTimeUtc - Optional precise UTC ISO instant to format
  * @returns Formatted time string like "9:00 PM EDT" or "21:00 UTC"
  */
 export function formatTimeInTimezone(
   iso: string,
   airTime: string | undefined,
   timeZone: string,
+  airDateTimeUtc?: string,
 ): string {
   try {
+    if (airDateTimeUtc) {
+      return new Date(airDateTimeUtc).toLocaleTimeString('en-US', {
+        hour: 'numeric',
+        minute: '2-digit',
+        timeZone,
+        timeZoneName: 'short',
+      })
+    }
     const date = new Date(iso)
     if (airTime) {
       // If we have the air time separately, use the date part and combine with time
@@ -56,12 +68,14 @@ export function formatTimeInTimezone(
         hour: 'numeric',
         minute: '2-digit',
         timeZone,
+        timeZoneName: 'short',
       })
     }
     return date.toLocaleTimeString('en-US', {
       hour: 'numeric',
       minute: '2-digit',
       timeZone,
+      timeZoneName: 'short',
     })
   } catch {
     return airTime ?? ''

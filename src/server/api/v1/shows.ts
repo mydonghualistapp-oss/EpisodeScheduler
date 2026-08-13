@@ -35,6 +35,7 @@ import type {EpisodeWithStatus, ScheduledPostStatusForUI} from '../../../shared/
 import {reddit} from '@devvit/web/server'
 import {ImageUploadService} from '../../services/ImageUploadService.ts'
 import {SIMKLProvider} from '../../providers/simkl/SIMKLProvider.ts'
+import {AniListProvider} from '../../providers/anilist/AniListProvider.ts'
 import {settings} from '@devvit/web/server'
 
 // Provider registration is async because Devvit Global Secrets
@@ -106,6 +107,23 @@ export async function ensureProvidersInitialized(): Promise<void> {
       console.warn('[shows] SIMKL_CLIENT_ID not available — SIMKL provider not registered.')
     }
   }
+
+  // ── AniList (public GraphQL API; optional token raises rate limits) ─────
+  if (!providerRegistry.getProvider('AniList')) {
+    let anilistToken: string | undefined
+    try {
+      anilistToken = await settings.get('anilistApiToken') as string | undefined
+    } catch { }
+    if (!anilistToken) {
+      anilistToken = process.env.ANILIST_API_TOKEN
+    }
+    try {
+      providerRegistry.register(new AniListProvider(anilistToken))
+      console.log('[shows] AniListProvider registered' + (anilistToken ? ' (with API token)' : ' (public API)'))
+    } catch (err) {
+      console.error('[shows] Failed to register AniListProvider:', err)
+    }
+  }
 }
 
 const searchService = new SearchService(providerRegistry)
@@ -127,7 +145,7 @@ export async function handleGetUpcomingEpisode(
   }
 
   try {
-    const externalId = showId.replace(/^(tvmaze|animeschedule|simkl)-/, '')
+    const externalId = showId.replace(/^(tvmaze|animeschedule|simkl|anilist)-/, '')
     for (const provider of providerRegistry.getAllProviders()) {
       try {
         const episodes = await provider.getEpisodes(externalId)
@@ -408,7 +426,7 @@ export async function handleTrackShow(
     try {
       const showExternalId =
         trackedShow.show.externalId ??
-        trackedShow.show.id.replace(/^(tvmaze|animeschedule|simkl)-/, '')
+        trackedShow.show.id.replace(/^(tvmaze|animeschedule|simkl|anilist)-/, '')
       const sourceProvider = trackedShow.show.source
         ? providerRegistry.getProvider(trackedShow.show.source)
         : null
@@ -428,6 +446,12 @@ export async function handleTrackShow(
         }
         freshShow.createdAt = trackedShow.show.createdAt
         freshShow.updatedAt = new Date()
+        // Preserve a previously-backfilled broadcast timezone and the AniList
+        // external/streaming links when the fresh detail doesn't carry them
+        // (e.g. SIMKL has no country and no link data for this show).
+        if (!freshShow.timezone) freshShow.timezone = trackedShow.show.timezone
+        if (!freshShow.externalLinks?.length) freshShow.externalLinks = trackedShow.show.externalLinks
+        if (!freshShow.streamingLinks?.length) freshShow.streamingLinks = trackedShow.show.streamingLinks
         trackedShow.show = freshShow
         await storage.set(`tracked:${id}`, JSON.stringify(trackedShow))
         await storage.set(`show:${trackedShow.show.id}`, JSON.stringify(trackedShow.show))

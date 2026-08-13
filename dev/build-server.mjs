@@ -52,6 +52,12 @@ if (!simklApiToken) {
   console.log('[build-server] SIMKL_API_TOKEN loaded (' + simklApiToken.length + ' chars)')
 }
 
+// ── AniList (optional token — public API works without one) ──
+const anilistToken = process.env['ANILIST_API_TOKEN']
+if (anilistToken) {
+  console.log('[build-server] ANILIST_API_TOKEN loaded (' + anilistToken.length + ' chars)')
+}
+
 const options = {
   bundle: true,
   logLevel: 'warning',
@@ -65,6 +71,7 @@ const options = {
     'process.env.ANIMESCHEDULE_API_TOKEN': asToken ? '"' + asToken + '"' : 'undefined',
     'process.env.SIMKL_CLIENT_ID': simklClientId ? '"' + simklClientId + '"' : 'undefined',
     'process.env.SIMKL_API_TOKEN': simklApiToken ? '"' + simklApiToken + '"' : 'undefined',
+    'process.env.ANILIST_API_TOKEN': anilistToken ? '"' + anilistToken + '"' : 'undefined',
   },
 }
 

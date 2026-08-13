@@ -39,10 +39,14 @@ interface IEpisodeProvider {
 ### AniListProvider
 
 - **API**: GraphQL (https://graphql.anilist.co)
-- **Data**: Anime, manga
-- **Auth**: None (public API)
-- **Pros**: Excellent for anime scheduling, airing episode queries
-- **Status**: TODO
+- **Data**: Anime, donghua
+- **Auth**: Optional Bearer token (public API works without one)
+- **Pros**: Excellent search + metadata (synopsis, studios, producers) and
+  external/streaming links (official site, Weibo, Tencent Video, WeTV…);
+  exposes the next airing episode via `nextAiringEpisode`
+- **Cons**: No per-episode back-catalog — `getEpisodes()` returns only the
+  next airing episode
+- **Status**: Implemented
 
 ## Adding a New Provider
 

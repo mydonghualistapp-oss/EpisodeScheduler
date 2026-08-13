@@ -356,6 +356,9 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
       imageUrl: a.imageVersionRoute ? `${ANIMESCHEDULE_IMAGE_BASE}${a.imageVersionRoute}` : undefined,
       summary: a.description ? this.stripHtml(a.description) : undefined,
       network: a.mediaTypes?.[0]?.name,
+      // AnimeSchedule is the anime/donghua specialist: donghua (Chinese
+      // animation) broadcast in China time, anime in Japan time.
+      timezone: isDonghua ? 'Asia/Shanghai' : 'Asia/Tokyo',
       status: a.status ?? undefined,
       genres: a.genres?.length ? a.genres.map((g) => g.name) : undefined,
       language: isDonghua ? 'zh' : 'ja',

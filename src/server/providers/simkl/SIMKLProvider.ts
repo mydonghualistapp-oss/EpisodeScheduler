@@ -40,7 +40,15 @@ interface SimklSearchItem {
   type?: string
   anime_type?: string
   status?: string
+  /** ISO 3166-1 alpha-2 country code (e.g. "CN", "JP", "US") — when present. */
+  country?: string
 }
+
+/**
+ * Best-effort map of the show's home country to its most likely primary
+ * broadcast IANA timezone — shared util, also used by the AniList provider.
+ */
+import {countryToTimezone} from '../../utils/countryToTimezone.ts'
 
 /** Resolve the SIMKL numeric ID from either shape (top-level or nested `ids`). */
 function resolveSimklId(item: SimklSearchItem): number | undefined {
@@ -56,11 +64,15 @@ interface SimklSearchResponse {
 type SimklSearchBody = SimklSearchResponse | SimklSearchItem[]
 
 interface SimklAnimeDetail {
-  simkl_id: number
+  /** Top-level SIMKL ID — used by SIMKL historically; some responses omit it. */
+  simkl_id?: number
   title: string
   /** English title — the detail endpoint returns it as `en_title` (NOT `title_en`). */
   title_en?: string
   en_title?: string
+  /** Nested ID block — current detail responses put the numeric ID here as
+   *  `ids.simkl` (and search items used `ids.simkl_id`). Accept all shapes. */
+  ids?: {simkl?: number; simkl_id?: number; slug?: string}
   year: number
   poster: string
   status?: string
@@ -74,6 +86,12 @@ interface SimklAnimeDetail {
   studios?: {name: string}[]
   /** Production companies / producers. Not always present in the API. */
   producers?: {name: string}[]
+}
+
+/** Resolve the numeric SIMKL ID from a detail response — SIMKL has shipped both
+ *  a top-level `simkl_id` and the nested `ids.simkl` / `ids.simkl_id` shapes. */
+function resolveDetailSimklId(d: SimklAnimeDetail): number | undefined {
+  return typeof d.simkl_id === 'number' ? d.simkl_id : (d.ids?.simkl ?? d.ids?.simkl_id)
 }
 
 interface SimklEpisode {
@@ -149,13 +167,16 @@ export class SIMKLProvider implements IEpisodeProvider {
     const detail = (await r.json()) as SimklAnimeDetail
     // SIMKL returns HTTP 200 with a generic trending/related listing when the
     // requested id is not a real show (e.g. externalId = "undefined" after a
-    // corrupted show id). That body has no simkl_id/title — never let it be
+    // corrupted show id). That body has no title/simkl id — never let it be
     // turned into a Show, otherwise it would overwrite a valid tracked show.
-    if (!detail || typeof detail.simkl_id !== 'number' || !detail.title) {
+    // Accept both ID shapes SIMKL has shipped (top-level `simkl_id` and
+    // nested `ids.simkl` / `ids.simkl_id`).
+    const simklId = resolveDetailSimklId(detail)
+    if (!detail || typeof simklId !== 'number' || !detail.title) {
       console.warn(`[SIMKL] getShow(${externalId}) returned an invalid detail — treating as not found`)
       return null
     }
-    return this.mapDetailToShow(detail)
+    return this.mapDetailToShow(detail, simklId)
   }
 
   async getEpisodes(showExternalId: string): Promise<Episode[]> {
@@ -185,10 +206,33 @@ export class SIMKLProvider implements IEpisodeProvider {
         ? String(raw.ids.simkl_id)
         : `simkl-${showExternalId}-${seasonNumber}-${episodeNumber}`
 
+      // SIMKL's `date` is "YYYY-MM-DDTHH:MM:SS±HH:MM". Some entries carry a
+      // real air time; many donghua entries only have a midnight placeholder
+      // (e.g. "2026-06-25T00:00:00+09:00") which would render a misleading
+      // "12:00 AM" — skip those and leave the time blank so the caller's
+      // cross-provider enrichment (AnimeSchedule) can fill in the real slot.
+      let airTime: string | undefined
+      let airDateTimeUtc: string | undefined
+      if (airDate) {
+        const dt = new Date(airDate)
+        if (!Number.isNaN(dt.getTime())) {
+          const timePart = airDate.slice(11, 16) // "HH:MM"
+          // Skip midnight placeholders — SIMKL uses "00:00:00+09:00" for
+          // date-only donghua entries. Leaving both airTime and airDateTimeUtc
+          // unset lets the cross-provider enrichment (AnimeSchedule) fill in
+          // the real weekly slot; showing "12:00 AM" would be misleading.
+          if (/^\d{2}:\d{2}$/.test(timePart) && timePart !== '00:00') {
+            airTime = timePart
+            airDateTimeUtc = dt.toISOString()
+          }
+        }
+      }
+
       if (DEBUG) {
         debugLog('Episode season/number:', `S${seasonNumber}E${episodeNumber}`)
         debugLog('Episode title:', raw.title)
         debugLog('Episode air date:', airDate || 'N/A')
+        debugLog('Episode air time:', airTime ?? '(none)')
         debugLog('Episode status:', isAired ? 'aired' : 'upcoming')
         debugLog('Generated externalId:', externalId)
       }
@@ -197,7 +241,7 @@ export class SIMKLProvider implements IEpisodeProvider {
         id: `simkl-ep-${externalId}`, showId: showExternalId, externalId,
         seasonNumber, episodeNumber,
         title: raw.title ?? `Episode ${raw.episode}`,
-        airDate, isAired,
+        airDate, airTime, airDateTimeUtc, isAired,
         createdAt: new Date(), updatedAt: new Date(),
       }
     })
@@ -219,19 +263,21 @@ export class SIMKLProvider implements IEpisodeProvider {
       id: `simkl-${simklId}`, externalId: String(simklId),
       title: item.title_en ?? item.title, year: item.year || 0,
       imageUrl: item.poster ? `https://simkl.in/posters/${item.poster}_m.jpg` : undefined,
+      timezone: countryToTimezone(item.country),
       status: item.status ?? undefined, type: (item.type ?? item.anime_type)?.toLowerCase(),
       source: 'SIMKL', createdAt: new Date(), updatedAt: new Date(),
     }
   }
 
-  private mapDetailToShow(d: SimklAnimeDetail): Show {
+  private mapDetailToShow(d: SimklAnimeDetail, simklId: number): Show {
     return {
-      id: `simkl-${d.simkl_id}`, externalId: String(d.simkl_id),
+      id: `simkl-${simklId}`, externalId: String(simklId),
       // The detail endpoint returns the English title as `en_title` (the search
       // endpoint uses `title_en`) — accept both, then fall back to the raw title.
       title: d.en_title ?? d.title_en ?? d.title, year: d.year || 0,
       imageUrl: d.poster ? `https://simkl.in/posters/${d.poster}_m.jpg` : undefined,
       summary: d.overview, network: d.network,
+      timezone: countryToTimezone(d.country),
       status: d.status ?? undefined,
       genres: d.genres?.length ? d.genres : undefined,
       studios: d.studios?.length ? d.studios.map((s) => s.name) : undefined,

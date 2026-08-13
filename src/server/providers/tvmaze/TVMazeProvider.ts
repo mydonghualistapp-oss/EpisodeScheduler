@@ -278,6 +278,8 @@ export class TVMazeProvider implements IEpisodeProvider {
       imageUrl: this.toHttps(raw.image?.medium) ?? this.toHttps(raw.image?.original),
       summary: raw.summary ? this.stripHtml(raw.summary) : undefined,
       network: raw.network?.name ?? raw.webChannel?.name,
+      // Broadcast timezone from the network's home country (e.g. AMC → America/New_York).
+      timezone: raw.network?.country?.timezone ?? raw.webChannel?.country?.timezone ?? undefined,
       status: raw.status ?? undefined,
       genres: raw.genres?.length ? raw.genres : undefined,
       language: raw.language ?? undefined,

@@ -32,18 +32,24 @@ export class DiscussionFormatter {
     opts?: {previousPostUrl?: string; hubUrl?: string; timezone?: string},
   ): string {
     const sections: string[] = []
+    // The subreddit's configured timezone is the fallback; the show's own
+    // broadcast timezone wins so times read as the broadcaster intended
+    // (e.g. "9:00 PM EDT" for US network shows, "6:00 PM GMT+8" for donghua).
     const timeZone = opts?.timezone ?? 'UTC'
+    const displayTimeZone = show.timezone ?? timeZone
 
     // Heading
     const headingParts = [`Season ${episode.seasonNumber}, Episode ${episode.episodeNumber}`]
     if (episode.title) headingParts.push(`: ${episode.title}`)
     sections.push(`# ${headingParts.join('')}`, '')
 
-    // Airdate — timezone-aware using the subreddit's configured timezone
+    // Airdate — timezone-aware using the show's broadcast timezone when known.
+    // Prefer the precise UTC instant for BOTH date and time so they stay
+    // consistent and render correctly in the broadcast timezone.
     if (episode.airDate) {
-      const dateStr = formatDateInTimezone(episode.airDate, timeZone)
-      const timeStr = episode.airTime
-        ? formatTimeInTimezone(episode.airDate, episode.airTime, timeZone)
+      const dateStr = formatDateInTimezone(episode.airDateTimeUtc ?? episode.airDate, displayTimeZone)
+      const timeStr = episode.airTime || episode.airDateTimeUtc
+        ? formatTimeInTimezone(episode.airDate, episode.airTime, displayTimeZone, episode.airDateTimeUtc)
         : ''
       const timePart = timeStr ? ` at ${timeStr}` : ''
       sections.push(`**Airdate:** ${dateStr}${timePart}`, '')
@@ -62,6 +68,20 @@ export class DiscussionFormatter {
     // Producers (anime/donghua, when the provider supplies it)
     if (show.producers?.length) {
       sections.push(`**Producers:** ${show.producers.join(', ')}`, '')
+    }
+
+    // Watch / external links (AniList streaming platforms + external sites)
+    // — deduped by URL so the same platform never appears twice.
+    const watchLinks: {label: string; url: string}[] = []
+    const seenUrls = new Set<string>()
+    for (const l of [...(show.streamingLinks ?? []), ...(show.externalLinks ?? [])]) {
+      if (!l?.url || seenUrls.has(l.url)) continue
+      seenUrls.add(l.url)
+      watchLinks.push(l)
+    }
+    if (watchLinks.length > 0) {
+      const links = watchLinks.slice(0, 6).map((l) => `[${l.label}](${l.url})`).join(' · ')
+      sections.push(`**Watch:** ${links}`, '')
     }
 
     // Synopsis — inline bold label matching Airdate/Network style
@@ -112,10 +132,14 @@ export class DiscussionFormatter {
     show: Show,
     opts: {timezone?: string; botUsername: string},
   ): string {
+    // Show's broadcast timezone wins; subreddit timezone is the fallback.
     const timeZone = opts.timezone ?? 'UTC'
+    const displayTimeZone = show.timezone ?? timeZone
 
     const rows = episodes.map((ep) => {
-      const airDateStr = ep.airDate ? formatDateInTimezone(ep.airDate, timeZone) : 'TBA'
+      const airDateStr = ep.airDate
+        ? formatDateInTimezone(ep.airDateTimeUtc ?? ep.airDate, displayTimeZone)
+        : 'TBA'
       let statusCell: string
 
       if (ep.redditPostId) {
@@ -125,7 +149,9 @@ export class DiscussionFormatter {
         // Aired but no thread — either backfill was off, or it's still pending creation
         statusCell = ep.postStatus === 'cancelled' ? '⏳ Not covered' : '🕐 Pending'
       } else {
-        const timeStr = ep.airTime ? formatTimeInTimezone(ep.airDate, ep.airTime, timeZone) : ''
+        const timeStr = ep.airTime || ep.airDateTimeUtc
+          ? formatTimeInTimezone(ep.airDate, ep.airTime, displayTimeZone, ep.airDateTimeUtc)
+          : ''
         statusCell = `🕐 Scheduled${timeStr ? ` — ${timeStr}` : ''}`
       }
 
@@ -146,7 +172,7 @@ export class DiscussionFormatter {
       '---',
       '',
       '**Legend:**',
-      '- ✅ **[Thread]** — aired, discussion thread live',
+      '- ✅ **Thread** — aired, discussion thread live',
       '- 🕐 **Scheduled** — upcoming, thread not yet created',
       '- 🕐 **Pending** — aired or upcoming, thread queued but not yet posted',
       '- ⏳ **Not covered** — aired before this show was tracked, no thread was created',

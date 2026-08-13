@@ -22,6 +22,12 @@ export interface Show {
   /** Network or streaming platform (e.g., "Netflix", "Crunchyroll", "HBO"). */
   network?: string
 
+  /** IANA timezone of the primary broadcast (e.g., "America/New_York",
+   *  "Asia/Shanghai", "Asia/Tokyo"). Used so discussion posts show the air
+   *  time in the show's own timezone with a label (e.g. "9:00 PM EDT") rather
+   *  than the subreddit's. Provider-dependent; undefined when unknown. */
+  timezone?: string
+
   /** Status of the show (e.g., "Running", "Ended", "To Be Determined"). */
   status?: string
 
@@ -33,6 +39,14 @@ export interface Show {
 
   /** Production companies / producers (e.g., ["Tencent Penguin Pictures"]). Provider-dependent. */
   producers?: string[]
+
+  /** External site links (official site, social, streaming platforms).
+   *  e.g. AniList externalLinks: [{label: "Tencent Video", url: "https://..."}]. */
+  externalLinks?: {label: string; url: string}[]
+
+  /** Streaming/watch links (platform video links).
+   *  e.g. AniList streamingEpisodes deduped by site. */
+  streamingLinks?: {label: string; url: string}[]
 
   /** ISO 639-1 language code (e.g., "en", "ja"). */
   language?: string

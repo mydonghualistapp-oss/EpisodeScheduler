@@ -67,6 +67,11 @@
         "type": "string",
         "label": "SIMKL API Token",
         "isSecret": true
+      },
+      "anilistApiToken": {
+        "type": "string",
+        "label": "AniList API Token (optional)",
+        "isSecret": true
       }
     }
   }

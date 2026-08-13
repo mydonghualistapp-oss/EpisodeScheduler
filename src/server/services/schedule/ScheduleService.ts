@@ -20,6 +20,7 @@ import {DiscussionFormatter} from '../../formatters/DiscussionFormatter.ts'
 import {RedditPostService} from '../reddit/RedditPostService.ts'
 import {SettingsService} from '../SettingsService.ts'
 import {providerRegistry} from '../../providers/ProviderRegistry.ts'
+import {enrichShowLinksFromAniList} from '../../utils/anilistLinkEnrichment.ts'
 
 const DEFAULT_LEAD_TIME_MINUTES = 60
 const MAX_POSTS_PER_TICK = 5
@@ -363,19 +364,47 @@ export class ScheduleService {
     return posted
   }
 
+  /** Throttle for absent summary/timezone lookups — don't refetch every tick. */
+  private static readonly METADATA_RETRY_MS = 30 * 60 * 1000
+  private lastMetadataAttemptAt = new Map<string, number>()
+
   /**
-   * If the tracked show has no summary/description, fetch the provider's full
-   * detail and persist it so episode-discussion bodies can fall back to the
-   * show description as their synopsis.
+   * If the tracked show lacks a summary, a broadcast timezone, or the
+   * AniList external/streaming links, fetch the missing pieces and persist.
+   * Episode-discussion bodies need the show description as the synopsis
+   * fallback, the show's timezone to render air times in the broadcaster's
+   * local time, and the Watch links to point at streaming services.
    *
-   * Search results don't carry a summary, and the periodic sync can lag behind
+   * Search results don't carry these, and the periodic sync can lag behind
    * the posting tick — so before a post's body is built (or a posted body is
-   * repaired) this ensures the synopsis source is actually available. Once the
-   * summary is present it becomes a no-op (one provider call, then cached in
-   * the tracked show record).
+   * repaired) this ensures they're available. Once present it becomes a no-op
+   * (one provider call, then cached in the tracked show). Failed/absent
+   * lookups are throttled per process so shows that genuinely lack them
+   * aren't refetched on every tick.
    */
   private async ensureShowSummary(trackedShow: TrackedShow): Promise<void> {
-    if (trackedShow.show.summary?.trim()) return
+    const show = trackedShow.show
+    const needsSummary = !show.summary?.trim()
+    const needsTimezone = !show.timezone
+    const needsLinks =
+      (show.externalLinks?.length ?? 0) === 0 && (show.streamingLinks?.length ?? 0) === 0
+    if (!needsSummary && !needsTimezone && !needsLinks) return
+    const now = Date.now()
+    const lastAttempt = this.lastMetadataAttemptAt.get(trackedShow.id) ?? 0
+    if (now - lastAttempt < ScheduleService.METADATA_RETRY_MS) return
+    this.lastMetadataAttemptAt.set(trackedShow.id, now)
+
+    // AniList external/streaming links — always safe to merge (matches by
+    // title, only fills gaps, preserves the original show record).
+    if (needsLinks) {
+      const changed = await enrichShowLinksFromAniList(trackedShow)
+      if (changed) {
+        await this.storage.set(`tracked:${trackedShow.id}`, JSON.stringify(trackedShow))
+        await this.storage.set(`show:${trackedShow.show.id}`, JSON.stringify(trackedShow.show))
+      }
+    }
+
+    const showTitle = trackedShow.show.title?.trim()
     const externalId = trackedShow.show.externalId ?? extractExternalIdFromShowId(trackedShow.show.id)
     // Guard: a corrupted show id (e.g. "simkl-undefined") must never reach a provider.
     if (!externalId || externalId === 'undefined' || externalId === 'null') return
@@ -388,25 +417,74 @@ export class ScheduleService {
     for (const provider of providers) {
       try {
         const freshShow = await provider.getShow(externalId)
-        if (!freshShow?.summary?.trim()) continue
+        // Only accept a refresh that actually improves the record: the caller
+        // needs a summary AND ideally the broadcast timezone.
+        if (!freshShow?.summary?.trim() && !freshShow?.timezone) continue
         if (!freshShow.externalId) freshShow.externalId = externalId
         // Guard: never replace a valid show with a corrupted one.
         const idOk = freshShow.id && !freshShow.id.endsWith('undefined')
         if (!idOk || !freshShow.title) continue
         freshShow.createdAt = trackedShow.show.createdAt
         freshShow.updatedAt = new Date()
+        // Preserve a previously-backfilled broadcast timezone and the AniList
+        // external/streaming links when the fresh detail doesn't carry them
+        // (e.g. SIMKL has no country and no link data for this show).
+        if (!freshShow.timezone) freshShow.timezone = trackedShow.show.timezone
+        if (!freshShow.externalLinks?.length) freshShow.externalLinks = trackedShow.show.externalLinks
+        if (!freshShow.streamingLinks?.length) freshShow.streamingLinks = trackedShow.show.streamingLinks
         trackedShow.show = freshShow
         await this.storage.set(`tracked:${trackedShow.id}`, JSON.stringify(trackedShow))
         await this.storage.set(`show:${trackedShow.show.id}`, JSON.stringify(trackedShow.show))
         console.log(
-          `[Schedule] Refreshed show summary for "${trackedShow.show.title}": ` +
-          `${freshShow.summary.length} chars`,
+          `[Schedule] Refreshed show metadata for "${trackedShow.show.title}": ` +
+          `summary=${freshShow.summary ? freshShow.summary.length : 0} chars, ` +
+          `timezone=${freshShow.timezone ?? 'none'}`,
         )
         return
       } catch {
         continue // try next provider
       }
     }
+
+    // Fallback: if the show's own provider can't supply a description (outage,
+    // rate limit, or a title it doesn't cover), AnimeSchedule — the
+    // anime/donghua specialist — often has it. Match by title and merge just
+    // the summary + timezone rather than replacing the whole show record.
+    if (!trackedShow.show.summary?.trim() && showTitle) {
+      try {
+        const asProvider = providerRegistry.getProvider('AnimeSchedule')
+        if (asProvider) {
+          const results = await asProvider.searchShows(showTitle)
+          const match =
+            results.find((r) => r.show.title?.toLowerCase() === showTitle.toLowerCase()) ??
+            results[0]
+          if (match?.show?.summary?.trim()) {
+            trackedShow.show.summary = match.show.summary
+            if (!trackedShow.show.timezone) trackedShow.show.timezone = match.show.timezone
+            trackedShow.show.updatedAt = new Date()
+            await this.storage.set(`tracked:${trackedShow.id}`, JSON.stringify(trackedShow))
+            await this.storage.set(`show:${trackedShow.show.id}`, JSON.stringify(trackedShow.show))
+            console.log(
+              `[Schedule] Backfilled summary for "${showTitle}" from AnimeSchedule ` +
+              `(${match.show.summary.length} chars, tz=${match.show.timezone ?? 'none'})`,
+            )
+            return
+          }
+        }
+      } catch (err) {
+        console.warn(
+          `[Schedule] AnimeSchedule summary fallback failed for "${showTitle}": ` +
+          (err instanceof Error ? err.message : String(err)),
+        )
+      }
+    }
+
+    // No provider had a summary/timezone for this show — log it so a missing
+    // synopsis or unlabeled air time can be diagnosed from the scheduler logs.
+    console.warn(
+      `[Schedule] ensureShowSummary: no summary/timezone available for ` +
+      `"${trackedShow.show.title}" (source=${trackedShow.show.source ?? '?'} externalId="${externalId}")`,
+    )
   }
 
   /**
@@ -473,7 +551,18 @@ export class ScheduleService {
           // synopsis line — backfill it just like a missing link.
           const missingSynopsis =
             rebuilt.includes('**Synopsis:**') && !currentBody.includes('**Synopsis:**')
-          if (!missingHub && !missingPrev && !missingSynopsis) {
+          // Posts created before the AniList link enrichment never got the
+          // Watch section — backfill it too.
+          const missingWatch =
+            rebuilt.includes('**Watch:**') && !currentBody.includes('**Watch:**')
+          // Likewise, posts created before the air-time enrichment or the
+          // broadcast-timezone rendering never got a time/label — repair any
+          // Airdate line that differs from the rebuilt one (time added, or
+          // re-rendered in the show's timezone, e.g. "3:00 PM" → "6:00 PM GMT+8").
+          const airLine = (body: string): string => (body.match(/\*\*Airdate:\*\*[^\n]*/) ?? [])[0] ?? ''
+          const rebuiltAir = airLine(rebuilt)
+          const airLineDiffers = rebuiltAir !== airLine(currentBody) && rebuiltAir.includes(' at ')
+          if (!missingHub && !missingPrev && !missingSynopsis && !missingWatch && !airLineDiffers) {
             // Links already present (body differs only for other reasons, e.g.
             // a manual edit) — record the hash so we stop re-checking.
             const record = await this.postRepo.getById(post.id)
@@ -483,6 +572,12 @@ export class ScheduleService {
             }
             continue
           }
+
+          // Concurrent-instance guard: another scheduler may have just applied
+          // the same rebuilt body while we were formatting. Re-read the post
+          // and skip if its stored hash is already current.
+          const latest = await this.postRepo.getById(post.id)
+          if (latest?.bodyHash === rebuiltHash) continue
 
           await this.redditPostService.editPost(post.redditPostId, rebuilt)
           const record = await this.postRepo.getById(post.id)
@@ -494,7 +589,9 @@ export class ScheduleService {
           console.log(
             `[Schedule] Link repair: ${post.id} (${post.redditPostId}) ` +
             `hub=${missingHub ? 'added' : 'ok'} previous=${missingPrev ? 'added' : 'ok'} ` +
-            `synopsis=${missingSynopsis ? 'added' : 'ok'}`,
+            `synopsis=${missingSynopsis ? 'added' : 'ok'} ` +
+            `watch=${missingWatch ? 'added' : 'ok'} ` +
+            `airTime=${airLineDiffers ? 'fixed' : 'ok'}`,
           )
         }
       } catch (err) {
@@ -556,6 +653,7 @@ export class ScheduleService {
           title: ep.title,
           airDate: ep.airDate,
           airTime: ep.airTime,
+          airDateTimeUtc: ep.airDateTimeUtc,
           isAired: ep.isAired,
           postStatus: (post?.status ?? null) as ScheduledPostStatusForUI | null,
           redditPostId: post?.redditPostId,

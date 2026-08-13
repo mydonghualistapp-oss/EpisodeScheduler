@@ -13,6 +13,8 @@ import {providerRegistry} from '../providers/ProviderRegistry.ts'
 import {ShowRepository} from '../repositories/ShowRepository.ts'
 import {EpisodeRepository} from '../repositories/EpisodeRepository.ts'
 import {StorageService} from '../services/storage/StorageService.ts'
+import {enrichEpisodesAirTimeFromAnimeSchedule} from '../utils/airTimeEnrichment.ts'
+import {enrichShowLinksFromAniList} from '../utils/anilistLinkEnrichment.ts'
 
 /**
  * Extract the bare provider ID from the internal show ID for backward
@@ -78,6 +80,12 @@ export class SyncWorker {
           } else {
             freshShow.createdAt = trackedShow.show.createdAt
             freshShow.updatedAt = new Date()
+            // Preserve a previously-backfilled broadcast timezone and the
+            // AniList external/streaming links when the fresh detail doesn't
+            // carry them (e.g. SIMKL has no country and no link data).
+            if (!freshShow.timezone) freshShow.timezone = trackedShow.show.timezone
+            if (!freshShow.externalLinks?.length) freshShow.externalLinks = trackedShow.show.externalLinks
+            if (!freshShow.streamingLinks?.length) freshShow.streamingLinks = trackedShow.show.streamingLinks
             await this.showRepo.save(freshShow)
             // Persist the enriched show back into the tracked show too, so the
             // posting flow (which reads trackedShow.show) picks up metadata the
@@ -85,6 +93,14 @@ export class SyncWorker {
             trackedShow.show = freshShow
             await this.storage.set(`tracked:${trackedShow.id}`, JSON.stringify(trackedShow))
           }
+        }
+
+        // Cross-provider AniList link enrichment: merge official/streaming
+        // links (Tencent, WeTV, Bilibili, Weibo…) into shows that don't have
+        // them — regardless of which provider sourced the show.
+        if (await enrichShowLinksFromAniList(trackedShow)) {
+          await this.storage.set(`tracked:${trackedShow.id}`, JSON.stringify(trackedShow))
+          await this.storage.set(`show:${trackedShow.show.id}`, JSON.stringify(trackedShow.show))
         }
 
         // Refresh episodes — upsert instead of delete+save so existing
@@ -95,6 +111,31 @@ export class SyncWorker {
           for (const ep of episodes) {
             ep.showId = trackedShow.show.id
           }
+
+          // Cross-provider air-time enrichment (shared with EpisodeWorker):
+          // SIMKL stores donghua dates as midnight placeholders with no real
+          // air time; AnimeSchedule knows the actual weekly slot. Carry
+          // forward already-enriched times from storage so the AnimeSchedule
+          // call happens only once per episode, not on every sync.
+          if (episodes.some((ep) => !ep.airTime)) {
+            const stored = await this.episodeRepo.getByShowId(trackedShow.show.id)
+            const storedById = new Map(stored.map((s) => [s.externalId, s]))
+            for (const ep of episodes) {
+              if (ep.airTime) continue
+              const prev = storedById.get(ep.externalId)
+              if (prev?.airTime) {
+                ep.airTime = prev.airTime
+                ep.airDateTimeUtc = prev.airDateTimeUtc
+              }
+            }
+          }
+          if (episodes.some((ep) => !ep.airTime)) {
+            await enrichEpisodesAirTimeFromAnimeSchedule(trackedShow, episodes)
+            // The util may have backfilled the broadcast timezone.
+            await this.storage.set(`tracked:${trackedShow.id}`, JSON.stringify(trackedShow))
+            await this.storage.set(`show:${trackedShow.show.id}`, JSON.stringify(trackedShow.show))
+          }
+
           await this.episodeRepo.upsertMany(episodes)
         }
 

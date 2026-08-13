@@ -90,6 +90,8 @@ export type EpisodeWithStatus = {
   title: string
   airDate: string
   airTime?: string
+  /** Precise UTC air instant — used for timezone-correct time display. */
+  airDateTimeUtc?: string
   isAired: boolean
   /** Post status from ScheduledPost (null = no post scheduled yet) */
   postStatus: ScheduledPostStatusForUI | null
