@@ -91,7 +91,7 @@
         ),
         var(--bg);
       color: var(--text);
-      width: 100dvw;
+      width: 100%;
       min-height: 100dvh;
       overflow-x: hidden;
       -webkit-font-smoothing: antialiased;
@@ -794,24 +794,6 @@
       gap: 6px;
       min-width: 0;
     }
-    .timezone-search {
-      width: 100%;
-      padding: 8px 12px;
-      background: var(--bg-elevated);
-      border: 1px solid var(--border-strong);
-      border-radius: var(--radius-sm);
-      color: var(--text);
-      font-family: var(--font-body);
-      font-size: 13.5px;
-      outline: none;
-      box-sizing: border-box;
-    }
-    .timezone-search:focus {
-      border-color: var(--primary);
-    }
-    .timezone-search::placeholder {
-      color: var(--text-tertiary);
-    }
     .timezone-select {
       width: 100%;
       background: var(--bg-elevated);
@@ -827,9 +809,6 @@
     }
     .timezone-select option {
       padding: 6px 8px;
-    }
-    .timezone-select option[style*='display: none'] {
-      display: none !important;
     }
 
     .countdown-block {
@@ -923,9 +902,6 @@
       }
       .timezone-select-wrapper {
         width: 100%;
-      }
-      .timezone-search {
-        display: none;
       }
       .timezone-select {
         font-size: 13px;
@@ -1422,6 +1398,11 @@
     .shows-scroll {
       flex: 1;
       overflow-y: auto;
+      /* Keep the show-details cards clear of the vertical scrollbar — on
+         desktop the webview's classic scrollbar sits on the container's right
+         edge, so the cards (and hub panel) end up touching it. Only applies to
+         this scroll container (show details), never to other layouts. */
+      padding-right: 12px;
       -webkit-overflow-scrolling: touch;
     }
     .show-actions {
@@ -1621,7 +1602,7 @@
 
     /* ---------- Episode actions bottom sheet ---------- */
     /* Replaces the floating popover menu with a slide-up sheet — easier to tap
-                               on mobile, never overlaps neighboring rows or clips at screen edges. */
+                                           on mobile, never overlaps neighboring rows or clips at screen edges. */
 
     .ep-actions-sheet-overlay {
       position: fixed;
@@ -1953,7 +1934,7 @@
   <body>
     <div
       id="landing-page"
-      style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100dvh;overflow-y:auto;padding:32px 24px;text-align:center;background:radial-gradient(circle at 50% 20%,rgba(53,201,224,0.08),transparent 60%),var(--bg);"
+      style="display:flex;flex-direction:column;align-items:center;padding:32px 24px;text-align:center;background:radial-gradient(circle at 50% 20%,rgba(53,201,224,0.08),transparent 60%),var(--bg);"
     >
       <img
         src="/snoo.png"

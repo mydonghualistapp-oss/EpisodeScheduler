@@ -40,20 +40,37 @@ function installReloadOnReturn(): void {
   })
 }
 
-// Track mode changes - when returning from fullscreen, reset to landing page
+// Show the dashboard when the webview is expanded (fullscreen) and the
+// landing page when inline. Desktop in particular can report the expanded
+// mode asynchronously after load, so this is applied on every signal: init,
+// a delayed re-check, the mode-change listener, and window focus (which
+// fires when returning from fullscreen).
+function applyPresentation(): void {
+  const expanded = getWebViewMode() === 'expanded'
+  // IMPORTANT: never set the landing's inline display to '' — the landing's
+  // `display:flex` lives only in its style attribute, so clearing the inline
+  // property destroys the flex layout (children lose align-items:center and
+  // hug the left padding — the "gutter" look). Always set an explicit value.
+  document
+    .getElementById('landing-page')
+    ?.style.setProperty('display', expanded ? 'none' : 'flex')
+  document
+    .getElementById('app-layout-wrapper')
+    ?.style.setProperty('display', expanded ? '' : 'none')
+  // Inline webviews (desktop posts) auto-size to content — don't force the
+  // body to full viewport height, or the landing stretches full-page. The
+  // expanded (fullscreen) webview still needs the full height.
+  document.body.style.minHeight = expanded ? '100dvh' : 'auto'
+}
+
 function installModeListener(): void {
-  addWebViewModeListener((mode: 'inline' | 'expanded') => {
-    if (mode === 'inline') {
-      // Returned from fullscreen - reset to landing page
-      try {
-        localStorage.removeItem(OPENED_KEY)
-      } catch {}
-      document.getElementById('landing-page')?.style.setProperty('display', '')
-      document
-        .getElementById('app-layout-wrapper')
-        ?.style.setProperty('display', 'none')
-    }
+  window.addEventListener('focus', () => {
+    applyPresentation()
+    try {
+      localStorage.removeItem(OPENED_KEY)
+    } catch {}
   })
+  addWebViewModeListener(applyPresentation)
 }
 
 function expandView(event: Event): void {
@@ -67,9 +84,6 @@ function expandView(event: Event): void {
 function init(): void {
   installReloadOnReturn()
   installModeListener()
-
-  // Check if this is an expanded webview - if so, skip landing page
-  const skipLanding = getWebViewMode() === 'expanded'
 
   // Expand button - DON'T show dashboard in inline webview
   // The expanded webview will skip the landing and show dashboard
@@ -87,15 +101,11 @@ function init(): void {
   const templatesEl = document.getElementById('page-templates')!
   const settingsEl = document.getElementById('page-settings')!
 
-  // If this is an expanded webview, skip the landing page
-  if (skipLanding) {
-    document
-      .getElementById('landing-page')
-      ?.style.setProperty('display', 'none')
-    document
-      .getElementById('app-layout-wrapper')
-      ?.style.setProperty('display', '')
-  }
+  // Apply the expanded/inline presentation, re-checking shortly after load
+  // because desktop can report the expanded mode asynchronously.
+  applyPresentation()
+  setTimeout(applyPresentation, 250)
+  setTimeout(applyPresentation, 1000)
 
   // Mount pages
   new DashboardPage(dashboardEl)
