@@ -9,6 +9,7 @@ import type {
   EpisodeWithStatus,
   ScheduledPostStatusForUI,
 } from '../../../shared/api.ts'
+import {DEFAULT_POST_LEAD_TIME_MINUTES} from '../../../shared/constants/index.ts'
 import type {AppSettings} from '../../../shared/models/AppSettings.ts'
 import type {Episode} from '../../../shared/models/Episode.ts'
 import type {
@@ -18,6 +19,7 @@ import type {
 import type {Show} from '../../../shared/models/Show.ts'
 import type {TrackedShow} from '../../../shared/models/TrackedShow.ts'
 import {detectSeasonFromTitle} from '../../../shared/utils/seasonDetection.ts'
+import {createEvent, eventBus} from '../../events/index.ts'
 import {DiscussionFormatter} from '../../formatters/DiscussionFormatter.ts'
 import {TitleFormatter} from '../../formatters/TitleFormatter.ts'
 import {providerRegistry} from '../../providers/ProviderRegistry.ts'
@@ -33,7 +35,6 @@ import type {RedditPostService} from '../reddit/RedditPostService.ts'
 import {SettingsService} from '../SettingsService.ts'
 import type {StorageService} from '../storage/StorageService.ts'
 
-const DEFAULT_LEAD_TIME_MINUTES = 60
 const MAX_POSTS_PER_TICK = 5
 
 /** Extract the bare provider ID from the internal show ID for backward
@@ -154,7 +155,7 @@ export class ScheduleService {
       }
 
       const leadTimeMinutes =
-        (await this.getLeadTimeForPost(post)) ?? DEFAULT_LEAD_TIME_MINUTES
+        (await this.getLeadTimeForPost(post)) ?? DEFAULT_POST_LEAD_TIME_MINUTES
       const postTime = new Date(airDate.getTime() - leadTimeMinutes * 60_000)
 
       post.scheduledAt = postTime.toISOString()
@@ -402,6 +403,19 @@ export class ScheduleService {
         const newStatus: ScheduledPostStatus =
           post.retryCount >= post.maxRetries ? 'failed' : 'retrying'
         await this.postRepo.updateStatus(post.id, newStatus)
+        // Notify moderators (best-effort, async — never blocks the tick).
+        void eventBus.emit(
+          createEvent('post:failed', {
+            postId: post.id,
+            subreddit: post.subreddit,
+            title: post.title,
+            episodeNumber: post.episodeNumber,
+            status: newStatus,
+            error: err instanceof Error ? err.message : String(err),
+            retryCount: post.retryCount,
+            maxRetries: post.maxRetries,
+          }),
+        )
       }
     }
 

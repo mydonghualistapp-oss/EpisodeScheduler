@@ -6,8 +6,11 @@
 export const DEFAULT_TITLE_TEMPLATE =
   '[Episode Discussion] {title} S{season}E{episode}'
 
-/** Default lead time before airing to create a post (in minutes). */
-export const DEFAULT_POST_LEAD_TIME_MINUTES = 60
+/** Default lead time before airing to create a post (in minutes). 0 = at air time. */
+export const DEFAULT_POST_LEAD_TIME_MINUTES = 0
+
+/** Default interval between automatic episode-data syncs (in hours). */
+export const DEFAULT_AUTO_SYNC_INTERVAL_HOURS = 6
 
 /** Default interval between scheduling checks (in minutes). */
 export const DEFAULT_SCHEDULE_CHECK_INTERVAL_MINUTES = 15

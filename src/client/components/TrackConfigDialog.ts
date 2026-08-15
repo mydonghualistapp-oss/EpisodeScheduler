@@ -240,7 +240,7 @@ export class TrackConfigDialog {
         const leadSelect = this.overlay!.querySelector(
           '#track-lead-time',
         ) as HTMLSelectElement
-        const postLeadTimeMinutes = Number(leadSelect.value) || 30
+        const postLeadTimeMinutes = Number(leadSelect.value) || 0
 
         const titleSeasonRaw = (
           this.overlay!.querySelector('#track-title-season') as HTMLInputElement
@@ -319,7 +319,7 @@ export class TrackConfigDialog {
       displaySeason > 1 ? `&mdash; Season ${displaySeason}` : ''
     const leadOptionsHtml = LEAD_TIME_OPTIONS.map(
       opt =>
-        `<option value="${opt.value}"${opt.value === 30 ? ' selected' : ''}>${opt.label}</option>`,
+        `<option value="${opt.value}"${opt.value === 0 ? ' selected' : ''}>${opt.label}</option>`,
     ).join('')
 
     const episodeHtml = this.episode

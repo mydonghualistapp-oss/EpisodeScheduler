@@ -22,6 +22,10 @@ import {
 } from './api/v1/settings.ts'
 import {
   ensureProvidersInitialized,
+  handleDeleteHubPost,
+  handleDeleteShow,
+  handleEditHubPost,
+  handleGetHubContent,
   handleGetSeasons,
   handleGetShowSettings,
   handleGetSubreddit,
@@ -34,6 +38,7 @@ import {
   handleUntrackShow,
   handleUpdateShowSettings,
 } from './api/v1/shows.ts'
+import {registerNotificationHandlers} from './events/handlers/NotificationHandler.ts'
 import {SchedulerJob} from './jobs/SchedulerJob.ts'
 import {RedditPostService} from './services/reddit/RedditPostService.ts'
 import {StorageService} from './services/storage/StorageService.ts'
@@ -49,6 +54,10 @@ const scheduler = new SchedulerJob(storage)
 async function startSchedulerOnce(): Promise<void> {
   if (schedulerStarted) return
   schedulerStarted = true
+
+  // Route scheduler events (post failures, schedule changes, provider
+  // outages) to moderator notifications via modmail. Idempotent.
+  registerNotificationHandlers()
 
   try {
     scheduler.connectRedditPostService(new RedditPostService())
@@ -113,6 +122,10 @@ async function route(
     await handleUntrackShow(reqMsg, rspMsg)
     return
   }
+  if (endpoint === Endpoint.DeleteShow) {
+    await handleDeleteShow(reqMsg, rspMsg)
+    return
+  }
   if (endpoint === Endpoint.Seasons) {
     await handleGetSeasons(reqMsg, rspMsg)
     return
@@ -149,6 +162,24 @@ async function route(
     } else {
       await handleGetShowSettings(reqMsg, rspMsg)
     }
+    return
+  }
+
+  // GET /api/v1/shows/hub-content?trackedId=... — hub post content for the editor
+  if (endpoint === Endpoint.HubContent) {
+    await handleGetHubContent(reqMsg, rspMsg)
+    return
+  }
+
+  // POST /api/v1/shows/hub-edit — edit the Discussion Hub post body in place
+  if (endpoint === Endpoint.HubEdit) {
+    await handleEditHubPost(reqMsg, rspMsg)
+    return
+  }
+
+  // POST /api/v1/shows/hub-delete — delete the Discussion Hub post
+  if (endpoint === Endpoint.HubDelete) {
+    await handleDeleteHubPost(reqMsg, rspMsg)
     return
   }
   if (endpoint === Endpoint.GetSchedule) {

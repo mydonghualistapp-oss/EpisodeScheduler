@@ -3,6 +3,7 @@
  * Runs on a longer interval than the scheduler tick.
  */
 import type {ScheduledPostStatus} from '../../shared/models/ScheduledPost.ts'
+import {createEvent, eventBus} from '../events/index.ts'
 import {EpisodeRepository} from '../repositories/EpisodeRepository.ts'
 import {PostRepository} from '../repositories/PostRepository.ts'
 import {ShowRepository} from '../repositories/ShowRepository.ts'
@@ -41,6 +42,19 @@ export class CleanupWorker {
       if (post.retryCount >= post.maxRetries) {
         await this.postRepo.updateStatus(post.id, 'failed')
         cleaned++
+        // Notify moderators that the post permanently failed (best-effort).
+        void eventBus.emit(
+          createEvent('post:failed', {
+            postId: post.id,
+            subreddit: post.subreddit,
+            title: post.title,
+            episodeNumber: post.episodeNumber,
+            status: 'failed',
+            error: post.errorMessage,
+            retryCount: post.retryCount,
+            maxRetries: post.maxRetries,
+          }),
+        )
       }
     }
     // Delete old failed posts beyond retention

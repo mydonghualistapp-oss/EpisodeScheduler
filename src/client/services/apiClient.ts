@@ -2,6 +2,7 @@
  * API client for communicating with the Devvit server backend.
  */
 import type {
+  AppSettingsPayload,
   DevCleanupRsp,
   EpisodeWithStatus,
   ScheduleItem,
@@ -164,6 +165,26 @@ export class ApiClient {
     }
   }
 
+  /** Delete a show entirely — removes tracking AND deletes its Reddit posts
+   * (Discussion Hub + every posted episode thread). */
+  async deleteShow(
+    trackedId: string,
+    subreddit: string,
+  ): Promise<{success: boolean; deleted: number; failed: number}> {
+    try {
+      return await this.request<{
+        success: boolean
+        deleted: number
+        failed: number
+      }>('api/v1/shows/delete', {
+        method: 'POST',
+        body: JSON.stringify({id: trackedId, subreddit}),
+      })
+    } catch {
+      return {success: false, deleted: 0, failed: 0}
+    }
+  }
+
   /** Manually trigger episode sync for a tracked show. */
   async syncShow(trackedId: string): Promise<number> {
     try {
@@ -284,6 +305,69 @@ export class ApiClient {
     }
   }
 
+  /** Fetch the current Discussion Hub post (title/body) for the edit dialog. */
+  async getHubPostContent(
+    trackedId: string,
+  ): Promise<{title: string; body: string} | null> {
+    try {
+      const rsp = await this.request<{
+        success: boolean
+        data: {title: string; body: string}
+      }>(`api/v1/shows/hub-content?trackedId=${encodeURIComponent(trackedId)}`)
+      if (rsp.success) return rsp.data
+      return null
+    } catch {
+      return null
+    }
+  }
+
+  /** Edit the Discussion Hub post body in place. */
+  async updateHubPost(
+    trackedId: string,
+    newBody: string,
+  ): Promise<{success: boolean; error?: string}> {
+    try {
+      const rsp = await this.request<{success: boolean}>(
+        'api/v1/shows/hub-edit',
+        {
+          method: 'POST',
+          body: JSON.stringify({trackedId, newBody}),
+        },
+      )
+      return {success: rsp.success}
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : String(err)
+      const match = raw.match(/\{.*\}$/)
+      let detail = raw
+      if (match) {
+        try {
+          const parsed = JSON.parse(match[0]) as {error?: string}
+          if (parsed.error) detail = parsed.error
+        } catch {
+          // keep the raw message
+        }
+      }
+      return {success: false, error: detail}
+    }
+  }
+
+  /** Delete the Discussion Hub post from Reddit (the scheduler recreates it
+   * on the next sync tick). */
+  async deleteHubPost(trackedId: string): Promise<boolean> {
+    try {
+      const rsp = await this.request<{success: boolean}>(
+        'api/v1/shows/hub-delete',
+        {
+          method: 'POST',
+          body: JSON.stringify({trackedId}),
+        },
+      )
+      return rsp.success
+    } catch {
+      return false
+    }
+  }
+
   /**
    * Dev-only: dry-run preview of the posts that would be deleted by the
    * cleanup action (only permitted in the test subreddit).
@@ -328,6 +412,7 @@ export class ApiClient {
     contestMode: boolean
     lockAfterDays: number | null
     backfillAiredEpisodes: boolean
+    hubPostId: string | null
   } | null> {
     try {
       const rsp = await this.request<{success: boolean; data: any}>(
@@ -431,14 +516,29 @@ export class ApiClient {
     return []
   }
 
-  async getSettings(): Promise<Record<string, unknown>> {
-    return this.request('api/v1/settings')
+  async getSettings(subreddit?: string): Promise<AppSettingsPayload | null> {
+    try {
+      const query = subreddit
+        ? `?subreddit=${encodeURIComponent(subreddit)}`
+        : ''
+      const rsp = await this.request<{
+        success: boolean
+        data: AppSettingsPayload
+      }>(`api/v1/settings${query}`)
+      if (rsp.success) return rsp.data
+      return null
+    } catch {
+      return null
+    }
   }
 
-  async saveSettings(settings: Record<string, unknown>): Promise<void> {
+  async saveSettings(
+    settings: Record<string, unknown>,
+    subreddit?: string,
+  ): Promise<void> {
     await this.request('api/v1/settings', {
       method: 'POST',
-      body: JSON.stringify({settings}),
+      body: JSON.stringify({subreddit, settings}),
     })
   }
 }

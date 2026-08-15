@@ -8,7 +8,9 @@
  *   - Uses show.externalId (when available) to call providers, avoiding
  *     brittle regex-based ID parsing.
  */
+import type {Episode} from '../../shared/models/Episode.ts'
 import type {TrackedShow} from '../../shared/models/TrackedShow.ts'
+import {createEvent, eventBus} from '../events/index.ts'
 import {providerRegistry} from '../providers/ProviderRegistry.ts'
 import {EpisodeRepository} from '../repositories/EpisodeRepository.ts'
 import {ShowRepository} from '../repositories/ShowRepository.ts'
@@ -149,12 +151,15 @@ export class SyncWorker {
               // Only carry forward values produced by the current enrichment
               // logic — stale entries (older or missing version) are left for
               // re-enrichment instead of reusing their buggy airDateTimeUtc.
+              // Copy airTimeVersion too, or the next upsert would strip it and
+              // the enrichment would re-run (and possibly wipe good data) again.
               if (
                 prev?.airTime &&
                 prev.airTimeVersion === AIR_TIME_ENRICHMENT_VERSION
               ) {
                 ep.airTime = prev.airTime
                 ep.airDateTimeUtc = prev.airDateTimeUtc
+                ep.airTimeVersion = prev.airTimeVersion
               }
             }
           }
@@ -169,13 +174,80 @@ export class SyncWorker {
               `show:${trackedShow.show.id}`,
               JSON.stringify(trackedShow.show),
             )
+            // Never wipe previously-computed air times: if the enrichment left
+            // episodes without a time (failed / rate-limited / no match), restore
+            // the stored values so the countdown doesn't regress to placeholders.
+            const stored = await this.episodeRepo.getByShowId(
+              trackedShow.show.id,
+            )
+            const storedById = new Map(stored.map(s => [s.externalId, s]))
+            for (const ep of episodes) {
+              if (ep.airTime) continue
+              const prev = storedById.get(ep.externalId)
+              if (prev?.airTime) {
+                ep.airTime = prev.airTime
+                ep.airDateTimeUtc = prev.airDateTimeUtc
+                ep.airTimeVersion = prev.airTimeVersion
+              }
+            }
           }
+
+          // Detect meaningful air-time shifts before persisting so moderators
+          // can be notified when an episode's schedule changes.
+          await this.detectAirTimeChanges(trackedShow, episodes)
 
           await this.episodeRepo.upsertMany(episodes)
         }
 
         return // Successfully synced with this provider
-      } catch {}
+      } catch (err) {
+        // Best-effort outage alert — gated + deduped by the notification service.
+        void eventBus.emit(
+          createEvent('provider:unavailable', {
+            provider: provider.name,
+            subreddit: trackedShow.subreddit,
+            showTitle: trackedShow.show.title,
+            error: err instanceof Error ? err.message : String(err),
+          }),
+        )
+      }
+    }
+  }
+
+  /**
+   * Emit schedule:changed for episodes whose stored air time moved by ≥ 5 min
+   * (placeholder-time corrections from the enrichment are excluded by the
+   * threshold). Best-effort — detection failures must not break the sync.
+   */
+  private async detectAirTimeChanges(
+    trackedShow: TrackedShow,
+    freshEpisodes: Episode[],
+  ): Promise<void> {
+    try {
+      const stored = await this.episodeRepo.getByShowId(trackedShow.show.id)
+      const storedByExt = new Map(stored.map(s => [s.externalId, s]))
+      const minShiftMs = 5 * 60 * 1000
+      for (const ep of freshEpisodes) {
+        const prev = ep.externalId ? storedByExt.get(ep.externalId) : undefined
+        if (!prev?.airDateTimeUtc || !ep.airDateTimeUtc) continue
+        const oldMs = new Date(prev.airDateTimeUtc).getTime()
+        const newMs = new Date(ep.airDateTimeUtc).getTime()
+        if (!Number.isFinite(oldMs) || !Number.isFinite(newMs)) continue
+        if (Math.abs(newMs - oldMs) < minShiftMs) continue
+        void eventBus.emit(
+          createEvent('schedule:changed', {
+            subreddit: trackedShow.subreddit,
+            showId: trackedShow.show.id,
+            showTitle: trackedShow.show.title,
+            seasonNumber: ep.seasonNumber,
+            episodeNumber: ep.episodeNumber,
+            oldAirDateTimeUtc: prev.airDateTimeUtc,
+            newAirDateTimeUtc: ep.airDateTimeUtc,
+          }),
+        )
+      }
+    } catch (err) {
+      console.error('[Sync] Air-time change detection failed:', err)
     }
   }
 

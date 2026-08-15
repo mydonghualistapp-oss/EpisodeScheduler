@@ -44,7 +44,7 @@ const EXCLUDED_TITLES = new Set([
   'episodescheduler', // the app's own UI custom post (title)
 ])
 const EXCLUDED_POST_IDS = new Set([
-  't3_1vj9bo4', // the app UI post in the playtest subreddit
+  't3_1voyv8p', // the app UI post in the playtest subreddit
 ])
 
 /** True if a post (by title and full t3_ ID) is protected from deletion. */

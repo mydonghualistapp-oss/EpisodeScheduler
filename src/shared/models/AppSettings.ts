@@ -21,6 +21,18 @@ export interface AppSettings {
   /** Whether scheduling is globally enabled. */
   schedulingEnabled: boolean
 
+  /** Interval between automatic episode-data syncs (in hours). */
+  autoSyncIntervalHours: number
+
+  /** Notify moderators when a scheduled post fails. */
+  notifyFailedPosts: boolean
+
+  /** Notify moderators when a show's schedule changes. */
+  notifyScheduleChanges: boolean
+
+  /** Notify moderators when a data provider has an outage. */
+  notifyProviderOutages: boolean
+
   /** IANA timezone for the subreddit (e.g. "America/New_York"). Used to display
    *  air times in the correct local time in discussion posts. Defaults to "UTC". */
   timezone: string

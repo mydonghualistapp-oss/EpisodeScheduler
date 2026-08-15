@@ -4,6 +4,7 @@
  */
 
 import {
+  DEFAULT_AUTO_SYNC_INTERVAL_HOURS,
   DEFAULT_POST_LEAD_TIME_MINUTES,
   DEFAULT_SCHEDULE_CHECK_INTERVAL_MINUTES,
   MAX_POSTS_PER_TICK,
@@ -22,6 +23,10 @@ const DEFAULTS: Omit<
   defaultTitleTemplate: '[Episode Discussion] {title} S{season}E{episode}',
   stickyCommentEnabled: false,
   timezone: 'UTC',
+  autoSyncIntervalHours: DEFAULT_AUTO_SYNC_INTERVAL_HOURS,
+  notifyFailedPosts: true,
+  notifyScheduleChanges: true,
+  notifyProviderOutages: false,
 }
 
 export class SettingsService {

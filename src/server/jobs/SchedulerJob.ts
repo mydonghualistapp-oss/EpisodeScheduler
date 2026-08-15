@@ -8,6 +8,7 @@
  *   3. Cleanup tick (every 2 hours) — archive old posts, remove orphans
  */
 import type {TrackedShow} from '../../shared/models/TrackedShow.ts'
+import {EpisodeRepository} from '../repositories/EpisodeRepository.ts'
 import type {RedditPostService} from '../services/reddit/RedditPostService.ts'
 import {ScheduleService} from '../services/schedule/ScheduleService.ts'
 import type {StorageService} from '../services/storage/StorageService.ts'
@@ -75,9 +76,52 @@ export class SchedulerJob {
       console.log(
         `[Scheduler] Sync complete: ${trackedShows.length} shows refreshed`,
       )
+      await this.logNextCountdowns()
     } catch (err) {
       this.lastSyncError = err instanceof Error ? err.message : String(err)
       console.error('[Scheduler] Sync failed:', err)
+    }
+  }
+
+  /** Log each tracked show's next countdown so results are visible in the
+   * playtest logs without opening the webview. */
+  private async logNextCountdowns(): Promise<void> {
+    try {
+      const trackedShows = await this.loadTrackedShows()
+      const repo = new EpisodeRepository(this.storage)
+      for (const tracked of trackedShows) {
+        const next = await repo.getNextEpisode(tracked.show.id)
+        if (!next) continue
+        const tz = tracked.show.timezone ?? 'UTC'
+        // airDate may be a plain "YYYY-MM-DD" OR a full ISO instant (SIMKL
+        // placeholder e.g. "2026-08-17T00:00:00+09:00") — handle both.
+        const displayInstant = next.airDateTimeUtc
+          ? next.airDateTimeUtc
+          : next.airDate.includes('T')
+            ? next.airDate
+            : `${next.airDate}T${next.airTime ?? '00:00'}`
+        let display: string
+        try {
+          display = new Date(displayInstant).toLocaleString('en-US', {
+            timeZone: tz,
+            weekday: 'short',
+            month: 'short',
+            day: 'numeric',
+            hour: 'numeric',
+            minute: '2-digit',
+          })
+        } catch {
+          display = `${next.airDate} ${next.airTime ?? ''}`
+        }
+        console.log(
+          `[Countdown] "${tracked.show.title}" S${next.seasonNumber}E${next.episodeNumber} ` +
+            `airDateTimeUtc=${next.airDateTimeUtc ?? 'n/a'} (${display} ${tz}) ` +
+            `isAired=${next.isAired}` +
+            (next.airDateTimeUtc ? '' : ' [no air time — placeholder date]'),
+        )
+      }
+    } catch (err) {
+      console.error('[Countdown] logNextCountdowns failed:', err)
     }
   }
 
@@ -118,17 +162,25 @@ export class SchedulerJob {
     }, cleanupIntervalMs)
 
     // ── Initial runs ────────────────────────────────────────
-    // Run initial schedule tick immediately
-    try {
-      const trackedShows = await this.loadTrackedShows()
-      const initialResult =
-        await this.scheduleService.processScheduleTick(trackedShows)
-      console.log(
-        `[Scheduler] Initial tick: ${initialResult.discovered} discovered, ${initialResult.scheduled} scheduled, ${initialResult.posted} posted (pid=${process.pid})`,
-      )
-    } catch (err) {
-      console.error('[Scheduler] Initial tick failed:', err)
-    }
+    // Fire-and-forget the initial tick so API requests are never blocked on
+    // provider calls (AnimeSchedule searches can take seconds, or 500). The
+    // background intervals above keep running regardless.
+    console.log(
+      '[Scheduler] Started in background — initial tick runs async so requests are not blocked on provider calls',
+    )
+    setTimeout(async () => {
+      try {
+        const trackedShows = await this.loadTrackedShows()
+        const initialResult =
+          await this.scheduleService.processScheduleTick(trackedShows)
+        console.log(
+          `[Scheduler] Initial tick: ${initialResult.discovered} discovered, ${initialResult.scheduled} scheduled, ${initialResult.posted} posted (pid=${process.pid})`,
+        )
+        await this.logNextCountdowns()
+      } catch (err) {
+        console.error('[Scheduler] Initial tick failed:', err)
+      }
+    }, 0)
 
     // Run initial sync after a short delay (let the tick finish first)
     setTimeout(async () => {

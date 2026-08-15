@@ -109,12 +109,15 @@ export class EpisodeWorker {
             // Only carry forward values produced by the current enrichment
             // logic — stale entries (older or missing version) are left for
             // re-enrichment instead of reusing their buggy airDateTimeUtc.
+            // Copy airTimeVersion too, or the next upsert would strip it and
+            // the enrichment would re-run (and possibly wipe good data) again.
             if (
               prev?.airTime &&
               prev.airTimeVersion === AIR_TIME_ENRICHMENT_VERSION
             ) {
               ep.airTime = prev.airTime
               ep.airDateTimeUtc = prev.airDateTimeUtc
+              ep.airTimeVersion = prev.airTimeVersion
             }
           }
         }
@@ -129,6 +132,20 @@ export class EpisodeWorker {
             `show:${trackedShow.show.id}`,
             JSON.stringify(trackedShow.show),
           )
+          // Never wipe previously-computed air times: if the enrichment left
+          // episodes without a time (failed / rate-limited / no match), restore
+          // the stored values so the countdown doesn't regress to placeholders.
+          const stored = await this.episodeRepo.getByShowId(show.id)
+          const storedById = new Map(stored.map(s => [s.externalId, s]))
+          for (const ep of episodes) {
+            if (ep.airTime) continue
+            const prev = storedById.get(ep.externalId)
+            if (prev?.airTime) {
+              ep.airTime = prev.airTime
+              ep.airDateTimeUtc = prev.airDateTimeUtc
+              ep.airTimeVersion = prev.airTimeVersion
+            }
+          }
         }
 
         // Filter to tracked season only

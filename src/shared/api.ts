@@ -160,6 +160,11 @@ export type AppSettingsPayload = {
   maxPostsPerTick: number
   scheduleCheckIntervalMinutes: number
   schedulingEnabled: boolean
+  timezone: string
+  autoSyncIntervalHours: number
+  notifyFailedPosts: boolean
+  notifyScheduleChanges: boolean
+  notifyProviderOutages: boolean
   defaultTitleTemplate: string
   stickyCommentEnabled: boolean
   postFlairText?: string
@@ -188,6 +193,10 @@ export const Endpoint = {
   TrackShow: 'api/v1/shows/track',
   ListTracked: 'api/v1/shows/tracked',
   UntrackShow: 'api/v1/shows/untrack',
+  DeleteShow: 'api/v1/shows/delete',
+  HubContent: 'api/v1/shows/hub-content',
+  HubEdit: 'api/v1/shows/hub-edit',
+  HubDelete: 'api/v1/shows/hub-delete',
   Seasons: 'api/v1/shows/seasons',
   SyncAll: 'api/v1/sync-all',
   SyncStatus: 'api/v1/sync-status',
@@ -204,6 +213,10 @@ export const EndpointMethod = {
   [Endpoint.TrackShow]: 'POST',
   [Endpoint.ListTracked]: 'GET',
   [Endpoint.UntrackShow]: 'POST',
+  [Endpoint.DeleteShow]: 'POST',
+  [Endpoint.HubContent]: 'GET',
+  [Endpoint.HubEdit]: 'POST',
+  [Endpoint.HubDelete]: 'POST',
   [Endpoint.Seasons]: 'GET',
   [Endpoint.SyncAll]: 'POST',
   [Endpoint.SyncStatus]: 'GET',

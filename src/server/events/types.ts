@@ -11,6 +11,7 @@ export type EventName =
   | 'episode:synced'
   | 'episode:discovered'
   | 'episodes:synced'
+  | 'schedule:changed'
   | 'post:scheduled'
   | 'post:publishing'
   | 'post:published'

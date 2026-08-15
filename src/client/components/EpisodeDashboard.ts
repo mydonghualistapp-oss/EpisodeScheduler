@@ -5,6 +5,7 @@
  */
 import type {TrackedShowItem} from '../../shared/api.ts'
 import type {ApiClient} from '../services/apiClient.ts'
+import {confirmDialog} from './ConfirmDialog.ts'
 
 export class EpisodeDashboard {
   private container: HTMLElement
@@ -52,15 +53,16 @@ export class EpisodeDashboard {
     trackedId: string,
     showTitle: string,
   ): Promise<void> {
-    if (
-      !confirm(
-        `Remove "${showTitle}" from tracked shows? This removes all scheduled posts and episode data.`,
-      )
-    )
-      return
+    const ok = await confirmDialog({
+      title: `Remove "${showTitle}"?`,
+      message: `Remove "${showTitle}" from tracked shows? This removes all scheduled posts and episode data.`,
+      confirmLabel: 'Remove',
+      danger: true,
+    })
+    if (!ok) return
     const subreddit = (await this.apiClient.getCurrentSubreddit()) || ''
-    const ok = await this.apiClient.untrackShow(trackedId, subreddit)
-    if (ok) {
+    const success = await this.apiClient.untrackShow(trackedId, subreddit)
+    if (success) {
       this.trackedShows = this.trackedShows.filter(s => s.id !== trackedId)
       this.renderList()
       document.dispatchEvent(new CustomEvent('dashboard-refresh'))

@@ -1,8 +1,9 @@
 /**
  * Edit Discussion Post dialog.
  *
- * Opens from the episode action sheet for POSTED episodes and replaces the old
- * `prompt()`-based editing experience. It:
+ * Opens from the episode action sheet for POSTED episodes, or from the show's
+ * Discussion Hub menu, and replaces the old `prompt()`-based editing
+ * experience. It:
  *   1. Fetches the CURRENT Reddit post title/body from the server
  *      (ScheduledPost does NOT persist the body, and the Reddit post may have
  *      been manually edited since it was published — the live Reddit post is
@@ -18,27 +19,52 @@
  * so the episode view can refresh.
  */
 import type {ApiClient} from '../services/apiClient.ts'
+import {showAppToast} from './ConfirmDialog.ts'
+
+export interface EditPostDialogOptions {
+  /** Header label shown under the dialog title, e.g. "Episode 5" or "Discussion Hub". */
+  label: string
+  apiClient: ApiClient
+  /** ScheduledPost ID — used by the default load/save when editing an episode post. */
+  postId?: string
+  /** Overrides the default content loader (e.g. the Discussion Hub, which is
+   *  not a ScheduledPost and is loaded by trackedId instead). */
+  loadContent?: () => Promise<{title: string; body: string} | null>
+  /** Overrides the default content saver (e.g. the Discussion Hub flow). */
+  saveContent?: (body: string) => Promise<{success: boolean; error?: string}>
+  /** Dialog title / aria-label. Defaults to "Edit Discussion Post". */
+  dialogTitle?: string
+  /** Called after a successful save so the caller can refresh its view. */
+  onSaved: () => void
+}
 
 export class EditPostDialog {
   /** Prevent double-open from fast clicks or duplicate handlers. */
   private static isOpen = false
 
   private overlay: HTMLElement | null = null
-  private postId: string
   private episodeLabel: string
   private apiClient: ApiClient
+  private postId?: string
+  private loadContent: () => Promise<{title: string; body: string} | null>
+  private saveContent: (
+    body: string,
+  ) => Promise<{success: boolean; error?: string}>
   private onSaved: () => void
+  private dialogTitle: string
 
-  constructor(
-    postId: string,
-    episodeLabel: string,
-    apiClient: ApiClient,
-    onSaved: () => void,
-  ) {
-    this.postId = postId
-    this.episodeLabel = episodeLabel
-    this.apiClient = apiClient
-    this.onSaved = onSaved
+  constructor(options: EditPostDialogOptions) {
+    this.episodeLabel = options.label
+    this.apiClient = options.apiClient
+    this.postId = options.postId
+    this.loadContent =
+      options.loadContent ??
+      (() => this.apiClient.getPostContent(this.postId ?? ''))
+    this.saveContent =
+      options.saveContent ??
+      ((body: string) => this.apiClient.editPost(this.postId ?? '', body))
+    this.onSaved = options.onSaved
+    this.dialogTitle = options.dialogTitle ?? 'Edit Discussion Post'
   }
 
   open(): void {
@@ -55,10 +81,10 @@ export class EditPostDialog {
     this.overlay = document.createElement('div')
     this.overlay.className = 'track-dialog-overlay edit-post-overlay'
     this.overlay.innerHTML = `
-      <div class="track-dialog edit-post-dialog" role="dialog" aria-modal="true" aria-label="Edit Discussion Post">
+      <div class="track-dialog edit-post-dialog" role="dialog" aria-modal="true" aria-label="${this.dialogTitle}">
         <div class="track-dialog-header">
           <div class="edit-post-heading">
-            <h3>Edit Discussion Post</h3>
+            <h3>${this.dialogTitle}</h3>
             <p class="edit-post-subtitle">${this.escapeHtml(this.episodeLabel)}</p>
           </div>
           <button class="track-dialog-close" id="edit-post-close" title="Cancel" type="button">&times;</button>
@@ -87,7 +113,7 @@ export class EditPostDialog {
 
   /** Fetch the current Reddit post content and render the editor. */
   private async load(): Promise<void> {
-    const content = await this.apiClient.getPostContent(this.postId)
+    const content = await this.loadContent()
     if (!content) {
       throw new Error(
         'Could not load the current Reddit post. It may have been deleted.',
@@ -193,9 +219,9 @@ export class EditPostDialog {
       saveBtn.disabled = true
       saveBtn.textContent = 'Saving...'
 
-      const result = await this.apiClient.editPost(this.postId, newBody)
+      const result = await this.saveContent(newBody)
       if (result.success) {
-        showToast('Post updated.')
+        showAppToast('Post updated.')
         this.close()
         this.onSaved()
         return
@@ -252,17 +278,6 @@ export class EditPostDialog {
     div.textContent = text
     return div.innerHTML
   }
-}
-
-/** Show a transient toast in the app's toast container. */
-function showToast(text: string): void {
-  const toast = document.getElementById('toast-container')
-  if (!toast) return
-  const el = document.createElement('div')
-  el.className = 'toast'
-  el.textContent = text
-  toast.appendChild(el)
-  setTimeout(() => el.remove(), 2500)
 }
 
 /**

@@ -6,6 +6,7 @@
 import type {SearchShowsResult} from '../../shared/api.ts'
 import {TEST_SUBREDDIT} from '../../shared/api.ts'
 import {detectSeasonFromTitle} from '../../shared/utils/seasonDetection.ts'
+import {confirmDialog, showAppToast} from '../components/ConfirmDialog.ts'
 import {
   EditPostDialog,
   renderRedditMarkdown,
@@ -154,6 +155,7 @@ export class ShowDetailPage {
             <button class="btn" id="btn-reset-episodes" hidden>Reset &amp; Re-sync</button>
           </div>
           <button class="btn" id="btn-untrack-show">Untrack</button>
+          <button class="btn btn-danger" id="btn-delete-show">Delete</button>
         </div>
       </div>
     `
@@ -168,6 +170,9 @@ export class ShowDetailPage {
     this.container
       .querySelector('#btn-untrack-show')
       ?.addEventListener('click', () => this.showUntrackConfirm())
+    this.container
+      .querySelector('#btn-delete-show')
+      ?.addEventListener('click', () => this.confirmDeleteShow())
     this.container
       .querySelector('#btn-sync-now')
       ?.addEventListener('click', () => this.syncNow())
@@ -291,6 +296,35 @@ export class ShowDetailPage {
       })
   }
 
+  private confirmDeleteShow(): void {
+    if (!this.currentTrackedId) return
+    const title = this.titleEl?.textContent ?? 'this show'
+    void confirmDialog({
+      title: `Delete "${title}"?`,
+      message:
+        'This will permanently delete the Discussion Hub and every episode discussion thread on Reddit, cancel pending posts, and remove all tracking data. This cannot be undone.',
+      confirmLabel: 'Delete',
+      danger: true,
+    }).then(ok => {
+      if (!ok) return
+      void (async () => {
+        const subreddit = (await this.apiClient.getCurrentSubreddit()) || ''
+        const rsp = await this.apiClient.deleteShow(
+          this.currentTrackedId!,
+          subreddit,
+        )
+        if (rsp.success) {
+          document.dispatchEvent(new CustomEvent('dashboard-refresh'))
+          this.goBack()
+        } else {
+          showAppToast(
+            `Delete failed${rsp.failed > 0 ? ` (${rsp.failed} Reddit post(s) could not be deleted)` : ''}.`,
+          )
+        }
+      })()
+    })
+  }
+
   private syncNow(): void {
     if (!this.currentTrackedId) return
     const btn = this.container.querySelector(
@@ -322,43 +356,49 @@ export class ShowDetailPage {
   /** Delete every failed post record for this show (they are pure metadata — no Reddit thread exists). */
   private clearFailed(): void {
     if (!this.currentTrackedId) return
-    if (!confirm('Delete all failed post records for this show?')) return
-    this.apiClient
-      .clearFailedPosts(this.currentTrackedId, false)
-      .then(({cleared}) => {
-        if (this.currentTrackedId && this.titleEl)
-          void this.loadShow(
-            this.currentTrackedId,
-            this.titleEl.textContent ?? '',
-          )
-        document.dispatchEvent(new CustomEvent('dashboard-refresh'))
-        if (cleared === 0) alert('No failed posts to clear.')
-      })
-      .catch(() => alert('Clear failed posts failed.'))
+    const trackedId = this.currentTrackedId
+    void confirmDialog({
+      title: 'Clear failed posts?',
+      message: 'Delete all failed post records for this show?',
+      confirmLabel: 'Clear',
+      danger: true,
+    }).then(ok => {
+      if (!ok) return
+      this.apiClient
+        .clearFailedPosts(trackedId, false)
+        .then(({cleared}) => {
+          if (trackedId && this.titleEl)
+            void this.loadShow(trackedId, this.titleEl.textContent ?? '')
+          document.dispatchEvent(new CustomEvent('dashboard-refresh'))
+          if (cleared === 0) showAppToast('No failed posts to clear.')
+        })
+        .catch(() => showAppToast('Clear failed posts failed.'))
+    })
   }
 
   /** Wipe this show's episode records and re-sync them from the provider (purges contaminated data). */
   private resetEpisodes(): void {
     if (!this.currentTrackedId) return
-    if (
-      !confirm(
+    const trackedId = this.currentTrackedId
+    void confirmDialog({
+      title: 'Reset & re-sync episodes?',
+      message:
         'Delete ALL episode records for this show and re-sync from the provider?\n\nUse this if the dashboard shows episodes from other shows (data contamination).',
-      )
-    )
-      return
-    this.apiClient
-      .clearFailedPosts(this.currentTrackedId, true)
-      .then(({episodesReset}) => {
-        if (this.currentTrackedId && this.titleEl)
-          void this.loadShow(
-            this.currentTrackedId,
-            this.titleEl.textContent ?? '',
-          )
-        document.dispatchEvent(new CustomEvent('dashboard-refresh'))
-        if (episodesReset === 0)
-          alert('Episodes re-synced (no new posts scheduled).')
-      })
-      .catch(() => alert('Reset failed.'))
+      confirmLabel: 'Reset & Re-sync',
+      danger: true,
+    }).then(ok => {
+      if (!ok) return
+      this.apiClient
+        .clearFailedPosts(trackedId, true)
+        .then(({episodesReset}) => {
+          if (trackedId && this.titleEl)
+            void this.loadShow(trackedId, this.titleEl.textContent ?? '')
+          document.dispatchEvent(new CustomEvent('dashboard-refresh'))
+          if (episodesReset === 0)
+            showAppToast('Episodes re-synced (no new posts scheduled).')
+        })
+        .catch(() => showAppToast('Reset failed.'))
+    })
   }
 
   private async loadShow(trackedId: string, title: string): Promise<void> {
@@ -374,7 +414,7 @@ export class ShowDetailPage {
         this.apiClient.getTrackedEpisodes(trackedId),
         this.apiClient.getTrackedShowSettings(trackedId),
       ])
-      this.renderGrid(episodes, title, settings?.titleSeason ?? undefined)
+      this.renderGrid(episodes, title, settings)
     } catch (err) {
       this.gridEl.innerHTML = `<div class="search-error">Failed to load: ${err instanceof Error ? err.message : ''}</div>`
     }
@@ -396,8 +436,13 @@ export class ShowDetailPage {
   private renderGrid(
     episodes: any[],
     title: string,
-    titleSeason?: number,
+    settings?: {
+      titleSeason?: number | null
+      hubPostId?: string | null
+    } | null,
   ): void {
+    const titleSeason = settings?.titleSeason ?? undefined
+    const hubPostId = settings?.hubPostId ?? undefined
     if (episodes.length > 0 && this.subtitleEl) {
       const displaySeason =
         titleSeason ?? detectSeasonFromTitle(title) ?? episodes[0].seasonNumber
@@ -469,12 +514,42 @@ export class ShowDetailPage {
         return `<div class="episode-grid-item status-${displayStatus}"><span class="ep-grid-number">${ep.episodeNumber}</span><span class="ep-grid-title">${this.esc(ep.title)}</span><span class="ep-grid-date">${this.formatDate(ep.airDate)}${ep.airTime ? ` ${ep.airTime}` : ''}</span><span class="ep-grid-status">${icon}<span class="ep-grid-status-label">${label}</span></span>${actionsBtn}${error}</div>`
       })
       .join('')
-    this.gridEl.innerHTML = `<div class="episode-grid-items">${rows}</div>`
+    const hubHtml = hubPostId
+      ? `<div class="hub-panel" style="display:flex;align-items:center;gap:12px;background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--radius);padding:12px 14px;margin-bottom:12px;">
+          <span style="font-size:20px;">📌</span>
+          <div style="flex:1;min-width:0;">
+            <div style="font-size:14px;font-weight:600;">Episode Discussion Hub</div>
+            <div style="font-size:11px;color:var(--text-secondary);">Master index of every episode thread for this show</div>
+          </div>
+          <button class="ep-grid-menu-btn" id="btn-hub-actions" data-hub="1" title="Hub actions">⋮</button>
+        </div>`
+      : ''
+    this.gridEl.innerHTML = `${hubHtml}<div class="episode-grid-items">${rows}</div>`
+
+    // Wire the hub "⋮" menu — the same View / Edit / Delete bottom sheet the
+    // episode rows use. The hub is a Reddit post but not a ScheduledPost, so
+    // Edit/Delete go through the hub endpoints keyed by trackedId.
+    this.gridEl
+      .querySelector('#btn-hub-actions')
+      ?.addEventListener('click', e => {
+        e.stopPropagation()
+        if (!hubPostId) return
+        openEpisodeActionsSheet({
+          episodeLabel: 'Discussion Hub',
+          hasPost: true,
+          onView: () => navigateToRedditPost(hubPostId),
+          onEdit: () => this.openEditHubDialog(),
+          onDelete: () => this.confirmDeleteHub(),
+        })
+      })
 
     // Wire ⋮ buttons — show bottom sheet
     this.gridEl
       .querySelectorAll<HTMLElement>('.ep-grid-menu-btn')
       .forEach(btn => {
+        // The hub card's menu button also uses .ep-grid-menu-btn for styling —
+        // it is wired separately above, so skip it here.
+        if (btn.hasAttribute('data-hub')) return
         btn.addEventListener('click', e => {
           e.stopPropagation()
           // `data-pid` is the ScheduledPost ID (what the edit/delete endpoints
@@ -499,34 +574,79 @@ export class ShowDetailPage {
   }
 
   private openEditPostDialog(postId: string, episodeLabel: string): void {
-    const dialog = new EditPostDialog(
+    const dialog = new EditPostDialog({
       postId,
-      episodeLabel,
-      this.apiClient,
-      () =>
+      label: episodeLabel,
+      apiClient: this.apiClient,
+      onSaved: () =>
         this.loadShow(this.currentTrackedId!, this.titleEl?.textContent ?? ''),
-    )
+    })
     dialog.open()
   }
 
   private showDeleteConfirm(postId: string): void {
-    if (
-      !confirm(
+    void confirmDialog({
+      title: 'Delete discussion thread?',
+      message:
         'Delete this Reddit discussion thread?\n\nThis action cannot be undone.',
-      )
-    )
-      return
-    this.apiClient
-      .deletePost(postId)
-      .then(ok => {
-        if (ok)
-          void this.loadShow(
-            this.currentTrackedId!,
-            this.titleEl?.textContent ?? '',
-          )
-        else alert('Delete failed.')
-      })
-      .catch(() => alert('Delete failed.'))
+      confirmLabel: 'Delete',
+      danger: true,
+    }).then(ok => {
+      if (!ok) return
+      this.apiClient
+        .deletePost(postId)
+        .then(deleted => {
+          if (deleted)
+            void this.loadShow(
+              this.currentTrackedId!,
+              this.titleEl?.textContent ?? '',
+            )
+          else showAppToast('Delete failed.')
+        })
+        .catch(() => showAppToast('Delete failed.'))
+    })
+  }
+
+  /** Edit the show's Discussion Hub post (loads the live Reddit content). */
+  private openEditHubDialog(): void {
+    if (!this.currentTrackedId) return
+    const dialog = new EditPostDialog({
+      label: 'Discussion Hub',
+      dialogTitle: 'Edit Discussion Hub',
+      apiClient: this.apiClient,
+      loadContent: () =>
+        this.apiClient.getHubPostContent(this.currentTrackedId!),
+      saveContent: (body: string) =>
+        this.apiClient.updateHubPost(this.currentTrackedId!, body),
+      onSaved: () =>
+        this.loadShow(this.currentTrackedId!, this.titleEl?.textContent ?? ''),
+    })
+    dialog.open()
+  }
+
+  private confirmDeleteHub(): void {
+    if (!this.currentTrackedId) return
+    const trackedId = this.currentTrackedId
+    void confirmDialog({
+      title: 'Delete Discussion Hub?',
+      message:
+        'Delete the Discussion Hub post for this show?\n\nThe hub will be recreated automatically on the next schedule sync.',
+      confirmLabel: 'Delete',
+      danger: true,
+    }).then(ok => {
+      if (!ok) return
+      this.apiClient
+        .deleteHubPost(trackedId)
+        .then(deleted => {
+          if (deleted) {
+            void this.loadShow(trackedId, this.titleEl?.textContent ?? '')
+            document.dispatchEvent(new CustomEvent('dashboard-refresh'))
+          } else {
+            showAppToast('Delete failed.')
+          }
+        })
+        .catch(() => showAppToast('Delete failed.'))
+    })
   }
 
   private esc(text: string): string {
@@ -572,7 +692,6 @@ export class CountdownPage {
         <div class="timezone-bar">
           <span class="timezone-label">All times shown in</span>
           <div class="timezone-select-wrapper">
-            <input type="text" class="timezone-search" id="countdown-tz-search" placeholder="Search timezone..." autocomplete="off" />
             <select class="timezone-select" id="countdown-tz-select">
               ${this.tzOptions()}
             </select>
@@ -594,54 +713,8 @@ export class CountdownPage {
       })
     }
 
-    // Add search functionality
-    const searchInput = this.container.querySelector(
-      '#countdown-tz-search',
-    ) as HTMLInputElement | null
-    if (searchInput && select) {
-      searchInput.addEventListener('input', () => {
-        const query = searchInput.value.toLowerCase()
-        this.filterTimezoneOptions(select, query)
-      })
-    }
-
     void this.load()
     setInterval(() => this.tick(), 1000)
-  }
-
-  private filterTimezoneOptions(
-    select: HTMLSelectElement,
-    query: string,
-  ): void {
-    const options = select.querySelectorAll('option')
-    let hasVisible = false
-
-    options.forEach(option => {
-      const value = option.value.toLowerCase()
-      const text = option.textContent?.toLowerCase() || ''
-      const label = TimezoneSelectorUtils.getFriendlyLabel(
-        option.value,
-      ).toLowerCase()
-
-      const matches =
-        value.includes(query) || text.includes(query) || label.includes(query)
-      option.style.display = matches ? '' : 'none'
-
-      if (matches) hasVisible = true
-    })
-
-    // If only one option matches, auto-select it
-    if (hasVisible && query.length > 0) {
-      const visibleOptions = Array.from(options).filter(
-        o => o.style.display !== 'none',
-      )
-      if (visibleOptions.length === 1) {
-        const selectedOption = visibleOptions[0]!
-        select.value = selectedOption.value
-        this.tz = select.value
-        void this.load()
-      }
-    }
   }
 
   private tzOptions(): string {
@@ -856,31 +929,74 @@ export class PostSettingsPage {
   private async render(): Promise<void> {
     const detectedTz = Intl.DateTimeFormat().resolvedOptions().timeZone
     const tzOptions = generateTimezoneOptions(detectedTz)
-    this.container.innerHTML = `<div class="page-inner postsettings-inner"><div class="page-header"><h2>Post Settings</h2><p class="page-subtitle">Configure how episode discussion posts are created</p></div><div class="form-group"><label for="lead-time">Post Lead Time (minutes before airing)</label><input type="number" id="lead-time" class="form-input" value="0" min="0" max="1440" /><span>How many minutes before the episode airs should the post go live?</span></div><div class="form-group"><label for="flairs">Default Post Flair</label><select id="flairs" class="form-input"><option value="">None</option></select><span>Choose from the community's available flairs</span></div><div class="form-group"><label for="timezone">Timezone</label><div class="timezone-select-wrapper"><input type="text" class="timezone-search" id="timezone-search" placeholder="Search timezone..." autocomplete="off" /><select id="timezone" class="form-input">${tzOptions}</select></div><span>Auto-detected from your browser</span></div><button class="btn btn-primary" id="save-post-settings" style="margin-top:20px;width:100%;">Save Post Settings</button></div>`
-    const btn = this.container.querySelector('#save-post-settings')!
-    btn.addEventListener('click', () => {
-      const toast = document.getElementById('toast-container')
-      if (toast) {
-        const el = document.createElement('div')
-        el.className = 'toast'
-        el.textContent = 'Post settings saved!'
-        toast.appendChild(el)
-        setTimeout(() => el.remove(), 2500)
+    const apiClient = useApiClient()
+    const subreddit = (await apiClient.getCurrentSubreddit()) || ''
+    this.container.innerHTML = `<div class="page-inner postsettings-inner"><div class="page-header"><h2>Post Settings</h2><p class="page-subtitle">Configure how episode discussion posts are created</p></div><div class="form-group"><label for="lead-time">Post Lead Time (minutes before airing)</label><input type="number" id="lead-time" class="form-input" value="0" min="0" max="1440" /><span>How many minutes before the episode airs should the post go live?</span></div><div class="form-group"><label for="flairs">Default Post Flair</label><select id="flairs" class="form-input"><option value="">None</option></select><span>Choose from the community's available flairs</span></div><div class="form-group"><label for="timezone">Timezone</label><div class="timezone-select-wrapper"><select id="timezone" class="form-input">${tzOptions}</select></div><span>Auto-detected from your browser</span></div><button class="btn btn-primary" id="save-post-settings" style="margin-top:20px;width:100%;">Save Post Settings</button></div>`
+    const btn = this.container.querySelector<HTMLButtonElement>(
+      '#save-post-settings',
+    )!
+    btn.addEventListener('click', async () => {
+      const leadInput = this.container.querySelector(
+        '#lead-time',
+      ) as HTMLInputElement | null
+      const flairSelect = this.container.querySelector(
+        '#flairs',
+      ) as HTMLSelectElement | null
+      const tzSelect = this.container.querySelector(
+        '#timezone',
+      ) as HTMLSelectElement | null
+      btn.disabled = true
+      btn.textContent = 'Saving...'
+      try {
+        await apiClient.saveSettings(
+          {
+            defaultPostLeadTimeMinutes: Math.max(
+              0,
+              Number(leadInput?.value ?? 0),
+            ),
+            timezone: tzSelect?.value ?? 'UTC',
+            postFlairTemplateId: flairSelect?.value || undefined,
+            postFlairText:
+              flairSelect?.selectedOptions[0]?.textContent || undefined,
+          },
+          subreddit,
+        )
+        showAppToast('Post settings saved.')
+      } catch {
+        showAppToast('Failed to save post settings.')
+      } finally {
+        btn.disabled = false
+        btn.textContent = 'Save Post Settings'
       }
     })
-    void this.loadFlairs()
+    void this.loadFlairs().then(() => this.loadSettings(apiClient, subreddit))
+  }
 
-    // Add search functionality for timezone selector
-    const tzSearch = this.container.querySelector(
-      '#timezone-search',
-    ) as HTMLInputElement | null
-    const tzSelect = this.container.querySelector(
-      '#timezone',
-    ) as HTMLSelectElement | null
-    if (tzSearch && tzSelect) {
-      tzSearch.addEventListener('input', () => {
-        this.filterTimezoneOptions(tzSelect, tzSearch.value)
-      })
+  /** Populate the form from the persisted settings. */
+  private async loadSettings(
+    apiClient: ApiClient,
+    subreddit: string,
+  ): Promise<void> {
+    try {
+      const settings = await apiClient.getSettings(subreddit)
+      if (!settings) return
+      const leadInput = this.container.querySelector(
+        '#lead-time',
+      ) as HTMLInputElement | null
+      if (leadInput)
+        leadInput.value = String(settings.defaultPostLeadTimeMinutes)
+      const tzSelect = this.container.querySelector(
+        '#timezone',
+      ) as HTMLSelectElement | null
+      if (tzSelect && settings.timezone) tzSelect.value = settings.timezone
+      if (settings.postFlairTemplateId) {
+        const flairSelect = this.container.querySelector(
+          '#flairs',
+        ) as HTMLSelectElement | null
+        if (flairSelect) flairSelect.value = settings.postFlairTemplateId
+      }
+    } catch {
+      // Load failure keeps the defaults.
     }
   }
 
@@ -904,28 +1020,6 @@ export class PostSettingsPage {
           select.appendChild(opt)
         }
     } catch {}
-  }
-
-  private filterTimezoneOptions(
-    select: HTMLSelectElement,
-    query: string,
-  ): void {
-    const options = select.querySelectorAll('option')
-    const lowerQuery = query.toLowerCase()
-
-    options.forEach(option => {
-      const value = option.value.toLowerCase()
-      const text = option.textContent?.toLowerCase() || ''
-      const label = TimezoneSelectorUtils.getFriendlyLabel(
-        option.value,
-      ).toLowerCase()
-
-      const matches =
-        value.includes(lowerQuery) ||
-        text.includes(lowerQuery) ||
-        label.includes(lowerQuery)
-      option.style.display = matches ? '' : 'none'
-    })
   }
 }
 
@@ -1151,18 +1245,80 @@ export class GeneralSettingsPage {
       <div class="cleanup-status" id="cleanup-status" hidden></div>`
       : ''
 
-    this.container.innerHTML = `<div class="page-inner settings-inner"><div class="page-header"><h2>General Settings</h2><p class="page-subtitle">Manage app behavior and preferences</p></div><div class="settings-section"><div class="settings-section-title">Scheduling</div><label class="settings-row"><div class="settings-row-text"><span>Automatic Scheduling</span><span class="settings-label">Auto-create discussion posts on schedule</span></div><input type="checkbox" id="scheduling-toggle" checked /></label><label class="settings-row"><div class="settings-row-text"><span>Auto Sync Episode Data</span><span class="settings-label">Every</span></div><select class="form-input" id="sync-interval" style="width:auto;min-width:130px;"><option value="1">1 hour</option><option value="3">3 hours</option><option value="6" selected>6 hours</option><option value="12">12 hours</option><option value="24">24 hours</option></select></label></div><div class="settings-section"><div class="settings-section-title">Defaults</div><div class="form-group"><label for="default-tz">Default Time Zone</label><div class="timezone-select-wrapper"><input type="text" class="timezone-search" id="default-tz-search" placeholder="Search timezone..." autocomplete="off" /><select id="default-tz" class="form-input">${tzOptions}</select></div></div><div class="form-group"><label for="default-lead">Default Post Lead Time</label><select id="default-lead" class="form-input"><option value="0">At air time</option><option value="5">5 minutes before</option><option value="15">15 minutes before</option><option value="30" selected>30 minutes before</option><option value="60">1 hour before</option><option value="120">2 hours before</option></select></div><div class="form-group"><label for="default-flair">Default Post Flair</label><select id="default-flair" class="form-input"><option value="">None</option></select></div></div><div class="settings-section"><div class="settings-section-title">Notifications</div><label class="settings-row"><div class="settings-row-text"><span>Failed posts</span></div><input type="checkbox" id="notify-failed" checked /></label><label class="settings-row"><div class="settings-row-text"><span>Episode schedule changes</span></div><input type="checkbox" id="notify-schedule" checked /></label><label class="settings-row"><div class="settings-row-text"><span>Provider outages</span></div><input type="checkbox" id="notify-outage" /></label></div><div class="settings-section"><div class="settings-section-title">Maintenance</div><div style="display:flex;gap:10px;"><button class="btn" id="btn-sync-all" style="flex:1;">Sync All Shows</button><button class="btn" id="btn-refresh-cache" style="flex:1;">Refresh Cache</button></div></div><div class="settings-section danger"><div class="settings-section-title">Danger Zone</div><label class="settings-row"><div class="settings-row-text"><span>Pause Automatic Posting</span></div><input type="checkbox" id="pause-posting" /></label>${deleteTestPostsHtml}</div><button class="btn btn-primary" id="save-general" style="margin-top:20px;width:100%;">Save Settings</button></div>`
-    const btn = this.container.querySelector('#save-general')!
-    btn.addEventListener('click', () => {
-      const toast = document.getElementById('toast-container')
-      if (toast) {
-        const el = document.createElement('div')
-        el.className = 'toast'
-        el.textContent = 'Settings saved!'
-        toast.appendChild(el)
-        setTimeout(() => el.remove(), 2500)
+    this.container.innerHTML = `<div class="page-inner settings-inner"><div class="page-header"><h2>General Settings</h2><p class="page-subtitle">Manage app behavior and preferences</p></div><div class="settings-section"><div class="settings-section-title">Scheduling</div><label class="settings-row"><div class="settings-row-text"><span>Automatic Scheduling</span><span class="settings-label">Auto-create discussion posts on schedule</span></div><input type="checkbox" id="scheduling-toggle" checked /></label><label class="settings-row"><div class="settings-row-text"><span>Auto Sync Episode Data</span><span class="settings-label">Every</span></div><select class="form-input" id="sync-interval" style="width:auto;min-width:130px;"><option value="1">1 hour</option><option value="3">3 hours</option><option value="6" selected>6 hours</option><option value="12">12 hours</option><option value="24">24 hours</option></select></label></div><div class="settings-section"><div class="settings-section-title">Defaults</div><div class="form-group"><label for="default-tz">Default Time Zone</label><div class="timezone-select-wrapper"><select id="default-tz" class="form-input">${tzOptions}</select></div></div><div class="form-group"><label for="default-lead">Default Post Lead Time</label><select id="default-lead" class="form-input"><option value="0" selected>At air time</option><option value="5">5 minutes before</option><option value="15">15 minutes before</option><option value="30">30 minutes before</option><option value="60">1 hour before</option><option value="120">2 hours before</option></select></div><div class="form-group"><label for="default-flair">Default Post Flair</label><select id="default-flair" class="form-input"><option value="">None</option></select></div></div><div class="settings-section"><div class="settings-section-title">Notifications</div><label class="settings-row"><div class="settings-row-text"><span>Failed posts</span></div><input type="checkbox" id="notify-failed" checked /></label><label class="settings-row"><div class="settings-row-text"><span>Episode schedule changes</span></div><input type="checkbox" id="notify-schedule" checked /></label><label class="settings-row"><div class="settings-row-text"><span>Provider outages</span></div><input type="checkbox" id="notify-outage" /></label></div><div class="settings-section"><div class="settings-section-title">Maintenance</div><div style="display:flex;gap:10px;"><button class="btn" id="btn-sync-all" style="flex:1;">Sync All Shows</button><button class="btn" id="btn-refresh-cache" style="flex:1;">Refresh Cache</button></div></div><div class="settings-section danger"><div class="settings-section-title">Danger Zone</div>${deleteTestPostsHtml}</div><button class="btn btn-primary" id="save-general" style="margin-top:20px;width:100%;">Save Settings</button></div>`
+    const btn =
+      this.container.querySelector<HTMLButtonElement>('#save-general')!
+    btn.addEventListener('click', async () => {
+      const schedulingToggle = this.container.querySelector(
+        '#scheduling-toggle',
+      ) as HTMLInputElement | null
+      const syncInterval = this.container.querySelector(
+        '#sync-interval',
+      ) as HTMLSelectElement | null
+      const leadSelect = this.container.querySelector(
+        '#default-lead',
+      ) as HTMLSelectElement | null
+      const tzSelect = this.container.querySelector(
+        '#default-tz',
+      ) as HTMLSelectElement | null
+      const flairSelect = this.container.querySelector(
+        '#default-flair',
+      ) as HTMLSelectElement | null
+      const notifyFailed = this.container.querySelector(
+        '#notify-failed',
+      ) as HTMLInputElement | null
+      const notifySchedule = this.container.querySelector(
+        '#notify-schedule',
+      ) as HTMLInputElement | null
+      const notifyOutage = this.container.querySelector(
+        '#notify-outage',
+      ) as HTMLInputElement | null
+
+      btn.disabled = true
+      btn.textContent = 'Saving...'
+      try {
+        await apiClient.saveSettings(
+          {
+            schedulingEnabled: schedulingToggle?.checked ?? true,
+            autoSyncIntervalHours: Number(syncInterval?.value ?? 6),
+            defaultPostLeadTimeMinutes: Number(leadSelect?.value ?? 0),
+            timezone: tzSelect?.value ?? 'UTC',
+            postFlairTemplateId: flairSelect?.value || undefined,
+            postFlairText:
+              flairSelect?.selectedOptions[0]?.textContent || undefined,
+            notifyFailedPosts: notifyFailed?.checked ?? true,
+            notifyScheduleChanges: notifySchedule?.checked ?? true,
+            notifyProviderOutages: notifyOutage?.checked ?? false,
+          },
+          currentSubreddit,
+        )
+        showAppToast('Settings saved.')
+      } catch {
+        showAppToast('Failed to save settings.')
+      } finally {
+        btn.disabled = false
+        btn.textContent = 'Save Settings'
       }
     })
+
+    // Automatic scheduling is the app's core feature — warn before it can be
+    // turned off (the toggle reverts unless the moderator confirms).
+    const schedulingToggleEl = this.container.querySelector(
+      '#scheduling-toggle',
+    ) as HTMLInputElement | null
+    schedulingToggleEl?.addEventListener('change', () => {
+      if (schedulingToggleEl.checked) return
+      void confirmDialog({
+        title: 'Disable automatic scheduling?',
+        message:
+          'Automatic scheduling is the core of this app — it discovers new episodes and creates discussion posts on time.\n\nWith it disabled, no new posts will be created until you turn it back on.',
+        confirmLabel: 'Disable',
+        danger: true,
+      }).then(ok => {
+        if (!ok) schedulingToggleEl.checked = true
+      })
+    })
+
     this.container
       .querySelector('#btn-sync-all')
       ?.addEventListener('click', async () => {
@@ -1212,21 +1368,10 @@ export class GeneralSettingsPage {
           setTimeout(() => el.remove(), 2500)
         }
       })
-    void this.loadFlairs()
+    void this.loadFlairs().then(() =>
+      this.loadSettings(apiClient, currentSubreddit),
+    )
     this.wireDeleteTestPosts(apiClient)
-
-    // Add search functionality for timezone selector
-    const tzSearch = this.container.querySelector(
-      '#default-tz-search',
-    ) as HTMLInputElement | null
-    const tzSelect = this.container.querySelector(
-      '#default-tz',
-    ) as HTMLSelectElement | null
-    if (tzSearch && tzSelect) {
-      tzSearch.addEventListener('input', () => {
-        this.filterTimezoneOptions(tzSelect, tzSearch.value)
-      })
-    }
   }
 
   /**
@@ -1307,6 +1452,40 @@ export class GeneralSettingsPage {
     })
   }
 
+  /** Populate the form from the persisted settings (server is source of truth). */
+  private async loadSettings(
+    apiClient: ApiClient,
+    subreddit: string,
+  ): Promise<void> {
+    try {
+      const settings = await apiClient.getSettings(subreddit)
+      if (!settings) return
+      const setChecked = (id: string, value: boolean): void => {
+        const el = this.container.querySelector(id) as HTMLInputElement | null
+        if (el) el.checked = value
+      }
+      const setSelect = (
+        id: string,
+        value: string | number | undefined,
+      ): void => {
+        const el = this.container.querySelector(id) as HTMLSelectElement | null
+        if (el && value !== undefined && value !== null)
+          el.value = String(value)
+      }
+      setChecked('#scheduling-toggle', settings.schedulingEnabled)
+      setChecked('#notify-failed', settings.notifyFailedPosts)
+      setChecked('#notify-schedule', settings.notifyScheduleChanges)
+      setChecked('#notify-outage', settings.notifyProviderOutages)
+      setSelect('#sync-interval', settings.autoSyncIntervalHours)
+      setSelect('#default-lead', settings.defaultPostLeadTimeMinutes)
+      setSelect('#default-tz', settings.timezone)
+      if (settings.postFlairTemplateId)
+        setSelect('#default-flair', settings.postFlairTemplateId)
+    } catch {
+      // Load failure keeps the built-in defaults.
+    }
+  }
+
   private async loadFlairs(): Promise<void> {
     const select = this.container.querySelector(
       '#default-flair',
@@ -1327,27 +1506,5 @@ export class GeneralSettingsPage {
           select.appendChild(opt)
         }
     } catch {}
-  }
-
-  private filterTimezoneOptions(
-    select: HTMLSelectElement,
-    query: string,
-  ): void {
-    const options = select.querySelectorAll('option')
-    const lowerQuery = query.toLowerCase()
-
-    options.forEach(option => {
-      const value = option.value.toLowerCase()
-      const text = option.textContent?.toLowerCase() || ''
-      const label = TimezoneSelectorUtils.getFriendlyLabel(
-        option.value,
-      ).toLowerCase()
-
-      const matches =
-        value.includes(lowerQuery) ||
-        text.includes(lowerQuery) ||
-        label.includes(lowerQuery)
-      option.style.display = matches ? '' : 'none'
-    })
   }
 }

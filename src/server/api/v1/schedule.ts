@@ -431,7 +431,9 @@ export async function handleGetPostContent(
  */
 type ModCheck = {ok: true; subredditName: string} | {ok: false}
 
-async function requireModerator(rspMsg: ServerResponse): Promise<ModCheck> {
+export async function requireModerator(
+  rspMsg: ServerResponse,
+): Promise<ModCheck> {
   const username = await reddit.getCurrentUsername()
   if (!username) {
     writeJson(403, {error: 'Not authenticated', status: 403}, rspMsg)

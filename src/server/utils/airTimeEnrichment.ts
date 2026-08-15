@@ -20,11 +20,29 @@ import {providerRegistry} from '../providers/ProviderRegistry.ts'
  * instead of carrying forward their stale air time. */
 export const AIR_TIME_ENRICHMENT_VERSION = 1
 
+/** Per-show title backoff for failed/no-match AnimeSchedule searches — the
+ * endpoint sometimes 500s (e.g. on accented queries), and a no-match means
+ * the show isn't on AnimeSchedule at all. Neither should be retried on every
+ * tick; each search can take 2-3s before it fails. */
+const searchBackoffUntil = new Map<string, number>()
+const SEARCH_BACKOFF_MS = 10 * 60 * 1000
+
 /** Extract the bare provider ID from the internal show ID (backward compat). */
 function extractExternalIdFromShowId(showId: string): string {
   const idx = showId.indexOf('-')
   if (idx < 0) return showId
   return showId.slice(idx + 1)
+}
+
+/** Strip trailing season markers so a failing verbose title search can be
+ * retried with the base title ("Swallowed Star 4th Season" → "Swallowed Star"). */
+function stripSeasonSuffix(title: string): string {
+  return title
+    .replace(/\s+\d+(st|nd|rd|th)\s+season$/i, '')
+    .replace(/\s+season\s+\d+$/i, '')
+    .replace(/\s+[ivx]+$/i, '')
+    .replace(/\s+\d+$/i, '')
+    .trim()
 }
 
 export async function enrichEpisodesAirTimeFromAnimeSchedule(
@@ -38,12 +56,33 @@ export async function enrichEpisodesAirTimeFromAnimeSchedule(
   if (!showTitle) return
 
   try {
-    const results = await asProvider.searchShows(showTitle)
-    // Prefer an exact title match; fall back to the first result.
+    const now = Date.now()
+    const backoffUntil = searchBackoffUntil.get(showTitle) ?? 0
+    if (now < backoffUntil) return
+
+    // AnimeSchedule's search endpoint sometimes 500s on verbose titles
+    // (e.g. "Swallowed Star 4th Season") — retry once with the base title.
+    let results = await asProvider.searchShows(showTitle)
+    if (results.length === 0) {
+      const base = stripSeasonSuffix(showTitle)
+      if (base !== showTitle) {
+        results = await asProvider.searchShows(base)
+      }
+    }
+    if (results.length === 0) {
+      // No AnimeSchedule match, or the search endpoint is erroring (it
+      // sometimes returns 500). Back off so this isn't retried every tick.
+      searchBackoffUntil.set(showTitle, now + SEARCH_BACKOFF_MS)
+      return
+    }
+    // Prefer an exact title match; then a result containing the full show
+    // title; then a result whose title the show title contains; else first.
+    const lower = showTitle.toLowerCase()
     const match =
-      results.find(
-        r => r.show.title?.toLowerCase() === showTitle.toLowerCase(),
-      ) ?? results[0]
+      results.find(r => r.show.title?.toLowerCase() === lower) ??
+      results.find(r => r.show.title?.toLowerCase().includes(lower)) ??
+      results.find(r => lower.includes(r.show.title?.toLowerCase() ?? '')) ??
+      results[0]
     if (!match) return
     const route =
       match.show.externalId ?? extractExternalIdFromShowId(match.show.id)

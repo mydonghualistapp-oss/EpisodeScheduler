@@ -36,10 +36,15 @@ import {
   PostRepository,
 } from '../../repositories/PostRepository.ts'
 import {ImageUploadService} from '../../services/ImageUploadService.ts'
+import {
+  RedditApiError,
+  RedditPostService,
+} from '../../services/reddit/RedditPostService.ts'
 import {SearchService} from '../../services/SearchService.ts'
 import {ScheduleService} from '../../services/schedule/ScheduleService.ts'
 import {StorageService} from '../../services/storage/StorageService.ts'
 import {EpisodeWorker} from '../../workers/EpisodeWorker.ts'
+import {requireModerator} from './schedule.ts'
 
 // Provider registration is async because Devvit Global Secrets
 // require settings.get() which is only available at request time.
@@ -677,6 +682,82 @@ export async function handleUntrackShow(
   }
 }
 
+/** POST /api/v1/shows/delete — permanently delete a show: its Discussion Hub
+ * and every posted episode thread are deleted from Reddit, pending/scheduled
+ * posts are cancelled, and all tracking/episode/post records are removed. */
+export async function handleDeleteShow(
+  reqMsg: IncomingMessage,
+  rspMsg: ServerResponse,
+): Promise<void> {
+  try {
+    const body = await readJson<{id: string; subreddit: string}>(reqMsg)
+    if (!body.id) {
+      writeJson(400, {error: 'Missing id', status: 400}, rspMsg)
+      return
+    }
+    const raw = await storage.get(`tracked:${body.id}`)
+    if (!raw) {
+      writeJson(404, {error: 'Tracked show not found', status: 404}, rspMsg)
+      return
+    }
+    const tracked = JSON.parse(raw) as TrackedShow
+
+    // Cancel pending/scheduled posts first so they don't persist as orphans.
+    const scheduleService = new ScheduleService(storage)
+    const cancelled = await scheduleService.cancelPendingPosts(body.id)
+
+    // Delete the hub post + every posted discussion thread (best-effort —
+    // a post that's already gone on Reddit shouldn't block the cleanup).
+    const redditPostService = new RedditPostService()
+    const postRepo = new PostRepository(storage)
+    const posts = await postRepo.getByTrackedShowId(body.id)
+    let deleted = 0
+    let failed = 0
+
+    const redditIds = [
+      ...(tracked.hubPostId ? [tracked.hubPostId] : []),
+      ...posts
+        .filter(p => p.status === 'posted' && p.redditPostId)
+        .map(p => p.redditPostId!),
+    ]
+    for (const redditId of redditIds) {
+      try {
+        await redditPostService.deletePost(redditId)
+        deleted++
+      } catch (err) {
+        failed++
+        console.error(
+          `[shows] Delete Reddit post ${redditId} failed: ` +
+            (err instanceof Error ? err.message : String(err)),
+        )
+      }
+    }
+
+    // Remove all post + episode records, then drop tracking.
+    for (const post of posts) {
+      await postRepo.delete(post.id).catch(() => {})
+    }
+    await new EpisodeRepository(storage)
+      .deleteByShowId(tracked.show.id)
+      .catch(() => {})
+    await storage.del(`tracked:${body.id}`)
+    await storage.hdel('tracked:all', [body.id])
+    if (body.subreddit) {
+      await storage.hdel(`tracked:subreddit:${body.subreddit}`, [body.id])
+    }
+
+    console.log(
+      `[shows] Deleted ${body.id}: cancelled ${cancelled} pending/scheduled, ` +
+        `deleted ${deleted} Reddit posts, ${failed} failed`,
+    )
+    writeJson(200, {success: true, cancelled, deleted, failed}, rspMsg)
+  } catch (err) {
+    const msg = `Delete show failed: ${err instanceof Error ? err.message : String(err)}`
+    console.error(msg)
+    writeJson(500, {error: msg, status: 500}, rspMsg)
+  }
+}
+
 /** GET /api/v1/shows/settings?trackedId=xxx — get tracked show config for Edit Settings dialog. */
 export async function handleGetShowSettings(
   reqMsg: IncomingMessage,
@@ -719,6 +800,7 @@ export async function handleGetShowSettings(
           contestMode: t.contestMode,
           lockAfterDays: t.lockAfterDays ?? null,
           backfillAiredEpisodes: t.backfillAiredEpisodes ?? false,
+          hubPostId: t.hubPostId ?? null,
         },
       },
       rspMsg,
@@ -750,7 +832,7 @@ export async function handleUpdateShowSettings(
       writeJson(400, {error: 'Missing trackedId', status: 400}, rspMsg)
       return
     }
-    const raw = await storage.hget(`tracked:${body.trackedId}`, body.trackedId)
+    const raw = await storage.get(`tracked:${body.trackedId}`)
     if (!raw) {
       writeJson(404, {error: 'Tracked show not found', status: 404}, rspMsg)
       return
@@ -768,14 +850,162 @@ export async function handleUpdateShowSettings(
     if (body.titleSeason !== undefined)
       t.titleSeason = body.titleSeason ?? undefined
     t.updatedAt = new Date()
-    await storage.hset(
-      `tracked:${body.trackedId}`,
-      body.trackedId,
-      JSON.stringify(t),
-    )
+    await storage.set(`tracked:${body.trackedId}`, JSON.stringify(t))
     writeJson(200, {success: true as const}, rspMsg)
   } catch (err) {
     const msg = `Update show settings failed: ${err instanceof Error ? err.message : String(err)}`
+    console.error(msg)
+    writeJson(500, {error: msg, status: 500}, rspMsg)
+  }
+}
+
+/** GET /api/v1/shows/hub-content?trackedId=... — fetch the live Discussion Hub
+ * post (title/body) so the edit dialog loads the current Reddit content. */
+export async function handleGetHubContent(
+  reqMsg: IncomingMessage,
+  rspMsg: ServerResponse,
+): Promise<void> {
+  try {
+    const url = new URL(
+      reqMsg.url ?? '',
+      `http://${reqMsg.headers.host ?? 'localhost'}`,
+    )
+    const trackedId = url.searchParams.get('trackedId')
+    if (!trackedId) {
+      writeJson(400, {error: 'Missing trackedId', status: 400}, rspMsg)
+      return
+    }
+    // Only subreddit moderators may edit the hub post.
+    const auth = await requireModerator(rspMsg)
+    if (!auth.ok) return
+
+    const raw = await storage.get(`tracked:${trackedId}`)
+    if (!raw) {
+      writeJson(404, {error: 'Tracked show not found', status: 404}, rspMsg)
+      return
+    }
+    const tracked = JSON.parse(raw) as TrackedShow
+    if (!tracked.hubPostId) {
+      writeJson(
+        404,
+        {error: 'This show has no Discussion Hub post yet', status: 404},
+        rspMsg,
+      )
+      return
+    }
+    const content = await new RedditPostService().getPostContent(
+      tracked.hubPostId,
+    )
+    writeJson(
+      200,
+      {
+        success: true as const,
+        data: {title: content.title, body: content.body},
+      },
+      rspMsg,
+    )
+  } catch (err) {
+    const msg = `Get hub content failed: ${err instanceof Error ? err.message : String(err)}`
+    console.error(msg)
+    writeJson(500, {error: msg, status: 500}, rspMsg)
+  }
+}
+
+/** POST /api/v1/shows/hub-edit — edit the Discussion Hub post body in place. */
+export async function handleEditHubPost(
+  reqMsg: IncomingMessage,
+  rspMsg: ServerResponse,
+): Promise<void> {
+  try {
+    const body = await readJson<{trackedId: string; newBody: string}>(reqMsg)
+    if (!body.trackedId || !body.newBody) {
+      writeJson(
+        400,
+        {error: 'Missing trackedId or newBody', status: 400},
+        rspMsg,
+      )
+      return
+    }
+    if (body.newBody.trim().length === 0) {
+      writeJson(400, {error: 'Post body cannot be empty', status: 400}, rspMsg)
+      return
+    }
+    // Only subreddit moderators may edit the hub post.
+    const auth = await requireModerator(rspMsg)
+    if (!auth.ok) return
+
+    const raw = await storage.get(`tracked:${body.trackedId}`)
+    if (!raw) {
+      writeJson(404, {error: 'Tracked show not found', status: 404}, rspMsg)
+      return
+    }
+    const tracked = JSON.parse(raw) as TrackedShow
+    if (!tracked.hubPostId) {
+      writeJson(
+        404,
+        {error: 'This show has no Discussion Hub post yet', status: 404},
+        rspMsg,
+      )
+      return
+    }
+    await new RedditPostService().editPost(tracked.hubPostId, body.newBody)
+    console.log(
+      `[shows] Hub edited: trackedId="${body.trackedId}" redditPostId="${tracked.hubPostId}"`,
+    )
+    writeJson(200, {success: true as const}, rspMsg)
+  } catch (err) {
+    if (err instanceof RedditApiError) {
+      const status = err.code === 'NOT_FOUND' ? 404 : 500
+      console.error(
+        `Hub edit failed: ${err.message} (code=${err.code ?? 'unknown'})`,
+      )
+      writeJson(status, {error: err.message, status}, rspMsg)
+      return
+    }
+    const msg = `Hub edit failed: ${err instanceof Error ? err.message : String(err)}`
+    console.error(msg)
+    writeJson(500, {error: msg, status: 500}, rspMsg)
+  }
+}
+
+/** POST /api/v1/shows/hub-delete — delete the Discussion Hub post from Reddit
+ * and forget it, so the scheduler recreates it on the next sync tick. */
+export async function handleDeleteHubPost(
+  reqMsg: IncomingMessage,
+  rspMsg: ServerResponse,
+): Promise<void> {
+  try {
+    const body = await readJson<{trackedId: string}>(reqMsg)
+    if (!body.trackedId) {
+      writeJson(400, {error: 'Missing trackedId', status: 400}, rspMsg)
+      return
+    }
+    const raw = await storage.get(`tracked:${body.trackedId}`)
+    if (!raw) {
+      writeJson(404, {error: 'Tracked show not found', status: 404}, rspMsg)
+      return
+    }
+    const tracked = JSON.parse(raw) as TrackedShow
+    if (!tracked.hubPostId) {
+      writeJson(200, {success: true as const}, rspMsg)
+      return
+    }
+    // Best-effort — a hub that is already gone on Reddit shouldn't block cleanup.
+    try {
+      await new RedditPostService().deletePost(tracked.hubPostId)
+    } catch (err) {
+      console.error(
+        `[shows] Delete hub post ${tracked.hubPostId} failed: ` +
+          (err instanceof Error ? err.message : String(err)),
+      )
+    }
+    tracked.hubPostId = undefined
+    tracked.hubBodyHash = undefined
+    await storage.set(`tracked:${body.trackedId}`, JSON.stringify(tracked))
+    console.log(`[shows] Hub deleted: trackedId="${body.trackedId}"`)
+    writeJson(200, {success: true as const}, rspMsg)
+  } catch (err) {
+    const msg = `Hub delete failed: ${err instanceof Error ? err.message : String(err)}`
     console.error(msg)
     writeJson(500, {error: msg, status: 500}, rspMsg)
   }
