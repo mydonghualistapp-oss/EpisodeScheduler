@@ -7,10 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import {describe, it, mock} from 'node:test'
-import type {
-  Comment,
-  Post,
-} from '@devvit/public-api/apis/reddit/models/index.js'
+import type {Comment, Post} from '@devvit/reddit'
 
 import {RedditApiError, RedditPostService} from './RedditPostService.ts'
 
