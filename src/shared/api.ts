@@ -270,8 +270,12 @@ export const EndpointMethod = {
  * is only surfaced in this subreddit (and in local dev/playtest, where the
  * current subreddit resolves to an empty string) so it never appears in other
  * subreddits once the app is published.
+ *
+ * NOTE: temporarily set to `lanternstvshow` for playtesting the public
+ * countdown / moderator-only hybrid view. Restore `episodescheduler_dev`
+ * (and devvit.json `dev.subreddit`) once that testing is done.
  */
-export const TEST_SUBREDDIT = 'episodescheduler_dev'
+export const TEST_SUBREDDIT = 'lanternstvshow'
 
 /** Response from the dev-only cleanup endpoint (dry-run or confirmed delete). */
 export type DevCleanupRsp =
