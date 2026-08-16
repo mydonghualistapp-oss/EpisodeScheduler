@@ -29,7 +29,7 @@ A **Devvit** app for Reddit that automatically schedules and posts episode discu
 
 Opening the app shows the landing page — an overview of what Episode Scheduler does (track shows, auto-sync schedules, auto-post discussion threads). Click **Start Scheduling** to open the full dashboard in fullscreen.
 
-![Landing page](screenshots/EpisodeSchedulerLandingpage.PNG)
+![Landing page](https://raw.githubusercontent.com/mydonghualistapp-oss/EpisodeScheduler/main/screenshots/EpisodeSchedulerLandingpage.PNG)
 
 ### Dashboard
 
@@ -42,7 +42,7 @@ The dashboard is your command center. It shows a summary bar with counts for:
 
 Use the search bar to find shows, and click any tracked show to open its episode detail view.
 
-![Dashboard](screenshots/EpisodeSchedulerDashboard.PNG)
+![Dashboard](https://raw.githubusercontent.com/mydonghualistapp-oss/EpisodeScheduler/main/screenshots/EpisodeSchedulerDashboard.PNG)
 
 ### Searching & Tracking Shows
 
@@ -55,7 +55,7 @@ Search results come from multiple providers:
 | SIMKL | Anime, donghua |
 | AniList | Anime, donghua (adds external & streaming links) |
 
-![Searching for shows](screenshots/EpisodeSchedulerSearch.PNG)
+![Searching for shows](https://raw.githubusercontent.com/mydonghualistapp-oss/EpisodeScheduler/main/screenshots/EpisodeSchedulerSearch.PNG)
 
 When you find a show, click **+ Track**. The dialog lets you configure:
 
@@ -67,7 +67,7 @@ When you find a show, click **+ Track**. The dialog lets you configure:
 
 > The subreddit is read-only in this dialog — discussion threads are always posted to the subreddit the app is installed in.
 
-![Track configuration](screenshots/EpisodeScheduleTrackConfig.png)
+![Track configuration](https://raw.githubusercontent.com/mydonghualistapp-oss/EpisodeScheduler/main/screenshots/EpisodeScheduleTrackConfig.png)
 
 Once tracked, the show appears in your dashboard and the scheduler picks it up on the next tick.
 
@@ -82,7 +82,7 @@ Click a tracked show to see its episode grid. Each episode shows:
 
 The page also shows the show's **Discussion Hub** card (view/edit/delete), and lets you **Edit Settings**, **Sync Now**, clear failed posts, or reset & re-sync the show.
 
-![Show detail & episode grid](screenshots/EpisodeSchedulerShowDetail.PNG)
+![Show detail & episode grid](https://raw.githubusercontent.com/mydonghualistapp-oss/EpisodeScheduler/main/screenshots/EpisodeSchedulerShowDetail.PNG)
 
 ### Episode Discussion Posts
 
@@ -99,13 +99,13 @@ Every episode gets a formatted discussion thread containing:
 
 The Discussion Hub is **stickied and locked** (no comments) and acts as the season's index — every episode thread links back to it, and it updates automatically as episodes air.
 
-![Episode posts & Discussion Hub](screenshots/EpisodeSchedulerPostsandHub.PNG)
+![Episode posts & Discussion Hub](https://raw.githubusercontent.com/mydonghualistapp-oss/EpisodeScheduler/main/screenshots/EpisodeSchedulerPostsandHub.PNG)
 
 ### Countdowns
 
 The **Countdowns** page shows the next episode for every tracked show, counting down to when the discussion **post goes live** (air time minus lead time). Once a post is live, the countdown switches to the episode's air time.
 
-![Countdowns](screenshots/EpisodeSchedulerCountDowns.PNG)
+![Countdowns](https://raw.githubusercontent.com/mydonghualistapp-oss/EpisodeScheduler/main/screenshots/EpisodeSchedulerCountDowns.PNG)
 
 ### Templates
 
@@ -126,7 +126,7 @@ The **Settings** page lets you configure global defaults:
 
 Per-show settings (lead time, flair, season override) are configured when you track a show or via the show detail page.
 
-![Settings](screenshots/EpisodeSchedulerSettings.PNG)
+![Settings](https://raw.githubusercontent.com/mydonghualistapp-oss/EpisodeScheduler/main/screenshots/EpisodeSchedulerSettings.PNG)
 
 ## Data Sources
 
