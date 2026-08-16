@@ -239,8 +239,6 @@ export class EpisodeWorker {
             status: 'pending',
             retryCount: 0,
             maxRetries: 3,
-            contestMode: trackedShow.contestMode,
-            lockAfterDays: trackedShow.lockAfterDays ?? null,
             createdAt: new Date(),
             updatedAt: new Date(),
           }

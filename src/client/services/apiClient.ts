@@ -86,9 +86,8 @@ export class ApiClient {
     config?: Partial<{
       titleTemplate: string
       postLeadTimeMinutes: number
-      stickyPost: boolean
-      contestMode: boolean
-      lockAfterDays: number | null
+      flairTemplateId: string
+      flairText: string
       backfillAiredEpisodes: boolean
       titleSeason: number | null
     }>,
@@ -408,9 +407,8 @@ export class ApiClient {
     titleSeason: number | null
     titleTemplate: string
     postLeadTimeMinutes: number
-    stickyPost: boolean
-    contestMode: boolean
-    lockAfterDays: number | null
+    flairTemplateId: string | null
+    flairText: string | null
     backfillAiredEpisodes: boolean
     hubPostId: string | null
   } | null> {
@@ -431,9 +429,8 @@ export class ApiClient {
     config: {
       titleTemplate: string
       postLeadTimeMinutes: number
-      stickyPost: boolean
-      contestMode: boolean
-      lockAfterDays: number | null
+      flairTemplateId: string | null
+      flairText: string | null
       backfillAiredEpisodes: boolean
       titleSeason?: number | null
     },

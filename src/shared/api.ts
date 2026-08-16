@@ -51,9 +51,10 @@ export type TrackShowReq = {
   titleSeason?: number | null
   postLeadTimeMinutes?: number
   titleTemplate?: string
-  stickyPost?: boolean
-  contestMode?: boolean
-  lockAfterDays?: number | null
+  /** Post flair template id applied to all episode threads + the hub. */
+  flairTemplateId?: string
+  /** Human-readable flair text (for display). */
+  flairText?: string
   backfillAiredEpisodes?: boolean
   scheduleOverride?: ScheduleOverride
 }

@@ -100,6 +100,10 @@ export class SyncWorker {
               freshShow.externalLinks = trackedShow.show.externalLinks
             if (!freshShow.streamingLinks?.length)
               freshShow.streamingLinks = trackedShow.show.streamingLinks
+            if (!freshShow.writers?.length)
+              freshShow.writers = trackedShow.show.writers
+            if (!freshShow.directors?.length)
+              freshShow.directors = trackedShow.show.directors
             await this.showRepo.save(freshShow)
             // Persist the enriched show back into the tracked show too, so the
             // posting flow (which reads trackedShow.show) picks up metadata the

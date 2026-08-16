@@ -478,6 +478,9 @@ async function handleCountdowns(rspMsg: ServerResponse): Promise<void> {
       episodeNumber: number
       episodeTitle: string
       airDateTimeUtc: string
+      /** When the discussion post goes live = air time − lead time. */
+      postAtUtc: string
+      postLeadMinutes: number
     }[] = []
 
     for (const tracked of shows) {
@@ -496,6 +499,14 @@ async function handleCountdowns(rspMsg: ServerResponse): Promise<void> {
           : null
       if (!airTime) continue
 
+      // The countdown reflects when the discussion POST goes live, not just
+      // when the episode airs: air time minus the per-show lead time. A lead of
+      // 30 minutes on an episode airing in an hour counts down to ~30 minutes.
+      const postLeadMinutes = tracked.postLeadTimeMinutes || 0
+      const postAtUtc = new Date(
+        new Date(airTime).getTime() - postLeadMinutes * 60_000,
+      ).toISOString()
+
       results.push({
         showTitle: tracked.show.title,
         showYear: tracked.show.year || 0,
@@ -505,6 +516,8 @@ async function handleCountdowns(rspMsg: ServerResponse): Promise<void> {
         episodeNumber: next.episodeNumber,
         episodeTitle: next.title,
         airDateTimeUtc: airTime,
+        postAtUtc,
+        postLeadMinutes,
       })
     }
 

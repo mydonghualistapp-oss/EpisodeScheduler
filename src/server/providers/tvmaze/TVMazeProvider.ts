@@ -183,7 +183,46 @@ export class TVMazeProvider implements IEpisodeProvider {
     if (!response.ok) return null
 
     const rawShow = (await response.json()) as TVMazeShow
-    return this.mapTVMazeShowToShow(rawShow)
+    const show = this.mapTVMazeShowToShow(rawShow)
+
+    // Crew (writers/directors) — best-effort. A failed crew fetch must never
+    // fail the whole show lookup; it simply leaves writers/directors unset.
+    const crew = await this.fetchCrew(externalId)
+    if (crew) {
+      const writers = crew
+        .filter(c => c.type === 'Writer')
+        .map(c => c.person?.name)
+        .filter((name): name is string => Boolean(name))
+      const directors = crew
+        .filter(c => c.type === 'Director')
+        .map(c => c.person?.name)
+        .filter((name): name is string => Boolean(name))
+      if (writers.length) show.writers = writers
+      if (directors.length) show.directors = directors
+    }
+
+    return show
+  }
+
+  /** Fetch the show's crew list from TVMaze (`/shows/{id}/crew`). Returns the
+   *  raw entries; each has `type` (e.g. "Writer", "Director") and `person.name`. */
+  private async fetchCrew(
+    showExternalId: string,
+  ): Promise<{type: string; person?: {name?: string}}[] | null> {
+    try {
+      const response = await fetch(
+        `${this.baseUrl}/shows/${showExternalId}/crew`,
+        {signal: AbortSignal.timeout(10_000)},
+      )
+      if (!response.ok) return null
+      return (await response.json()) as {type: string; person?: {name?: string}}[]
+    } catch (err) {
+      console.error(
+        `[TVMaze] Crew fetch failed for show ${showExternalId}: ` +
+          `${err instanceof Error ? err.message : String(err)}`,
+      )
+      return null
+    }
   }
 
   /**

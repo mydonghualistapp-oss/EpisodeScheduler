@@ -481,9 +481,8 @@ export async function handleTrackShow(
       isActive: true,
       postLeadTimeMinutes: body.postLeadTimeMinutes ?? 60,
       titleTemplate: body.titleTemplate,
-      stickyPost: body.stickyPost ?? false,
-      contestMode: body.contestMode ?? false,
-      lockAfterDays: body.lockAfterDays ?? null,
+      flairTemplateId: body.flairTemplateId,
+      flairText: body.flairText,
       backfillAiredEpisodes: body.backfillAiredEpisodes ?? false,
       createdAt: now,
       updatedAt: now,
@@ -536,6 +535,10 @@ export async function handleTrackShow(
           freshShow.externalLinks = trackedShow.show.externalLinks
         if (!freshShow.streamingLinks?.length)
           freshShow.streamingLinks = trackedShow.show.streamingLinks
+        if (!freshShow.writers?.length)
+          freshShow.writers = trackedShow.show.writers
+        if (!freshShow.directors?.length)
+          freshShow.directors = trackedShow.show.directors
         trackedShow.show = freshShow
         await storage.set(`tracked:${id}`, JSON.stringify(trackedShow))
         await storage.set(
@@ -796,9 +799,8 @@ export async function handleGetShowSettings(
           titleSeason: t.titleSeason ?? null,
           titleTemplate: t.titleTemplate ?? '',
           postLeadTimeMinutes: t.postLeadTimeMinutes,
-          stickyPost: t.stickyPost,
-          contestMode: t.contestMode,
-          lockAfterDays: t.lockAfterDays ?? null,
+          flairTemplateId: t.flairTemplateId ?? null,
+          flairText: t.flairText ?? null,
           backfillAiredEpisodes: t.backfillAiredEpisodes ?? false,
           hubPostId: t.hubPostId ?? null,
         },
@@ -822,9 +824,8 @@ export async function handleUpdateShowSettings(
       trackedId: string
       titleTemplate?: string
       postLeadTimeMinutes?: number
-      stickyPost?: boolean
-      contestMode?: boolean
-      lockAfterDays?: number | null
+      flairTemplateId?: string
+      flairText?: string
       backfillAiredEpisodes?: boolean
       titleSeason?: number | null
     }>(reqMsg)
@@ -841,9 +842,10 @@ export async function handleUpdateShowSettings(
     if (body.titleTemplate !== undefined) t.titleTemplate = body.titleTemplate
     if (body.postLeadTimeMinutes !== undefined)
       t.postLeadTimeMinutes = body.postLeadTimeMinutes
-    if (body.stickyPost !== undefined) t.stickyPost = body.stickyPost
-    if (body.contestMode !== undefined) t.contestMode = body.contestMode
-    if (body.lockAfterDays !== undefined) t.lockAfterDays = body.lockAfterDays
+    // null/undefined clears the flair (revert to subreddit default).
+    if (body.flairTemplateId !== undefined)
+      t.flairTemplateId = body.flairTemplateId || undefined
+    if (body.flairText !== undefined) t.flairText = body.flairText || undefined
     if (body.backfillAiredEpisodes !== undefined)
       t.backfillAiredEpisodes = body.backfillAiredEpisodes
     // null clears the override (revert to the episode's real season).

@@ -121,39 +121,6 @@ export class RedditPostService {
   }
 
   /**
-   * Enable contest mode (randomized comment sort + hidden vote scores).
-   *
-   * @throws {RedditApiError} if the call fails
-   */
-  async setContestMode(postId: string): Promise<void> {
-    const fullPostId = (
-      postId.startsWith('t3_') ? postId : `t3_${postId}`
-    ) as `t3_${string}`
-
-    try {
-      const post = await this.redditApiClient.getPostById(fullPostId)
-      if (typeof (post as any).setContestMode === 'function') {
-        await (post as any).setContestMode(true)
-      } else {
-        // Fall back to the Reddit API setPostFlair-style contest mode call
-        await this.redditApiClient.setContestMode({
-          postId: fullPostId,
-          subredditName: post.subredditName,
-          contestMode: true,
-        })
-      }
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
-      const code = this.inferErrorCode(message)
-      throw new RedditApiError(
-        `Failed to enable contest mode on ${postId}: ${message}`,
-        'setContestMode',
-        code,
-      )
-    }
-  }
-
-  /**
    * Lock a post (disables new comments). Used for auto-lock after N days.
    *
    * @throws {RedditApiError} if the call fails

@@ -199,9 +199,8 @@ export class ShowDetailPage {
               {
                 titleTemplate: config.titleTemplate,
                 postLeadTimeMinutes: config.postLeadTimeMinutes,
-                stickyPost: config.stickyPost,
-                contestMode: config.contestMode,
-                lockAfterDays: config.lockAfterDays,
+                flairTemplateId: config.flairTemplateId ?? null,
+                flairText: config.flairText ?? null,
                 backfillAiredEpisodes: config.backfillAiredEpisodes,
                 titleSeason: config.titleSeason ?? null,
               },
@@ -220,9 +219,8 @@ export class ShowDetailPage {
           {
             titleTemplate: settings.titleTemplate,
             postLeadTimeMinutes: settings.postLeadTimeMinutes,
-            stickyPost: settings.stickyPost,
-            contestMode: settings.contestMode,
-            lockAfterDays: settings.lockAfterDays,
+            flairTemplateId: settings.flairTemplateId ?? undefined,
+            flairText: settings.flairText ?? undefined,
             backfillAiredEpisodes: settings.backfillAiredEpisodes,
             titleSeason: settings.titleSeason,
           },
@@ -738,7 +736,20 @@ export class CountdownPage {
 
       const html = json.data
         .map((d: any) => {
-          const targetMs = new Date(d.airDateTimeUtc).getTime()
+          // Count down to when the discussion POST goes live (air − lead time)
+          // when a lead time is configured; otherwise the air time itself.
+          // Once the post time passes (post is live) but the episode hasn't
+          // aired yet, switch the target to the AIR time so the countdown
+          // never sits at zeros for the lead-time gap.
+          const now = Date.now()
+          const airMs = new Date(d.airDateTimeUtc).getTime()
+          const postMs = d.postAtUtc ? new Date(d.postAtUtc).getTime() : airMs
+          const postIsLive = postMs <= now
+          const targetMs = postIsLive ? airMs : postMs
+          const targetUtc = postIsLive
+            ? d.airDateTimeUtc
+            : d.postAtUtc || d.airDateTimeUtc
+
           // Type/release badge text
           const releaseType = d.type
             ? d.type.charAt(0).toUpperCase() + d.type.slice(1)
@@ -748,8 +759,16 @@ export class CountdownPage {
             ? `EP ${d.episodeNumber} • ${releaseType} (${network})`
             : `EP ${d.episodeNumber} • ${releaseType}`
 
-          // Formatted air date in selected timezone
+          // Formatted air date in selected timezone. When a lead time shifts
+          // the post earlier, show both so it's clear what's counting down.
           const airDate = this.formatAirDate(d.airDateTimeUtc)
+          const postDate = this.formatAirDate(targetUtc)
+          const airLabel =
+            d.postLeadMinutes > 0
+              ? postIsLive
+                ? `Post is live — Airs ${airDate}`
+                : `Post goes live ${postDate} · Airs ${airDate}`
+              : airDate
 
           return `
         <div class="countdown-block" data-target="${targetMs}">
@@ -757,7 +776,7 @@ export class CountdownPage {
             <span class="countdown-badge">${this.esc(badge)}</span>
             <div class="countdown-label">
               <span class="countdown-show-title">${this.esc(d.showTitle)} <span class="countdown-year">(${d.showYear || ''})</span></span>
-              <span class="countdown-airdate">${this.esc(airDate)}</span>
+              <span class="countdown-airdate">${this.esc(airLabel)}</span>
             </div>
           </div>
           <div class="countdown-digits">
@@ -1060,6 +1079,12 @@ export class TemplatesPage {
       '',
       '**Network:** [Apple TV](https://tv.apple.com/)',
       '',
+      '**Writers:** Chris Mundy, Damon Lindelof, Tom King',
+      '',
+      '**Director:** James Hawes',
+      '',
+      '**Runtime:** 60 minutes',
+      '',
       '**Synopsis:** Jason Dessen wakes in a world that is not his own and must find his way back to the family he loves.',
       '',
       '**[Episode Discussion Hub](https://reddit.com/r/episodescheduler_dev/)**',
@@ -1211,7 +1236,7 @@ function buildHubPreviewMarkdown(): string {
     '',
     'Missing an episode or see an error above? Message the mods.',
     '',
-    '*Hub maintained by u/episodescheduler via [Episode Scheduler](https://developers.reddit.com/apps/episodescheduler)*',
+    '*Powered and automatically maintained by [Episode Scheduler](https://developers.reddit.com/apps/episodescheduler)*',
   ].join('\n')
 }
 

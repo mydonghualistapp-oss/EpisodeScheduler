@@ -40,6 +40,12 @@ export interface Show {
   /** Production companies / producers (e.g., ["Tencent Penguin Pictures"]). Provider-dependent. */
   producers?: string[]
 
+  /** Writer credits (e.g., ["Chris Mundy", "Damon Lindelof"]). Provider-dependent (TVMaze). */
+  writers?: string[]
+
+  /** Director credits (e.g., ["James Hawes"]). Provider-dependent (TVMaze). */
+  directors?: string[]
+
   /** External site links (official site, social, streaming platforms).
    *  e.g. AniList externalLinks: [{label: "Tencent Video", url: "https://..."}]. */
   externalLinks?: {label: string; url: string}[]

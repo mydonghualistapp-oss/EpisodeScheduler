@@ -5,7 +5,7 @@
  *   - Airing schedule preview (from provider) with optional manual override
  *   - Title template (with live preview)
  *   - Post lead time (select dropdown)
- *   - Sticky post, contest mode, auto-lock after N days
+ *   - Contest mode, post flair
  * Only after the moderator clicks Save is the show actually tracked.
  */
 import type {
@@ -19,9 +19,10 @@ export interface TrackConfig {
   subreddit: string
   titleTemplate: string
   postLeadTimeMinutes: number
-  stickyPost: boolean
-  contestMode: boolean
-  lockAfterDays: number | null
+  /** Post flair template id applied to all episode threads + the hub. */
+  flairTemplateId?: string
+  /** Human-readable flair text (for display). */
+  flairText?: string
   backfillAiredEpisodes: boolean
   /** Optional season number shown in post titles (franchise season override). */
   titleSeason?: number | null
@@ -136,31 +137,40 @@ export class TrackConfigDialog {
       ) as HTMLSelectElement | null
       if (leadSelect && this.initial.postLeadTimeMinutes !== undefined)
         leadSelect.value = String(this.initial.postLeadTimeMinutes)
-      const stickyCheck = this.overlay.querySelector(
-        '#track-sticky',
-      ) as HTMLInputElement | null
-      if (stickyCheck && this.initial.stickyPost !== undefined)
-        stickyCheck.checked = this.initial.stickyPost
-      const contestCheck = this.overlay.querySelector(
-        '#track-contest',
-      ) as HTMLInputElement | null
-      if (contestCheck && this.initial.contestMode !== undefined)
-        contestCheck.checked = this.initial.contestMode
-      const lockInput = this.overlay.querySelector(
-        '#track-lock-days',
-      ) as HTMLInputElement | null
-      if (
-        lockInput &&
-        this.initial.lockAfterDays !== undefined &&
-        this.initial.lockAfterDays !== null
-      )
-        lockInput.value = String(this.initial.lockAfterDays)
       const backfillCheck = this.overlay.querySelector(
         '#track-backfill',
       ) as HTMLInputElement | null
       if (backfillCheck && this.initial.backfillAiredEpisodes !== undefined)
         backfillCheck.checked = this.initial.backfillAiredEpisodes
     }
+
+    // Load the subreddit's link-flair templates into the flair select so the
+    // moderator can pick one. Best-effort — failure just leaves "None".
+    void (async () => {
+      const flairSelect = this.overlay?.querySelector(
+        '#track-flair',
+      ) as HTMLSelectElement | null
+      if (!flairSelect) return
+      try {
+        const rsp = await fetch('/api/v1/flairs')
+        if (!rsp.ok) return
+        const data = (await rsp.json()) as {
+          success: boolean
+          flairs: {id: string; text: string}[]
+        }
+        if (data.success && data.flairs.length > 0)
+          for (const flair of data.flairs) {
+            const opt = document.createElement('option')
+            opt.value = flair.id
+            opt.textContent = flair.text
+            flairSelect.appendChild(opt)
+          }
+      } catch {
+        // Non-fatal — "None" remains selected.
+      }
+      if (this.initial?.flairTemplateId)
+        flairSelect.value = this.initial.flairTemplateId
+    })()
 
     const titleInput = this.overlay.querySelector(
       '#track-title-template',
@@ -232,10 +242,13 @@ export class TrackConfigDialog {
           return
         }
 
-        const lockRaw = (
-          this.overlay!.querySelector('#track-lock-days') as HTMLInputElement
-        ).value.trim()
-        const lockAfterDays = lockRaw ? Math.max(1, Number(lockRaw)) : null
+        const flairSelect = this.overlay!.querySelector(
+          '#track-flair',
+        ) as HTMLSelectElement
+        const flairTemplateId = flairSelect.value || undefined
+        const flairText = flairTemplateId
+          ? (flairSelect.selectedOptions[0]?.textContent ?? undefined)
+          : undefined
 
         const leadSelect = this.overlay!.querySelector(
           '#track-lead-time',
@@ -274,13 +287,8 @@ export class TrackConfigDialog {
           subreddit,
           titleTemplate: titleInput.value.trim() || DEFAULT_TEMPLATE,
           postLeadTimeMinutes,
-          stickyPost: (
-            this.overlay!.querySelector('#track-sticky') as HTMLInputElement
-          ).checked,
-          contestMode: (
-            this.overlay!.querySelector('#track-contest') as HTMLInputElement
-          ).checked,
-          lockAfterDays,
+          flairTemplateId,
+          flairText,
           backfillAiredEpisodes: (
             this.overlay!.querySelector('#track-backfill') as HTMLInputElement
           ).checked,
@@ -363,7 +371,19 @@ export class TrackConfigDialog {
             <div class="track-dialog-section-title">Post content</div>
             <div class="form-group">
               <label for="track-subreddit" class="track-dialog-label">Subreddit</label>
-              <input type="text" id="track-subreddit" class="form-input" value="r/${this.escapeHtml(defaultSubreddit)}" placeholder="r/SubredditName" />
+              <input
+                type="text"
+                id="track-subreddit"
+                class="form-input"
+                value="r/${this.escapeHtml(defaultSubreddit)}"
+                readonly
+                aria-readonly="true"
+                style="cursor:not-allowed;opacity:0.85;"
+              />
+              <span class="track-dialog-hint" style="margin-top:4px;display:block;">
+                Discussion threads are always posted to the subreddit the app is
+                installed in — this cannot be changed.
+              </span>
             </div>
             <div class="form-group">
               <label for="track-title-template" class="track-dialog-label">Post title template</label>
@@ -391,14 +411,6 @@ export class TrackConfigDialog {
             </div>
             <div class="track-dialog-checks" style="margin-bottom:14px;">
               <label class="track-dialog-check">
-                <input type="checkbox" id="track-sticky" checked />
-                <span>Sticky post</span>
-              </label>
-              <label class="track-dialog-check">
-                <input type="checkbox" id="track-contest" />
-                <span>Contest mode</span>
-              </label>
-              <label class="track-dialog-check">
                 <input type="checkbox" id="track-backfill" />
                 <span>Backfill already-aired episodes</span>
               </label>
@@ -407,8 +419,12 @@ export class TrackConfigDialog {
               Backfill creates discussion threads for episodes that already aired before this show was tracked (they post immediately, not stickied). Leave unchecked to only cover episodes airing from today onward.
             </span>
             <div class="form-group">
-              <label for="track-lock-days" class="track-dialog-label">Auto-lock after</label>
-              <input type="number" id="track-lock-days" class="form-input" value="" min="1" max="365" placeholder="days (empty = never)" />
+              <label for="track-flair" class="track-dialog-label">Post flair</label>
+              <select id="track-flair" class="form-input"><option value="">None</option></select>
+              <span class="track-dialog-hint">
+                Applied to every episode thread and the Discussion Hub. The Hub
+                is always auto-locked (no comments) — episode threads are never locked.
+              </span>
             </div>
           </div>
         </div>

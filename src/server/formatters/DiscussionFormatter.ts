@@ -85,6 +85,21 @@ export class DiscussionFormatter {
       sections.push(`**Producers:** ${show.producers.join(', ')}`, '')
     }
 
+    // Writers & Directors (TVMaze, when the provider supplies it) — plain text
+    if (show.writers?.length) {
+      const label = show.writers.length > 1 ? 'Writers' : 'Writer'
+      sections.push(`**${label}:** ${show.writers.join(', ')}`, '')
+    }
+    if (show.directors?.length) {
+      const label = show.directors.length > 1 ? 'Directors' : 'Director'
+      sections.push(`**${label}:** ${show.directors.join(', ')}`, '')
+    }
+
+    // Runtime in minutes (when the provider supplies it)
+    if (episode.runtime) {
+      sections.push(`**Runtime:** ${episode.runtime} minutes`, '')
+    }
+
     // Watch / external links (AniList streaming platforms + external sites)
     // — deduped by URL so the same platform never appears twice.
     const watchLinks: {label: string; url: string}[] = []
@@ -149,12 +164,12 @@ export class DiscussionFormatter {
    *
    * @param episodes - Season episodes with their post status (sorted by episode number)
    * @param show     - The show the hub belongs to
-   * @param opts     - timezone for air dates, and the bot account username for the footer
+   * @param opts     - timezone for air dates
    */
   formatHubBody(
     episodes: EpisodeWithStatus[],
     show: Show,
-    opts: {timezone?: string; botUsername: string},
+    opts: {timezone?: string},
   ): string {
     // Show's broadcast timezone wins; subreddit timezone is the fallback.
     const timeZone = opts.timezone ?? 'UTC'
@@ -223,7 +238,7 @@ export class DiscussionFormatter {
       '',
       'Missing an episode or see an error above? Message the mods.',
       '',
-      `*Hub maintained by u/${opts.botUsername} via [Episode Scheduler](https://developers.reddit.com/apps/episodescheduler)*`,
+      `*Powered and automatically maintained by [Episode Scheduler](https://developers.reddit.com/apps/episodescheduler)*`,
     ].join('\n')
   }
 }

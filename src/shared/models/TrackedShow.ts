@@ -40,14 +40,12 @@ export interface TrackedShow {
   /** How long before airing to create the post (in minutes). Defaults to 60. */
   postLeadTimeMinutes: number
 
-  /** Whether the created discussion thread should be stickied as the subreddit's announcement. */
-  stickyPost: boolean
+  /** Post flair applied to every episode thread AND the Discussion Hub.
+   *  Provider id from the subreddit's link-flair templates. */
+  flairTemplateId?: string
 
-  /** Whether the discussion thread should be created in contest mode. */
-  contestMode: boolean
-
-  /** Number of days after posting before the thread is auto-locked. null/undefined = never lock. */
-  lockAfterDays?: number | null
+  /** Human-readable flair text matching flairTemplateId (for display only). */
+  flairText?: string
 
   /**
    * When true, the first discovery of a brand-new tracked show also creates

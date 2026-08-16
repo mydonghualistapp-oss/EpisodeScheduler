@@ -4,7 +4,6 @@
  * and schedules Reddit posts to be created at the appropriate time.
  */
 
-import {reddit} from '@devvit/web/server'
 import type {
   EpisodeWithStatus,
   ScheduledPostStatusForUI,
@@ -325,25 +324,6 @@ export class ScheduleService {
           post.redditPostId = redditPostId
           post.postedAt = new Date().toISOString()
 
-          // Per-show post options: contest mode + auto-lock-after-days.
-          // Episode threads are intentionally NOT stickied — the Discussion
-          // Hub is the only sticky post (it links to every episode).
-          // Best-effort — if these fail the post is still considered posted.
-          try {
-            const tracked = await this.loadTrackedShow(post.trackedShowId)
-            if (post.contestMode) {
-              await this.redditPostService.setContestMode(redditPostId)
-            }
-            if (tracked?.lockAfterDays) {
-              post.lockAfterDays = tracked.lockAfterDays
-            }
-          } catch (postOptErr) {
-            console.error(
-              `[Schedule] Post ${post.id} created but post options failed:`,
-              postOptErr,
-            )
-          }
-
           // Post-creation steps: sticky comment and flair
           // These are best-effort: if they fail, the post is still considered
           // posted but we log the error.
@@ -362,11 +342,26 @@ export class ScheduleService {
               )
             }
 
-            // Assign flair if a template ID is configured
-            if (settings.postFlairTemplateId) {
+            // Assign flair: the per-show flair wins, otherwise the subreddit
+            // default. Applied to every episode thread.
+            const trackedForFlair = await this.loadTrackedShow(
+              post.trackedShowId,
+            )
+            const flairId =
+              trackedForFlair?.flairTemplateId || settings.postFlairTemplateId
+            if (flairId) {
               await this.redditPostService.assignPostFlair(
                 redditPostId,
-                settings.postFlairTemplateId,
+                flairId,
+              )
+              console.log(
+                `[Schedule] Flair "${flairId}" applied to post ${redditPostId}`,
+              )
+            } else {
+              console.log(
+                `[Schedule] No flair configured for post ${redditPostId} ` +
+                  `(tracked=${trackedForFlair?.flairTemplateId ?? 'none'}, ` +
+                  `subreddit=${settings.postFlairTemplateId ?? 'none'})`,
               )
             }
           } catch (postProcessErr) {
@@ -379,13 +374,11 @@ export class ScheduleService {
 
           // Persist post-creation fields before the status transition, since
           // updateStatus() re-fetches the record from storage — fields set
-          // in-memory (redditPostId/postedAt/lockAfterDays) would otherwise
-          // be lost.
+          // in-memory (redditPostId/postedAt) would otherwise be lost.
           const fresh = await this.postRepo.getById(post.id)
           if (fresh) {
             fresh.redditPostId = redditPostId
             fresh.postedAt = new Date().toISOString()
-            fresh.lockAfterDays = post.lockAfterDays ?? fresh.lockAfterDays
             // Remember what body we wrote so the link-repair pass can detect
             // posts created before the hub/predecessor existed (missing links)
             // without re-fetching every post body on every tick.
@@ -522,6 +515,10 @@ export class ScheduleService {
           freshShow.externalLinks = trackedShow.show.externalLinks
         if (!freshShow.streamingLinks?.length)
           freshShow.streamingLinks = trackedShow.show.streamingLinks
+        if (!freshShow.writers?.length)
+          freshShow.writers = trackedShow.show.writers
+        if (!freshShow.directors?.length)
+          freshShow.directors = trackedShow.show.directors
         trackedShow.show = freshShow
         await this.storage.set(
           `tracked:${trackedShow.id}`,
@@ -800,7 +797,6 @@ export class ScheduleService {
         trackedShow.show,
         {
           timezone: await this.getSubredditTimezone(trackedShow.subreddit),
-          botUsername: await this.getBotUsername(),
         },
       )
       // The show title can occasionally be missing on a freshly-synced tracked
@@ -838,6 +834,33 @@ export class ScheduleService {
       // and always locked so there are no comments under it — it's a pure
       // navigation index. Runs on every create/edit (best-effort).
       await this.ensureHubPinned(hubPostId)
+
+      // Flair: the per-show flair wins, otherwise the subreddit default.
+      // Applied to the hub so it matches every episode thread (best-effort —
+      // a flair failure never fails the hub sync).
+      try {
+        const settings = await this.settingsService.getSettings(
+          trackedShow.subreddit,
+        )
+        const hubFlairId =
+          trackedShow.flairTemplateId || settings.postFlairTemplateId
+        if (hubFlairId) {
+          await this.redditPostService.assignPostFlair(hubPostId, hubFlairId)
+          console.log(
+            `[Schedule] Hub flair "${hubFlairId}" applied to ${hubPostId}`,
+          )
+        } else {
+          console.log(
+            `[Schedule] No flair configured for hub ${hubPostId} ` +
+              `(tracked=${trackedShow.flairTemplateId ?? 'none'}, ` +
+              `subreddit=${settings.postFlairTemplateId ?? 'none'})`,
+          )
+        }
+      } catch (err) {
+        console.error(
+          `[Schedule] Hub flair failed: ${err instanceof Error ? err.message : String(err)}`,
+        )
+      }
     } catch (err) {
       console.error(
         `[Schedule] Hub sync failed for trackedShow=${trackedShow.id}: ` +
@@ -862,16 +885,6 @@ export class ScheduleService {
       console.error(
         `[Schedule] Hub locking failed: ${err instanceof Error ? err.message : String(err)}`,
       )
-    }
-  }
-
-  /** The app (bot) account username for the hub footer. Falls back gracefully. */
-  private async getBotUsername(): Promise<string> {
-    try {
-      const name = await reddit.getCurrentUsername()
-      return name || 'EpisodeScheduler'
-    } catch {
-      return 'EpisodeScheduler'
     }
   }
 

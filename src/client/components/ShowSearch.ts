@@ -226,7 +226,7 @@ export class ShowSearch {
         async config => {
           this.debug(
             'info',
-            `Track confirmed: r/${config.subreddit}, lead ${config.postLeadTimeMinutes}m, sticky=${config.stickyPost ? 'yes' : 'no'}, contest=${config.contestMode ? 'yes' : 'no'}`,
+            `Track confirmed: r/${config.subreddit}, lead ${config.postLeadTimeMinutes}m`,
           )
           try {
             await this.apiClient.trackShow(
