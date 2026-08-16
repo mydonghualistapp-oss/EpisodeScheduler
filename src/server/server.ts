@@ -14,6 +14,7 @@ import {
   handleGetSchedule,
   handleRetryPost,
   handleTriggerSchedule,
+  requireModerator,
 } from './api/v1/schedule.ts'
 import {
   handleGetFlairs,
@@ -104,6 +105,18 @@ async function route(
   const pathOnly = reqUrl.split('?')[0] ?? ''
   const endpoint = pathOnly.slice(1) as Endpoint
   const method = EndpointMethod[endpoint]
+
+  // The webview control surface (every /api/* endpoint) is only meant for
+  // subreddit moderators. Because the dashboard lives in a public custom
+  // post, regular users can open it too — so gate the entire API here to
+  // stop non-mods from reading tracked shows/schedules/settings or firing
+  // destructive actions. Platform-triggered /internal/* endpoints (menu,
+  // app install) are exempt: they're invoked by Devvit, not fetched by the
+  // webview, and the menu item is already moderator-only.
+  if (pathOnly.startsWith('/api/')) {
+    const auth = await requireModerator(rspMsg)
+    if (!auth.ok) return
+  }
 
   // Custom API endpoints that handle their own response writing
   if (endpoint === Endpoint.SearchShows) {
