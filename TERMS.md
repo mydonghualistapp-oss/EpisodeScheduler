@@ -1,6 +1,6 @@
 # Terms and Conditions — Episode Scheduler
 
-_Last updated: July 27, 2026_
+_Last updated: August 16, 2026_
 
 By installing or using Episode Scheduler ("the App") on a subreddit, you agree to the following terms.
 
@@ -16,7 +16,7 @@ Episode Scheduler is a Reddit app built on Devvit that allows subreddit moderato
 
 ## Third-party data
 
-The App retrieves show and episode metadata from third-party providers, including TVMaze and AnimeSchedule. This data is provided by those services and the App does not guarantee its accuracy, completeness, or availability. Provider outages or API changes may affect the App's functionality. Use of AnimeSchedule's data is subject to their [API Terms of Use](https://animeschedule.net/), including attribution requirements, which the App satisfies by crediting AnimeSchedule.net within the App's interface.
+The App retrieves show and episode metadata from third-party providers, including TVMaze, AnimeSchedule, SIMKL, and AniList. This data is provided by those services and the App does not guarantee its accuracy, completeness, or availability. Provider outages or API changes may affect the App's functionality. Use of AnimeSchedule's data is subject to their [API Terms of Use](https://animeschedule.net/), including attribution requirements, which the App satisfies by crediting AnimeSchedule.net within the App's interface.
 
 ## No warranty
 

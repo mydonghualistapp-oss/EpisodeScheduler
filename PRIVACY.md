@@ -1,6 +1,6 @@
 # Privacy Policy — Episode Scheduler
 
-_Last updated: July 27, 2026_
+_Last updated: August 16, 2026_
 
 Episode Scheduler ("the App") is a Reddit app built on Devvit that helps subreddit moderators schedule and post automated episode discussion threads for TV shows, anime, and donghua.
 
@@ -15,7 +15,9 @@ Episode Scheduler ("the App") is a Reddit app built on Devvit that helps subredd
 To fetch show and episode metadata, the App makes outbound requests to:
 
 - [TVMaze](https://www.tvmaze.com/) (`api.tvmaze.com`)
+- [AniList](https://anilist.co/) (`graphql.anilist.co`)
 - [AnimeSchedule](https://animeschedule.net/) (`animeschedule.net`)
+- [SIMKL](https://simkl.com/) (`api.simkl.com`)
 
 These requests only include the search terms or show identifiers needed to retrieve metadata (titles, air dates, episode numbers, artwork). No Reddit user-identifying information is sent to these providers. Each provider has its own privacy policy governing how they handle request data on their end.
 
