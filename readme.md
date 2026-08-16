@@ -1,83 +1,142 @@
 # Episode Scheduler
 
-A **Devvit** app for Reddit that automatically schedules and posts episode discussion threads for TV shows, anime, donghua, and any serialized content. It pulls episode data from multiple sources and creates formatted discussion posts on your subreddit at the right time.
+![Platform](https://img.shields.io/badge/platform-Devvit-FF4500?style=flat&logo=reddit&logoColor=white)
+![Language](https://img.shields.io/badge/language-TypeScript-3178c6?style=flat&logo=typescript&logoColor=white)
+![Build](https://img.shields.io/badge/build-esbuild-FFCF00?style=flat&logo=esbuild&logoColor=black)
+![Runtime](https://img.shields.io/badge/runtime-Node.js-339933?style=flat&logo=node.js&logoColor=white)
+![Storage](https://img.shields.io/badge/storage-Devvit%20KV-35c9e0?style=flat)
+![License](https://img.shields.io/badge/license-MIT-green?style=flat)
+
+
+A **Devvit** app for Reddit that automatically schedules and posts episode discussion threads for TV shows, anime, donghua, and any serialized content. It pulls episode data from multiple sources, creates a **Discussion Hub** for every tracked show, and posts formatted discussion threads to your subreddit at the right time.
 
 ## How It Works
 
-1. **Search** for a show across TVMaze and AnimeSchedule
-2. **Track** it — pick the season, configure lead time, sticky, contest mode, and auto-lock
-3. **Schedule** — the app checks air times and auto-posts discussion threads
-4. **Manage** — view episode statuses, retry failed posts, edit or delete threads from the dashboard
+1. **Search** — find a show across TVMaze, AnimeSchedule, SIMKL, and AniList
+2. **Track** — pick the season, set the lead time, choose a post flair, and optionally backfill already-aired episodes
+3. **Schedule** — the app checks air times and auto-posts discussion threads (air time − lead time)
+4. **Manage** — view episode statuses, retry failed posts, and edit or delete threads from the show detail page
+
+## Screenshots
+
+![Landing page](screenshots/EpisodeSchedulerLandingpage.PNG)
+
+![Dashboard](screenshots/EpisodeSchedulerDashboard.PNG)
+
+![Searching & tracking](screenshots/EpisodeSchedulerSearch.PNG)
+
+![Track configuration](screenshots/EpisodeScheduleTrackConfig.png)
+
+![Show detail & episode grid](screenshots/EpisodeSchedulerShowDetail.PNG)
+
+![Episode posts & Discussion Hub](screenshots/EpisodeSchedulerPostsandHub.PNG)
+
+![Countdowns](screenshots/EpisodeSchedulerCountDowns.PNG)
+
+![Settings](screenshots/EpisodeSchedulerSettings.PNG)
 
 ## Installing on a Subreddit
 
-1. Add the app to your subreddit from the [Reddit Developer Portal](https://developers.reddit.com/)
-2. The app will auto-create a welcome post on install — open it to access the dashboard
+1. Add the app to your subreddit from the [Reddit Developer Portal](https://developers.reddit.com/apps/episodescheduler)
+2. The app auto-creates a **welcome post** on install — open it to access the dashboard
 3. You can also create additional posts via the subreddit menu: **"[episodescheduler] New Post"**
 
 ## Using the App
+
+### Landing Page
+
+Opening the app shows the landing page — an overview of what Episode Scheduler does (track shows, auto-sync schedules, auto-post discussion threads). Click **Start Scheduling** to open the full dashboard in fullscreen.
 
 ### Dashboard
 
 The dashboard is your command center. It shows a summary bar with counts for:
 
-- **Upcoming** — episodes scheduled to be posted
+- **Upcoming** — episodes with a post scheduled to go live
 - **Published** — successfully posted discussion threads
-- **Failed** — posts that errored out (retry them from the episode grid)
+- **Failed** — posts that errored out (retry them from the show detail page)
 - **Shows** — total number of shows you're tracking
 
-Below the summary you'll see your **Tracked Shows** list. Click any show to jump to its episode detail view.
+Use the search bar to find shows, and click any tracked show to open its episode detail view.
 
 ### Searching & Tracking Shows
 
-Use the search bar at the top of the dashboard to find shows. Results come from multiple providers:
+Search results come from multiple providers:
 
-| Provider | Content | Search by |
-|----------|---------|-----------|
-| TVMaze | Western TV shows | Name, network, year |
-| AnimeSchedule | Anime, donghua | Title |
+| Provider | Content |
+|----------|---------|
+| TVMaze | Western TV shows |
+| AnimeSchedule | Anime, donghua |
+| SIMKL | Anime, donghua |
+| AniList | Anime, donghua (adds external & streaming links) |
 
-When you find a show you want, click the **+ Track** button. A dialog lets you configure:
+When you find a show, click **+ Track**. The dialog lets you configure:
 
-- **Season** — which season to track
-- **Lead Time** — how many minutes before airing to create the post (default: 30 min)
-- **Sticky Post** — pin the discussion thread as a subreddit announcement
-- **Contest Mode** — randomize comment sorting for the first few hours
-- **Auto-Lock** — automatically lock the thread after X days
+- **Season** — which season to track (franchise seasons are auto-detected, e.g. "Slay The Gods 2" → Season 2)
+- **Lead Time** — how early before airing the post goes live (default: at air time)
+- **Backfill already-aired episodes** — optionally create threads for episodes that already aired before tracking
+- **Post flair** — applied to every episode thread and the Discussion Hub
+- **Override schedule** — manually set the air date/time if the provider data is wrong
 
-Once tracked, the show appears in your dashboard and the scheduler will pick it up on the next tick.
+> The subreddit is read-only in this dialog — discussion threads are always posted to the subreddit the app is installed in.
 
-### Episode Grid
+Once tracked, the show appears in your dashboard and the scheduler picks it up on the next tick.
+
+### Show Detail & Episode Grid
 
 Click a tracked show to see its episode grid. Each episode shows:
 
 - **Episode number** and **title**
 - **Air date and time**
 - **Post status** — Pending, Scheduled, Posted, Aired (no post), Failed, or Archived
-- **View link** — opens the Reddit discussion thread
+- A **⋮ menu** — View (open the thread), Edit (edit the post body), or Delete (remove the thread)
 
-From here you can retry failed posts, and the grid also shows any error messages if a post didn't go through.
+The page also shows the show's **Discussion Hub** card (view/edit/delete), and lets you **Edit Settings**, **Sync Now**, clear failed posts, or reset & re-sync the show.
 
-### Schedule
+### Episode Discussion Posts
 
-Switch to the **Schedule** tab to see a chronological list of all upcoming episodes across all tracked shows. This view shows exactly when each post is scheduled so you can plan ahead.
+Every episode gets a formatted discussion thread containing:
+
+- **Season / episode heading** (uses the franchise season when configured)
+- **Airdate** — shown in the show's broadcast timezone (e.g. `6:00 PM GMT+8`)
+- **Network, Studios, Producers**
+- **Writers / Directors** (TVMaze shows)
+- **Runtime**
+- **Watch links** — external & streaming links from AniList
+- **Synopsis** — the episode summary, or the show's description as a fallback
+- **Episode Discussion Hub** and **Previous Episode** links
+
+The Discussion Hub is **stickied and locked** (no comments) and acts as the season's index — every episode thread links back to it, and it updates automatically as episodes air.
+
+### Countdowns
+
+The **Countdowns** page shows the next episode for every tracked show, counting down to when the discussion **post goes live** (air time minus lead time). Once a post is live, the countdown switches to the episode's air time.
+
+### Templates
+
+The **Templates** page lets you customize the post title template (`{title} | S{season}E{episode}{episodeTitle} | Episode Discussion`) and previews both the episode post body and the Discussion Hub body with live Markdown rendering.
 
 ### Settings
 
-The **Settings** tab lets you configure global defaults:
+The **Settings** page lets you configure global defaults:
 
 | Setting | Description |
 |---------|-------------|
-| **Automatic Scheduling** | Toggle auto-posting on/off globally |
-| **Auto Sync Episode Data** | How often to refresh episode data from providers (1–24 hours) |
+| **Automatic Scheduling** | Toggle auto-posting on/off globally (warns before disabling) |
+| **Auto Sync Episode Data** | How often to refresh episode data from providers |
 | **Default Time Zone** | Time zone for displaying air times in discussion posts |
-| **Default Post Lead Time** | How early to create posts before air time (0 min up to 2 hours) |
+| **Default Post Lead Time** | How early to create posts before air time |
 | **Default Post Flair** | Flair template applied to all discussion posts |
-| **Notifications** | Toggle alerts for failed posts |
+| **Notifications** | Modmail alerts for failed posts, schedule changes, and provider outages |
 
-Per-show settings (lead time, sticky, contest mode, lock) override the global defaults — configure those when you track a show or from the show detail page.
+Per-show settings (lead time, flair, season override) are configured when you track a show or via the show detail page.
 
 ## Data Sources
 
-- [TVMaze](https://www.tvmaze.com/) — Western TV shows
+- [TVMaze](https://www.tvmaze.com/) — Western TV shows, writers/directors/runtime
 - [AnimeSchedule](https://animeschedule.net/) — Anime, donghua, and airing schedule data
+- [SIMKL](https://simkl.com/) — Anime, donghua, synopses, studios, producers
+- [AniList](https://anilist.co/) — Anime, donghua, external & streaming links
+
+## Support & Bug Reports
+
+Found a bug or something not working as expected? Message [u/MyDonghuaList](https://www.reddit.com/user/MyDonghuaList) on Reddit.
