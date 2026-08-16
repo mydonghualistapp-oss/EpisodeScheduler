@@ -9,7 +9,6 @@ import {
   getWebViewMode,
   requestExpandedMode,
 } from '@devvit/web/client'
-import type {PublicCountdownItem} from '../shared/api.ts'
 import {useApiClient} from './hooks/useApiClient.ts'
 import {
   CountdownPage,
@@ -27,7 +26,6 @@ const isMobile = context.client != null
 // Defaults to true (full dashboard) until the public session endpoint
 // resolves, so moderators never see a locked flash.
 let isModerator = true
-let landingTickerId = 0
 
 // Mobile workaround: reload if webview was hidden > 8s to prevent blank screen
 function installReloadOnReturn(): void {
@@ -89,15 +87,6 @@ function expandView(event: Event): void {
   }
 }
 
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;')
-}
-
 /** Activate a sidebar page by name (toggles .active on sidebar + page). */
 function activatePage(page: string): void {
   document.querySelectorAll('.sidebar-item').forEach(item => {
@@ -106,88 +95,6 @@ function activatePage(page: string): void {
   document.querySelectorAll('.page').forEach(p => {
     p.classList.toggle('active', p.id === `page-${page}`)
   })
-}
-
-/** Tick the landing countdown digits once. */
-function tickLandingCountdown(): void {
-  const root = document.getElementById('landing-countdown')
-  const block = root?.querySelector<HTMLElement>('.countdown-block')
-  if (!root || !block) return
-
-  const targetMs = Number(block.getAttribute('data-target') || 0)
-  const diff = Math.max(0, targetMs - Date.now())
-  const days = Math.floor(diff / 86_400_000)
-  const hours = Math.floor((diff % 86_400_000) / 3_600_000)
-  const mins = Math.floor((diff % 3_600_000) / 60_000)
-  const secs = Math.floor((diff % 60_000) / 1000)
-
-  const set = (unit: string, value: number): void => {
-    const el = block.querySelector(`[data-unit="${unit}"]`)
-    if (el) el.textContent = String(value)
-  }
-  set('days', days)
-  set('hours', hours)
-  set('mins', mins)
-  set('secs', secs)
-}
-
-/**
- * Show a compact live countdown to the next episode on the landing page.
- * Visible to everyone — it's public schedule info served by the no-auth
- * /api/public/countdowns endpoint.
- */
-function renderLandingCountdown(items: PublicCountdownItem[]): void {
-  const el = document.getElementById('landing-countdown')
-  if (!el) return
-  window.clearInterval(landingTickerId)
-
-  if (items.length === 0) {
-    el.style.display = 'none'
-    return
-  }
-
-  // Items arrive pre-sorted by air time (earliest first).
-  const item = items[0]
-  if (!item) {
-    el.style.display = 'none'
-    return
-  }
-  const now = Date.now()
-  const airMs = new Date(item.airDateTimeUtc).getTime()
-  const postMs = item.postAtUtc ? new Date(item.postAtUtc).getTime() : airMs
-  // Count down to the post going live; once it's live but not yet aired,
-  // keep counting down to the air time instead of sitting at zeros.
-  const targetMs = postMs <= now ? airMs : postMs
-
-  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
-  const airText = new Intl.DateTimeFormat('en-US', {
-    timeZone: tz,
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  }).format(new Date(airMs))
-
-  el.innerHTML = `
-    <div class="countdown-block" style="background:var(--card-bg);" data-target="${targetMs}">
-      <div class="countdown-info">
-        <span class="countdown-badge">Next Episode</span>
-        <div class="countdown-label">
-          <span class="countdown-show-title">${escapeHtml(item.showTitle)} <span class="countdown-year">(${item.showYear || ''})</span></span>
-          <span class="countdown-airdate">EP ${item.episodeNumber} • Airs ${escapeHtml(airText)}</span>
-        </div>
-      </div>
-      <div class="countdown-digits">
-        <div class="digit-group"><span class="digit-value" data-unit="days">0</span><span class="digit-label">DAYS</span></div>
-        <div class="digit-group"><span class="digit-value" data-unit="hours">0</span><span class="digit-label">HOURS</span></div>
-        <div class="digit-group"><span class="digit-value" data-unit="mins">0</span><span class="digit-label">MINS</span></div>
-        <div class="digit-group"><span class="digit-value" data-unit="secs">0</span><span class="digit-label">SEC</span></div>
-      </div>
-    </div>`
-  el.style.display = ''
-  tickLandingCountdown()
-  landingTickerId = window.setInterval(tickLandingCountdown, 1000)
 }
 
 /**
@@ -256,17 +163,13 @@ function init(): void {
     })
   })
 
-  // Public shell data — safe for everyone (no auth): the viewer's own mod
-  // status (decides locked vs full dashboard) and the next-episode countdown
-  // for the landing page.
+  // Public session — the viewer's own mod status decides whether they get the
+  // full dashboard or the locked countdown-only view. The server enforces
+  // this independently; this only picks which UI to draw.
   const api = useApiClient()
   void (async () => {
-    const [session, countdowns] = await Promise.all([
-      api.getSession(),
-      api.getPublicCountdowns(),
-    ])
+    const session = await api.getSession()
     isModerator = session.isModerator
-    renderLandingCountdown(countdowns)
     applyAccessState()
   })()
 }
