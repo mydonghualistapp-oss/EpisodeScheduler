@@ -21,15 +21,7 @@ A **Devvit** app for Reddit that automatically schedules and posts episode discu
 
 1. Add the app to your subreddit from the [Reddit Developer Portal](https://developers.reddit.com/apps/episodescheduler)
 2. The app auto-creates a **welcome post** on install — open it to access the dashboard
-3. You can also create additional posts via the subreddit menu: **"[episodescheduler] New Post"**
-
-## Using the App
-
-### Landing Page
-
-Opening the app shows the landing page — an overview of what Episode Scheduler does (track shows, auto-sync schedules, auto-post discussion threads). Click **Start Scheduling** to open the full dashboard in fullscreen.
-
-![Landing page](https://raw.githubusercontent.com/mydonghualistapp-oss/EpisodeScheduler/main/screenshots/EpisodeSchedulerLandingpage.PNG)
+3. You can also open the dashboard anytime via the subreddit menu: **"Open Episode Scheduler"**
 
 ### Dashboard
 

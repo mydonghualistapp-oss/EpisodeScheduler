@@ -18,9 +18,10 @@
   "menu": {
     "items": [
       {
-        "label": "[episodescheduler] New Post",
-        "description": "Create a new episodescheduler post.",
+        "label": "Open Episode Scheduler",
+        "description": "Open the Episode Scheduler dashboard.",
         "location": "subreddit",
+        "forUserType": "moderator",
         "endpoint": "/internal/on/menu/new-post"
       }
     ]
