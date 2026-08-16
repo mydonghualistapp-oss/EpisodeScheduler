@@ -23,9 +23,12 @@ const OPENED_KEY = 'ep-dash-open'
 const isMobile = context.client != null
 
 // Whether the current viewer is a moderator of the installed subreddit.
-// Defaults to true (full dashboard) until the public session endpoint
-// resolves, so moderators never see a locked flash.
-let isModerator = true
+// Defaults to false — the dashboard post is public, so most viewers are
+// non-mods. The correct value arrives from the public session endpoint; until
+// it does (sessionResolved = false) the mod-dependent UI is held hidden so it
+// never flashes a wrong label or layout.
+let isModerator = false
+let sessionResolved = false
 
 // Mobile workaround: reload if webview was hidden > 8s to prevent blank screen
 function installReloadOnReturn(): void {
@@ -57,16 +60,49 @@ function applyPresentation(): void {
   // `display:flex` lives only in its style attribute, so clearing the inline
   // property destroys the flex layout (children lose align-items:center and
   // hug the left padding — the "gutter" look). Always set an explicit value.
+  const landing = document.getElementById('landing-page')
+  const appLayout = document.getElementById('app-layout-wrapper')
+
+  // Until the session endpoint resolves we don't know whether this viewer is
+  // a moderator, so the mod-dependent views (landing CTA label, dashboard vs
+  // countdown-only layout) must not render yet — show a neutral loading state
+  // instead. This prevents the "Start Scheduling → View Countdowns" swap.
+  if (!sessionResolved) {
+    landing?.style.setProperty('display', expanded ? 'none' : 'flex')
+    appLayout?.style.setProperty('display', 'none')
+    document
+      .getElementById('app-loading')
+      ?.style.setProperty('display', expanded ? 'flex' : 'none')
+    document.body.style.minHeight = expanded ? '100dvh' : 'auto'
+    return
+  }
+
+  landing?.style.setProperty('display', expanded ? 'none' : 'flex')
+  appLayout?.style.setProperty('display', expanded ? '' : 'none')
   document
-    .getElementById('landing-page')
-    ?.style.setProperty('display', expanded ? 'none' : 'flex')
-  document
-    .getElementById('app-layout-wrapper')
-    ?.style.setProperty('display', expanded ? '' : 'none')
+    .getElementById('app-loading')
+    ?.style.setProperty('display', 'none')
   // Inline webviews (desktop posts) auto-size to content — don't force the
   // body to full viewport height, or the landing stretches full-page. The
   // expanded (fullscreen) webview still needs the full height.
   document.body.style.minHeight = expanded ? '100dvh' : 'auto'
+}
+
+/**
+ * The landing CTA reads differently for mods ("Start Scheduling") and non-mods
+ * ("View Countdowns"), but that's only known after the session resolves. Keep
+ * it invisible until then (visibility, not display, so the layout doesn't
+ * jump) and reveal it once with the correct label — never a swap.
+ */
+function renderLandingButton(): void {
+  const btn = document.getElementById('btn-open-dashboard')
+  if (!btn) return
+  if (!sessionResolved) {
+    btn.style.visibility = 'hidden'
+    return
+  }
+  btn.textContent = isModerator ? 'Start Scheduling' : 'View Countdowns'
+  btn.style.visibility = 'visible'
 }
 
 function installModeListener(): void {
@@ -98,9 +134,10 @@ function activatePage(page: string): void {
 }
 
 /**
- * Non-mods get a read-only view: only the Countdown page, a notice that
- * management tools are mod-only, and a relabeled landing button. The server
- * independently enforces this on every gated endpoint — this is UI only.
+ * Non-mods get a read-only view: only the Countdown page and a notice that
+ * management tools are mod-only (the landing CTA label is handled by
+ * renderLandingButton). The server independently enforces this on every
+ * gated endpoint — this is UI only.
  */
 function applyAccessState(): void {
   const locked = !isModerator
@@ -115,8 +152,6 @@ function applyAccessState(): void {
   if (notice) notice.style.display = locked ? 'flex' : 'none'
 
   if (locked) {
-    const btn = document.getElementById('btn-open-dashboard')
-    if (btn) btn.textContent = 'View Countdowns'
     activatePage('countdown')
   }
 }
@@ -142,7 +177,10 @@ function init(): void {
   const settingsEl = document.getElementById('page-settings')!
 
   // Apply the expanded/inline presentation, re-checking shortly after load
-  // because desktop can report the expanded mode asynchronously.
+  // because desktop can report the expanded mode asynchronously. While the
+  // session is pending the mod-dependent views stay hidden (see
+  // applyPresentation).
+  renderLandingButton()
   applyPresentation()
   setTimeout(applyPresentation, 250)
   setTimeout(applyPresentation, 1000)
@@ -165,12 +203,16 @@ function init(): void {
 
   // Public session — the viewer's own mod status decides whether they get the
   // full dashboard or the locked countdown-only view. The server enforces
-  // this independently; this only picks which UI to draw.
+  // this independently; this only picks which UI to draw. The mod-dependent
+  // views stay hidden until it resolves so they never flash the wrong state.
   const api = useApiClient()
   void (async () => {
     const session = await api.getSession()
     isModerator = session.isModerator
+    sessionResolved = true
+    renderLandingButton()
     applyAccessState()
+    applyPresentation()
   })()
 }
 
