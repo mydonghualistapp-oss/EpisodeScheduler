@@ -9,6 +9,7 @@ import {
   getWebViewMode,
   requestExpandedMode,
 } from '@devvit/web/client'
+import type {PublicCountdownItem} from '../shared/api.ts'
 import {useApiClient} from './hooks/useApiClient.ts'
 import {
   CountdownPage,
@@ -29,6 +30,8 @@ const isMobile = context.client != null
 // never flashes a wrong label or layout.
 let isModerator = false
 let sessionResolved = false
+let subredditName = ''
+let landingTickerId = 0
 
 // Mobile workaround: reload if webview was hidden > 8s to prevent blank screen
 function installReloadOnReturn(): void {
@@ -105,6 +108,147 @@ function renderLandingButton(): void {
   btn.style.visibility = 'visible'
 }
 
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
+}
+
+/** Live-update the digit blocks on the non-mod landing countdowns. */
+function tickUserCountdown(): void {
+  const root = document.getElementById('landing-user-countdown')
+  if (!root) return
+  const now = Date.now()
+  for (const block of root.querySelectorAll<HTMLElement>('.countdown-block')) {
+    const targetMs = Number(block.getAttribute('data-target') || 0)
+    const diff = Math.max(0, targetMs - now)
+    const days = Math.floor(diff / 86_400_000)
+    const hours = Math.floor((diff % 86_400_000) / 3_600_000)
+    const mins = Math.floor((diff % 3_600_000) / 60_000)
+    const secs = Math.floor((diff % 60_000) / 1000)
+    const set = (unit: string, value: number): void => {
+      const el = block.querySelector(`[data-unit="${unit}"]`)
+      if (el) el.textContent = String(value)
+    }
+    set('days', days)
+    set('hours', hours)
+    set('mins', mins)
+    set('secs', secs)
+  }
+}
+
+/**
+ * Render the live countdown cards on the non-mod landing page. Same public
+ * payload and lead-time semantics as the Countdown page, but a compact card
+ * per tracked show's next episode.
+ */
+function renderUserCountdown(items: PublicCountdownItem[]): void {
+  const root = document.getElementById('landing-user-countdown')
+  if (!root) return
+  window.clearInterval(landingTickerId)
+
+  if (items.length === 0) {
+    root.innerHTML =
+      '<div class="empty-state" style="padding:16px;">No upcoming episodes scheduled yet.</div>'
+    return
+  }
+
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const airFmt = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz,
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+
+  root.innerHTML = items
+    .map(item => {
+      const now = Date.now()
+      const airMs = new Date(item.airDateTimeUtc).getTime()
+      const postMs = item.postAtUtc ? new Date(item.postAtUtc).getTime() : airMs
+      // Count down to the post going live; once it's live but not yet aired,
+      // keep counting down to the air time instead of sitting at zeros.
+      const postIsLive = postMs <= now
+      const targetMs = postIsLive ? airMs : postMs
+      const releaseType = item.type
+        ? item.type.charAt(0).toUpperCase() + item.type.slice(1)
+        : 'TV'
+      const badge = item.network
+        ? `EP ${item.episodeNumber} • ${releaseType} (${item.network})`
+        : `EP ${item.episodeNumber} • ${releaseType}`
+      const airText = airFmt.format(new Date(airMs))
+      const airLabel = postIsLive
+        ? `Post is live — Airs ${airText}`
+        : `Airs ${airText}`
+
+      return `
+        <div class="countdown-block" style="background:var(--card-bg);" data-target="${targetMs}">
+          <div class="countdown-info">
+            <span class="countdown-badge">Next Episode</span>
+            <div class="countdown-label">
+              <span class="countdown-show-title">${escapeHtml(item.showTitle)} <span class="countdown-year">(${item.showYear || ''})</span></span>
+              <span class="countdown-airdate">${escapeHtml(badge)} — ${escapeHtml(airLabel)}</span>
+            </div>
+          </div>
+          <div class="countdown-digits">
+            <div class="digit-group"><span class="digit-value" data-unit="days">0</span><span class="digit-label">DAYS</span></div>
+            <div class="digit-group"><span class="digit-value" data-unit="hours">0</span><span class="digit-label">HOURS</span></div>
+            <div class="digit-group"><span class="digit-value" data-unit="mins">0</span><span class="digit-label">MINS</span></div>
+            <div class="digit-group"><span class="digit-value" data-unit="secs">0</span><span class="digit-label">SEC</span></div>
+          </div>
+        </div>`
+    })
+    .join('')
+
+  tickUserCountdown()
+  landingTickerId = window.setInterval(tickUserCountdown, 1000)
+}
+
+/**
+ * Switch the landing content between the mod marketing page, the non-mod
+ * welcome + countdown page, and a neutral loading skeleton while the session
+ * is still resolving. Called at init (pending) and again once the session
+ * arrives, so no wrong variant is ever shown.
+ */
+function renderLandingAccess(countdowns: PublicCountdownItem[]): void {
+  const modContent = document.getElementById('landing-mod-content')
+  const userContent = document.getElementById('landing-user-content')
+  const loading = document.getElementById('landing-loading')
+
+  if (!sessionResolved) {
+    modContent?.style.setProperty('display', 'none')
+    userContent?.style.setProperty('display', 'none')
+    loading?.style.setProperty('display', 'flex')
+    return
+  }
+
+  loading?.style.setProperty('display', 'none')
+
+  if (isModerator) {
+    modContent?.style.setProperty('display', '')
+    userContent?.style.setProperty('display', 'none')
+    return
+  }
+
+  modContent?.style.setProperty('display', 'none')
+  userContent?.style.setProperty('display', 'flex')
+
+  const welcome = document.getElementById('landing-welcome')
+  if (welcome) {
+    const pretty = subredditName
+      ? subredditName.charAt(0).toUpperCase() + subredditName.slice(1)
+      : ''
+    welcome.textContent = pretty ? `Welcome to r/${pretty}` : 'Welcome!'
+  }
+
+  renderUserCountdown(countdowns)
+}
+
 function installModeListener(): void {
   window.addEventListener('focus', () => {
     applyPresentation()
@@ -179,7 +323,8 @@ function init(): void {
   // Apply the expanded/inline presentation, re-checking shortly after load
   // because desktop can report the expanded mode asynchronously. While the
   // session is pending the mod-dependent views stay hidden (see
-  // applyPresentation).
+  // applyPresentation and renderLandingAccess).
+  renderLandingAccess([])
   renderLandingButton()
   applyPresentation()
   setTimeout(applyPresentation, 250)
@@ -201,15 +346,21 @@ function init(): void {
     })
   })
 
-  // Public session — the viewer's own mod status decides whether they get the
-  // full dashboard or the locked countdown-only view. The server enforces
-  // this independently; this only picks which UI to draw. The mod-dependent
-  // views stay hidden until it resolves so they never flash the wrong state.
+  // Public session + countdowns — the viewer's own mod status decides whether
+  // they get the mod marketing landing / full dashboard or the non-mod welcome
+  // + countdown landing / locked countdown-only view. The server enforces this
+  // independently; this only picks which UI to draw. The mod-dependent views
+  // stay hidden until it resolves so they never flash the wrong state.
   const api = useApiClient()
   void (async () => {
-    const session = await api.getSession()
+    const [session, countdowns] = await Promise.all([
+      api.getSession(),
+      api.getPublicCountdowns(),
+    ])
     isModerator = session.isModerator
+    subredditName = session.subreddit
     sessionResolved = true
+    renderLandingAccess(countdowns)
     renderLandingButton()
     applyAccessState()
     applyPresentation()

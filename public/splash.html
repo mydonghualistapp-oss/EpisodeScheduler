@@ -1962,13 +1962,17 @@
       >
         Episode Scheduler
       </h1>
-      <p
-        style="color:var(--text-secondary);font-size:14px;max-width:440px;line-height:1.6;margin-bottom:22px;"
+      <div
+        id="landing-mod-content"
+        style="display:flex;flex-direction:column;align-items:center;width:100%;"
       >
-        Automated episode discussion threads for your Reddit community. Track TV
-        shows and anime, sync schedules, and auto-post discussion threads on
-        time.
-      </p>
+        <p
+          style="color:var(--text-secondary);font-size:14px;max-width:440px;line-height:1.6;margin-bottom:22px;"
+        >
+          Automated episode discussion threads for your Reddit community. Track
+          TV shows and anime, sync schedules, and auto-post discussion threads
+          on time.
+        </p>
       <div
         style="display:grid;grid-template-columns:1fr 1fr;gap:10px;max-width:480px;width:100%;margin-bottom:22px;text-align:left;"
       >
@@ -2013,6 +2017,31 @@
           </div>
         </div>
       </div>
+      </div>
+      <div
+        id="landing-user-content"
+        style="display:none;flex-direction:column;align-items:center;width:100%;max-width:480px;margin-bottom:22px;"
+      >
+        <h2
+          id="landing-welcome"
+          style="font-family:var(--font-display);font-size:19px;font-weight:700;letter-spacing:-0.01em;margin-bottom:6px;color:var(--text);"
+        >
+          Welcome!
+        </h2>
+        <p
+          style="color:var(--text-secondary);font-size:13.5px;max-width:420px;line-height:1.6;margin-bottom:14px;"
+        >
+          This community posts episode discussion threads on schedule. Here's
+          what's coming up next:
+        </p>
+        <div id="landing-user-countdown" style="width:100%;"></div>
+      </div>
+      <div
+        id="landing-loading"
+        style="display:none;justify-content:center;width:100%;margin:8px 0 22px;"
+      >
+        <div class="landing-spinner"></div>
+      </div>
       <button
         type="button"
         id="btn-open-dashboard"
@@ -2036,9 +2065,13 @@
         #landing-page h1 {
           font-size: 20px;
         }
-        #landing-page > p {
+        #landing-mod-content > p,
+        #landing-user-content > p {
           font-size: 13px;
           margin-bottom: 16px !important;
+        }
+        #landing-welcome {
+          font-size: 17px !important;
         }
         #landing-page img {
           width: 44px !important;
