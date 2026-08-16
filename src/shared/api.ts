@@ -155,6 +155,36 @@ export type SyncStatusData = {
   lastSyncError: string | null
 }
 
+/**
+ * Public countdown item — deliberately minimal, safe for non-moderators.
+ * Contains only publicly-known schedule info (show title, episode, air time).
+ * No tracked-show IDs, no settings, no post templates, no schedule records.
+ */
+export type PublicCountdownItem = {
+  showTitle: string
+  showYear: number
+  network: string
+  type: string
+  seasonNumber: number
+  episodeNumber: number
+  episodeTitle: string
+  /** Exact UTC air instant. */
+  airDateTimeUtc: string
+  /** When the discussion post goes live = air time − lead time. */
+  postAtUtc: string
+  postLeadMinutes: number
+}
+
+/** Public countdowns response (no auth required — public custom post). */
+export type PublicCountdownsRsp =
+  | {success: true; data: PublicCountdownItem[]}
+  | ErrorRsp
+
+/** Public session info — only reveals the caller's own moderator status. */
+export type PublicSessionRsp =
+  | {success: true; isModerator: boolean; subreddit: string}
+  | ErrorRsp
+
 /** Settings payload. */
 export type AppSettingsPayload = {
   defaultPostLeadTimeMinutes: number
@@ -207,6 +237,9 @@ export const Endpoint = {
   Settings: 'api/v1/settings',
   OnAppInstall: 'internal/on/app/install',
   OnMenuNewPost: 'internal/on/menu/new-post',
+  // Public (no auth) endpoints — safe read-only data for the public dashboard post.
+  PublicCountdowns: 'api/public/countdowns',
+  PublicSession: 'api/public/session',
 } as const
 
 export const EndpointMethod = {
@@ -227,6 +260,8 @@ export const EndpointMethod = {
   [Endpoint.Settings]: 'GET',
   [Endpoint.OnAppInstall]: 'POST',
   [Endpoint.OnMenuNewPost]: 'POST',
+  [Endpoint.PublicCountdowns]: 'GET',
+  [Endpoint.PublicSession]: 'GET',
 } as const satisfies {[endpoint: string]: 'GET' | 'POST'}
 
 /**

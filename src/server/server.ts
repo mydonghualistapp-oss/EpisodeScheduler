@@ -5,7 +5,12 @@ import type {
   TriggerResponse,
   UiResponse,
 } from '@devvit/web/shared'
-import {Endpoint, EndpointMethod, type ErrorRsp} from '../shared/api.ts'
+import {
+  Endpoint,
+  EndpointMethod,
+  type ErrorRsp,
+  type PublicCountdownItem,
+} from '../shared/api.ts'
 import {
   handleClearFailedPosts,
   handleDeletePost,
@@ -106,14 +111,20 @@ async function route(
   const endpoint = pathOnly.slice(1) as Endpoint
   const method = EndpointMethod[endpoint]
 
-  // The webview control surface (every /api/* endpoint) is only meant for
+  // The webview control surface (every /api/v1/* endpoint) is only meant for
   // subreddit moderators. Because the dashboard lives in a public custom
   // post, regular users can open it too — so gate the entire API here to
   // stop non-mods from reading tracked shows/schedules/settings or firing
   // destructive actions. Platform-triggered /internal/* endpoints (menu,
   // app install) are exempt: they're invoked by Devvit, not fetched by the
   // webview, and the menu item is already moderator-only.
-  if (pathOnly.startsWith('/api/')) {
+  //
+  // The only exceptions are /api/public/* endpoints — a deliberate, minimal
+  // whitelist that serves safe read-only data (next-episode countdowns and
+  // the caller's own mod status) so the public dashboard post can show
+  // non-mods something useful without exposing any management data.
+  const isPublicPath = pathOnly.startsWith('/api/public/')
+  if (pathOnly.startsWith('/api/') && !isPublicPath) {
     const auth = await requireModerator(rspMsg)
     if (!auth.ok) return
   }
@@ -266,6 +277,21 @@ async function route(
     return
   }
 
+  // Public (no auth) — next-episode countdowns, safe to show non-mods on the
+  // public dashboard post. Same handler as /api/v1/countdowns: the payload is
+  // deliberately limited to publicly-known schedule info.
+  if (pathOnly === '/api/public/countdowns') {
+    await handleCountdowns(rspMsg)
+    return
+  }
+
+  // Public (no auth) — session info so the webview shell knows whether to
+  // render the full dashboard or the mod-only locked view.
+  if (pathOnly === '/api/public/session') {
+    await handlePublicSession(rspMsg)
+    return
+  }
+
   if (endpoint === Endpoint.Settings) {
     // Route based on method: GET = fetch, POST = update
     if (method === 'GET') {
@@ -305,6 +331,12 @@ async function route(
         break
       case Endpoint.OnAppInstall:
         rsp = await routeAppInstall()
+        break
+      case Endpoint.PublicCountdowns:
+      case Endpoint.PublicSession:
+        // Public endpoints are routed by path above and never reach here —
+        // the cases exist so the exhaustive `satisfies never` stays sound.
+        rsp = {error: 'not found', status: 404}
         break
       default:
         endpoint satisfies never
@@ -468,7 +500,9 @@ async function handleNextEpisode(rspMsg: ServerResponse): Promise<void> {
   }
 }
 
-/** GET /api/v1/countdowns — returns all tracked shows with their next episode countdown data. */
+/** GET /api/v1/countdowns — returns all tracked shows with their next episode countdown data.
+ * Also served at /api/public/countdowns (no auth) so the public dashboard post can show
+ * non-mods a live countdown. The payload only contains publicly-known schedule info. */
 async function handleCountdowns(rspMsg: ServerResponse): Promise<void> {
   try {
     const ids = await storage.hkeys('tracked:all')
@@ -482,19 +516,7 @@ async function handleCountdowns(rspMsg: ServerResponse): Promise<void> {
       .filter((r): r is string => r !== null)
       .map(r => JSON.parse(r))
 
-    const results: {
-      showTitle: string
-      showYear: number
-      network: string
-      type: string
-      seasonNumber: number
-      episodeNumber: number
-      episodeTitle: string
-      airDateTimeUtc: string
-      /** When the discussion post goes live = air time − lead time. */
-      postAtUtc: string
-      postLeadMinutes: number
-    }[] = []
+    const results: PublicCountdownItem[] = []
 
     for (const tracked of shows) {
       const episodeRepo = (await import('./repositories/EpisodeRepository.ts'))
@@ -544,6 +566,29 @@ async function handleCountdowns(rspMsg: ServerResponse): Promise<void> {
     console.error('[countdowns] Error:', err)
     writeJson(500, {error: 'Failed to get countdowns', status: 500}, rspMsg)
   }
+}
+
+/** GET /api/public/session — returns whether the caller is a moderator of the
+ *  installed subreddit. Safe for public use: it only tells the caller their
+ *  own status, and the server independently enforces moderator auth on every
+ *  gated endpoint. */
+async function handlePublicSession(rspMsg: ServerResponse): Promise<void> {
+  let isModerator = false
+  let subreddit = ''
+  try {
+    const username = await reddit.getCurrentUsername()
+    if (username) {
+      const sr = await reddit.getCurrentSubreddit()
+      subreddit = sr.name ?? ''
+      const mods = await sr.getModerators({limit: 1000}).all()
+      isModerator = mods.some(m => m.username === username)
+    }
+  } catch (err) {
+    // Dev environment or unauthenticated — degrade instead of erroring so the
+    // webview shell still renders (locked view; server still gates everything).
+    console.warn('[public/session] getCurrentSubreddit failed (expected in dev):', err)
+  }
+  writeJson(200, {success: true, isModerator, subreddit}, rspMsg)
 }
 
 async function handleImageProxy(

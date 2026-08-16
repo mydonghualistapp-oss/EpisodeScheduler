@@ -673,6 +673,7 @@ export function generateTimezoneOptions(selectedTz: string): string {
 export class CountdownPage {
   private container: HTMLElement
   private tz: string
+  private apiClient = useApiClient()
 
   constructor(container: HTMLElement) {
     this.container = container
@@ -726,15 +727,16 @@ export class CountdownPage {
     if (!listEl) return
 
     try {
-      const rsp = await fetch('/api/v1/countdowns')
-      const json = await rsp.json()
-      if (!json.success || !json.data || json.data.length === 0) {
+      // Public endpoint — works for mods and non-mods alike; payload is limited
+      // to publicly-known schedule info.
+      const data = await this.apiClient.getPublicCountdowns()
+      if (data.length === 0) {
         listEl.innerHTML =
           '<div class="empty-state">No upcoming episodes found — track some shows first!</div>'
         return
       }
 
-      const html = json.data
+      const html = data
         .map((d: any) => {
           // Count down to when the discussion POST goes live (air − lead time)
           // when a lead time is configured; otherwise the air time itself.

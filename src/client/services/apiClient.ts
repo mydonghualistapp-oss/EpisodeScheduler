@@ -5,6 +5,7 @@ import type {
   AppSettingsPayload,
   DevCleanupRsp,
   EpisodeWithStatus,
+  PublicCountdownItem,
   ScheduleItem,
   SearchShowsResult,
   SearchShowsRsp,
@@ -112,6 +113,37 @@ export class ApiClient {
       return ''
     } catch {
       return ''
+    }
+  }
+
+  /** Public next-episode countdowns. Safe for non-mods (no auth required).
+   *  Returns [] on any failure so the public shell degrades gracefully. */
+  async getPublicCountdowns(): Promise<PublicCountdownItem[]> {
+    try {
+      const rsp = await this.request<{
+        success: boolean
+        data: PublicCountdownItem[]
+      }>('api/public/countdowns')
+      if (rsp.success) return rsp.data
+      return []
+    } catch {
+      return []
+    }
+  }
+
+  /** Public session info — whether the viewer is a moderator of the installed
+   *  subreddit. Safe for non-mods; only reveals the caller's own status. */
+  async getSession(): Promise<{isModerator: boolean; subreddit: string}> {
+    try {
+      const rsp = await this.request<{
+        success: boolean
+        isModerator: boolean
+        subreddit: string
+      }>('api/public/session')
+      if (rsp.success) return {isModerator: rsp.isModerator, subreddit: rsp.subreddit}
+      return {isModerator: false, subreddit: ''}
+    } catch {
+      return {isModerator: false, subreddit: ''}
     }
   }
 
