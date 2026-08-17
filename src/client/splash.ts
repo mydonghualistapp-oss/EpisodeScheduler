@@ -203,11 +203,11 @@ function renderUserCountdown(items: PublicCountdownItem[]): void {
   // Countdown page (expanded view) instead of stacking cards on the landing.
   const viewAllLink =
     items.length > 1
-      ? `<button type="button" id="landing-view-all" style="display:inline-flex;align-items:center;gap:6px;margin-top:14px;background:none;border:none;color:var(--primary);font-family:var(--font-body);font-size:13px;font-weight:600;cursor:pointer;padding:6px 10px;">View all countdowns &rarr;</button>`
+      ? `<button type="button" id="landing-view-all" style="display:inline-flex;align-items:center;gap:6px;margin-top:12px;background:none;border:none;color:var(--primary);font-family:var(--font-body);font-size:13px;font-weight:600;cursor:pointer;padding:6px 10px;">View all countdowns &rarr;</button>`
       : ''
 
   root.innerHTML = `
-    <div class="countdown-block" style="background:var(--card-bg);" data-target="${targetMs}">
+    <div class="countdown-block" style="background:var(--card-bg);padding:14px 16px;margin-bottom:0;" data-target="${targetMs}">
       <div class="countdown-info">
         <span class="countdown-badge">Next Episode</span>
         <div class="countdown-label">

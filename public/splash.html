@@ -1954,7 +1954,7 @@
   <body>
     <div
       id="landing-page"
-      style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100dvh;padding:32px 24px;text-align:center;background:radial-gradient(circle at 50% 20%,rgba(53,201,224,0.08),transparent 60%),var(--bg);"
+      style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100dvh;padding:24px 20px;text-align:center;background:radial-gradient(circle at 50% 20%,rgba(53,201,224,0.08),transparent 60%),var(--bg);"
     >
       <img
         src="/snoo.png"
@@ -1964,7 +1964,7 @@
         style="border-radius:50%;margin-bottom:18px;box-shadow:0 0 0 3px var(--border),0 0 30px var(--primary-glow);"
       >
       <h1
-        style="font-family:var(--font-display);font-size:26px;font-weight:700;letter-spacing:-0.02em;margin-bottom:6px;text-align:center;"
+        style="font-family:var(--font-display);font-size:26px;font-weight:700;letter-spacing:-0.02em;margin-bottom:4px;text-align:center;"
       >
         Episode Scheduler
       </h1>
@@ -2026,16 +2026,16 @@
       </div>
       <div
         id="landing-user-content"
-        style="display:none;flex-direction:column;align-items:center;width:100%;max-width:480px;margin:0 auto 22px;"
+        style="display:none;flex-direction:column;align-items:center;width:100%;max-width:480px;margin:0 auto 12px;"
       >
         <h2
           id="landing-welcome"
-          style="font-family:var(--font-display);font-size:19px;font-weight:700;letter-spacing:-0.01em;margin-bottom:6px;color:var(--text);"
+          style="font-family:var(--font-display);font-size:19px;font-weight:700;letter-spacing:-0.01em;margin-bottom:4px;color:var(--text);"
         >
           Welcome!
         </h2>
         <p
-          style="color:var(--text-secondary);font-size:13.5px;max-width:420px;line-height:1.6;margin:0 auto 14px;"
+          style="color:var(--text-secondary);font-size:13.5px;max-width:420px;line-height:1.6;margin:0 auto 10px;"
         >
           This community posts episode discussion threads on schedule. Here's
           what's coming up next:
@@ -2062,6 +2062,29 @@
       }
       #btn-open-dashboard:active {
         transform: translateY(0);
+      }
+      /* Landing card is the narrow 480px case — compact the digits so the info
+         and digits stay side by side instead of wrapping to two rows (which
+         made the users landing taller than the viewport → scrollbar). The
+         Countdown page keeps the larger digits. */
+      #landing-user-countdown .countdown-block {
+        gap: 12px;
+      }
+      #landing-user-countdown .countdown-info {
+        min-width: 0;
+        flex: 1 1 40%;
+      }
+      #landing-user-countdown .countdown-digits {
+        gap: 8px;
+      }
+      #landing-user-countdown .digit-group {
+        min-width: 34px;
+      }
+      #landing-user-countdown .digit-value {
+        font-size: 24px;
+      }
+      #landing-user-countdown .countdown-airdate {
+        font-size: 12px;
       }
       @media (max-width: 480px) {
         #landing-page {
