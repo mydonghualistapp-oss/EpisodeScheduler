@@ -46,7 +46,7 @@ const PLAYTEST_SUBREDDIT_LOWER = TEST_SUBREDDIT.toLowerCase()
 // Scheduler" menu click) can be cleaned up by the dev tool. Update this ID
 // after any reinstall that creates a new dashboard post.
 const EXCLUDED_POST_IDS = new Set([
-  't3_1vq6iy8', // the live dashboard post in r/LanternsTVShow
+  't3_1voyv8p', // the app UI post in the playtest subreddit
 ])
 
 /** True if a post (by full t3_ ID) is protected from deletion. */

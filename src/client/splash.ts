@@ -147,9 +147,11 @@ function tickUserCountdown(): void {
 }
 
 /**
- * Render the live countdown cards on the non-mod landing page. Same public
- * payload and lead-time semantics as the Countdown page, but a compact card
- * per tracked show's next episode.
+ * Render the single next-episode countdown card on the non-mod landing page.
+ * Shows only the earliest upcoming episode — the expanded Countdown page
+ * (reached via the "View all countdowns" link or the main CTA) shows every
+ * tracked show. The landing stays a normal scrollable page: no internal
+ * scroll container is added here.
  */
 function renderUserCountdown(items: PublicCountdownItem[]): void {
   const root = document.getElementById('landing-user-countdown')
@@ -162,6 +164,13 @@ function renderUserCountdown(items: PublicCountdownItem[]): void {
     return
   }
 
+  // Items arrive pre-sorted by air time (earliest first) — show only the next one.
+  const item = items[0]
+  if (!item) {
+    root.innerHTML =
+      '<div class="empty-state" style="padding:16px;">No upcoming episodes scheduled yet.</div>'
+    return
+  }
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
   const airFmt = new Intl.DateTimeFormat('en-US', {
     timeZone: tz,
@@ -172,44 +181,52 @@ function renderUserCountdown(items: PublicCountdownItem[]): void {
     minute: '2-digit',
   })
 
-  root.innerHTML = items
-    .map(item => {
-      const now = Date.now()
-      const airMs = new Date(item.airDateTimeUtc).getTime()
-      const postMs = item.postAtUtc ? new Date(item.postAtUtc).getTime() : airMs
-      // Count down to the post going live; once it's live but not yet aired,
-      // keep counting down to the air time instead of sitting at zeros.
-      const postIsLive = postMs <= now
-      const targetMs = postIsLive ? airMs : postMs
-      const releaseType = item.type
-        ? item.type.charAt(0).toUpperCase() + item.type.slice(1)
-        : 'TV'
-      const badge = item.network
-        ? `EP ${item.episodeNumber} • ${releaseType} (${item.network})`
-        : `EP ${item.episodeNumber} • ${releaseType}`
-      const airText = airFmt.format(new Date(airMs))
-      const airLabel = postIsLive
-        ? `Post is live — Airs ${airText}`
-        : `Airs ${airText}`
+  const now = Date.now()
+  const airMs = new Date(item.airDateTimeUtc).getTime()
+  const postMs = item.postAtUtc ? new Date(item.postAtUtc).getTime() : airMs
+  // Count down to the post going live; once it's live but not yet aired,
+  // keep counting down to the air time instead of sitting at zeros.
+  const postIsLive = postMs <= now
+  const targetMs = postIsLive ? airMs : postMs
+  const releaseType = item.type
+    ? item.type.charAt(0).toUpperCase() + item.type.slice(1)
+    : 'TV'
+  const badge = item.network
+    ? `EP ${item.episodeNumber} • ${releaseType} (${item.network})`
+    : `EP ${item.episodeNumber} • ${releaseType}`
+  const airText = airFmt.format(new Date(airMs))
+  const airLabel = postIsLive
+    ? `Post is live — Airs ${airText}`
+    : `Airs ${airText}`
 
-      return `
-        <div class="countdown-block" style="background:var(--card-bg);" data-target="${targetMs}">
-          <div class="countdown-info">
-            <span class="countdown-badge">Next Episode</span>
-            <div class="countdown-label">
-              <span class="countdown-show-title">${escapeHtml(item.showTitle)} <span class="countdown-year">(${item.showYear || ''})</span></span>
-              <span class="countdown-airdate">${escapeHtml(badge)} — ${escapeHtml(airLabel)}</span>
-            </div>
-          </div>
-          <div class="countdown-digits">
-            <div class="digit-group"><span class="digit-value" data-unit="days">0</span><span class="digit-label">DAYS</span></div>
-            <div class="digit-group"><span class="digit-value" data-unit="hours">0</span><span class="digit-label">HOURS</span></div>
-            <div class="digit-group"><span class="digit-value" data-unit="mins">0</span><span class="digit-label">MINS</span></div>
-            <div class="digit-group"><span class="digit-value" data-unit="secs">0</span><span class="digit-label">SEC</span></div>
-          </div>
-        </div>`
-    })
-    .join('')
+  // When the subreddit tracks more than one show, offer a link to the full
+  // Countdown page (expanded view) instead of stacking cards on the landing.
+  const viewAllLink =
+    items.length > 1
+      ? `<button type="button" id="landing-view-all" style="display:inline-flex;align-items:center;gap:6px;margin-top:14px;background:none;border:none;color:var(--primary);font-family:var(--font-body);font-size:13px;font-weight:600;cursor:pointer;padding:6px 10px;">View all countdowns &rarr;</button>`
+      : ''
+
+  root.innerHTML = `
+    <div class="countdown-block" style="background:var(--card-bg);" data-target="${targetMs}">
+      <div class="countdown-info">
+        <span class="countdown-badge">Next Episode</span>
+        <div class="countdown-label">
+          <span class="countdown-show-title">${escapeHtml(item.showTitle)} <span class="countdown-year">(${item.showYear || ''})</span></span>
+          <span class="countdown-airdate">${escapeHtml(badge)} — ${escapeHtml(airLabel)}</span>
+        </div>
+      </div>
+      <div class="countdown-digits">
+        <div class="digit-group"><span class="digit-value" data-unit="days">0</span><span class="digit-label">DAYS</span></div>
+        <div class="digit-group"><span class="digit-value" data-unit="hours">0</span><span class="digit-label">HOURS</span></div>
+        <div class="digit-group"><span class="digit-value" data-unit="mins">0</span><span class="digit-label">MINS</span></div>
+        <div class="digit-group"><span class="digit-value" data-unit="secs">0</span><span class="digit-label">SEC</span></div>
+      </div>
+    </div>
+    ${viewAllLink}`
+
+  document
+    .getElementById('landing-view-all')
+    ?.addEventListener('click', e => expandView(e))
 
   tickUserCountdown()
   landingTickerId = window.setInterval(tickUserCountdown, 1000)

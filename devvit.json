@@ -47,7 +47,7 @@
     "dev": "npm run watch"
   },
   "dev": {
-    "subreddit": "lanternstvshow"
+    "subreddit": "episodescheduler_dev"
   },
   "marketingAssets": {
     "icon": "assets/icon.png"
