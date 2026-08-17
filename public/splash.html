@@ -92,9 +92,29 @@
         var(--bg);
       color: var(--text);
       width: 100%;
-      min-height: 100dvh;
+      /* Reset the default 8px body margin — otherwise it adds ~16px around the
+         content, keeps the inline document taller than the landing, and the
+         host sizes the webview to that taller height (dead space below). */
+      margin: 0;
+      /* Inline webviews (desktop posts) auto-size to content. Only the
+         expanded (fullscreen) webview gets the full viewport height, applied
+         by JS via the .webview-expanded class below. Defaulting to auto here
+         guarantees no full-page stretch / dead space even if JS timing or the
+         async mode report lags. */
+      min-height: auto;
       overflow-x: hidden;
       -webkit-font-smoothing: antialiased;
+    }
+
+    body.webview-expanded {
+      min-height: 100dvh;
+    }
+
+    /* Landing copy (description + non-mod welcome) must center even in
+       webview builds that don't apply inherited text-align to <p>. */
+    #landing-mod-content > p,
+    #landing-user-content > p {
+      text-align: center !important;
     }
 
     ::selection {
@@ -665,20 +685,6 @@
     .btn-danger:hover {
       background: var(--live-dim);
       border-color: var(--danger);
-    }
-
-    /* ---------- Public (non-mod) notice ---------- */
-    .public-notice {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      margin: 12px 16px 0;
-      padding: 10px 14px;
-      background: var(--card-bg);
-      border: 1px solid var(--border-strong);
-      border-radius: var(--radius);
-      color: var(--text-secondary);
-      font-size: 12.5px;
     }
 
     /* ---------- Toasts ---------- */
@@ -1948,7 +1954,7 @@
   <body>
     <div
       id="landing-page"
-      style="display:flex;flex-direction:column;align-items:center;padding:32px 24px;text-align:center;background:radial-gradient(circle at 50% 20%,rgba(53,201,224,0.08),transparent 60%),var(--bg);"
+      style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100dvh;padding:32px 24px;text-align:center;background:radial-gradient(circle at 50% 20%,rgba(53,201,224,0.08),transparent 60%),var(--bg);"
     >
       <img
         src="/snoo.png"
@@ -1958,7 +1964,7 @@
         style="border-radius:50%;margin-bottom:18px;box-shadow:0 0 0 3px var(--border),0 0 30px var(--primary-glow);"
       >
       <h1
-        style="font-family:var(--font-display);font-size:26px;font-weight:700;letter-spacing:-0.02em;margin-bottom:6px;"
+        style="font-family:var(--font-display);font-size:26px;font-weight:700;letter-spacing:-0.02em;margin-bottom:6px;text-align:center;"
       >
         Episode Scheduler
       </h1>
@@ -1967,14 +1973,14 @@
         style="display:flex;flex-direction:column;align-items:center;width:100%;"
       >
         <p
-          style="color:var(--text-secondary);font-size:14px;max-width:440px;line-height:1.6;margin-bottom:22px;"
+          style="color:var(--text-secondary);font-size:14px;width:100%;max-width:440px;line-height:1.6;margin:0 auto 22px;text-align:center;"
         >
           Automated episode discussion threads for your Reddit community. Track
           TV shows and anime, sync schedules, and auto-post discussion threads
           on time.
         </p>
       <div
-        style="display:grid;grid-template-columns:1fr 1fr;gap:10px;max-width:480px;width:100%;margin-bottom:22px;text-align:left;"
+        style="display:grid;grid-template-columns:1fr 1fr;gap:10px;max-width:440px;width:100%;margin:0 auto 22px;text-align:left;"
       >
         <div
           style="background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius);padding:12px 14px;"
@@ -2020,7 +2026,7 @@
       </div>
       <div
         id="landing-user-content"
-        style="display:none;flex-direction:column;align-items:center;width:100%;max-width:480px;margin-bottom:22px;"
+        style="display:none;flex-direction:column;align-items:center;width:100%;max-width:480px;margin:0 auto 22px;"
       >
         <h2
           id="landing-welcome"
@@ -2029,7 +2035,7 @@
           Welcome!
         </h2>
         <p
-          style="color:var(--text-secondary);font-size:13.5px;max-width:420px;line-height:1.6;margin-bottom:14px;"
+          style="color:var(--text-secondary);font-size:13.5px;max-width:420px;line-height:1.6;margin:0 auto 14px;"
         >
           This community posts episode discussion threads on schedule. Here's
           what's coming up next:
@@ -2200,31 +2206,6 @@
           </nav>
         </aside>
         <main class="content">
-          <div
-            id="public-notice"
-            class="public-notice"
-            style="display:none;"
-          >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              style="flex-shrink:0;"
-            >
-              <title>Locked</title>
-              <rect x="3" y="11" width="18" height="11" rx="2" />
-              <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-            </svg>
-            <span>
-              Public countdown — management tools are available to
-              moderators only.
-            </span>
-          </div>
           <div class="page active" id="page-dashboard"></div>
           <div class="page" id="page-search"></div>
           <div class="page" id="page-postsettings"></div>

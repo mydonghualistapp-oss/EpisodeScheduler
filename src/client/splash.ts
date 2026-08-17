@@ -71,12 +71,16 @@ function applyPresentation(): void {
   // countdown-only layout) must not render yet — show a neutral loading state
   // instead. This prevents the "Start Scheduling → View Countdowns" swap.
   if (!sessionResolved) {
-    landing?.style.setProperty('display', expanded ? 'none' : 'flex')
+    // While the session is pending we also can't fully trust the reported
+    // mode (desktop reports it asynchronously), so hold the landing in every
+    // mode and never stretch the body. The resolved branch below switches to
+    // the true presentation once both the mode and session have settled.
+    landing?.style.setProperty('display', 'flex')
     appLayout?.style.setProperty('display', 'none')
     document
       .getElementById('app-loading')
-      ?.style.setProperty('display', expanded ? 'flex' : 'none')
-    document.body.style.minHeight = expanded ? '100dvh' : 'auto'
+      ?.style.setProperty('display', 'none')
+    document.body.classList.remove('webview-expanded')
     return
   }
 
@@ -87,8 +91,10 @@ function applyPresentation(): void {
     ?.style.setProperty('display', 'none')
   // Inline webviews (desktop posts) auto-size to content — don't force the
   // body to full viewport height, or the landing stretches full-page. The
-  // expanded (fullscreen) webview still needs the full height.
-  document.body.style.minHeight = expanded ? '100dvh' : 'auto'
+  // expanded (fullscreen) webview still needs the full height. The class is
+  // toggled here; the CSS default is content-sized, so even a missed/late
+  // mode report can never leave the inline view stretched.
+  document.body.classList.toggle('webview-expanded', expanded)
 }
 
 /**
@@ -278,10 +284,9 @@ function activatePage(page: string): void {
 }
 
 /**
- * Non-mods get a read-only view: only the Countdown page and a notice that
- * management tools are mod-only (the landing CTA label is handled by
- * renderLandingButton). The server independently enforces this on every
- * gated endpoint — this is UI only.
+ * Non-mods get a read-only view: only the Countdown page and a "View
+ * Countdowns" CTA on the landing (handled by renderLandingButton). The server
+ * independently enforces this on every gated endpoint — this is UI only.
  */
 function applyAccessState(): void {
   const locked = !isModerator
@@ -292,9 +297,6 @@ function applyAccessState(): void {
       locked && item.dataset.page !== 'countdown' ? 'none' : ''
   })
 
-  const notice = document.getElementById('public-notice')
-  if (notice) notice.style.display = locked ? 'flex' : 'none'
-
   if (locked) {
     activatePage('countdown')
   }
@@ -303,6 +305,27 @@ function applyAccessState(): void {
 function init(): void {
   installReloadOnReturn()
   installModeListener()
+
+  // The landing description (and non-mod welcome) must always be centered.
+  // Some webview builds don't apply inherited text-align to <p>, and the HTML
+  // shell can lag behind the JS bundle — so force it at runtime, which deploys
+  // reliably via the watch.
+  document
+    .querySelectorAll<HTMLElement>(
+      '#landing-mod-content > p, #landing-user-content > p',
+    )
+    .forEach(p => {
+      p.style.textAlign = 'center'
+      // Force block display: text-align is inert on flex/grid/inline boxes,
+      // and getComputedStyle reports "center" regardless — so if any webview
+      // framework CSS makes <p> a flex container, this restores real centering.
+      p.style.display = 'block'
+      // Center the box itself (same fix that centered the card grid): this
+      // webview can leave width:100%+max-width flex items left-shifted, so
+      // auto margins guarantee the paragraph sits on the page axis.
+      p.style.marginLeft = 'auto'
+      p.style.marginRight = 'auto'
+    })
 
   // Expand button - DON'T show dashboard in inline webview
   // The expanded webview will skip the landing and show dashboard

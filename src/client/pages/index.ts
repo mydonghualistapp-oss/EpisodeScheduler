@@ -1258,8 +1258,12 @@ export class GeneralSettingsPage {
     // (and in local dev/playtest, where the current subreddit resolves to '')
     // so it never appears in other subreddits once the app is published.
     const currentSubreddit = (await apiClient.getCurrentSubreddit()) || ''
+    // Reddit's getCurrentSubreddit() returns the display casing (e.g.
+    // "LanternsTVShow"), while TEST_SUBREDDIT is stored lowercase — subreddit
+    // names are case-insensitive, so compare case-insensitively.
     const isTestSubreddit =
-      currentSubreddit === TEST_SUBREDDIT || currentSubreddit === ''
+      currentSubreddit.toLowerCase() === TEST_SUBREDDIT.toLowerCase() ||
+      currentSubreddit === ''
     const deleteTestPostsHtml = isTestSubreddit
       ? `
       <label class="settings-row">

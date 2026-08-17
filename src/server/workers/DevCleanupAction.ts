@@ -34,25 +34,24 @@ import {StorageService} from '../services/storage/StorageService.ts'
 // TEMPORARY — playtest subreddit name. Must match devvit.json dev.subreddit
 // and src/shared/api.ts TEST_SUBREDDIT.
 const PLAYTEST_SUBREDDIT = TEST_SUBREDDIT
+// Reddit's getCurrentSubreddit().name returns the display casing (e.g.
+// "LanternsTVShow") — subreddit names are case-insensitive, so all
+// comparisons use a lowercase form.
+const PLAYTEST_SUBREDDIT_LOWER = TEST_SUBREDDIT.toLowerCase()
 
 // Posts to EXCLUDE from deletion — the app's own UI custom post(s).
-// 1. Title match (case-insensitive): the app UI post is created with the app
-//    slug as its title, e.g. "episodescheduler".
-// 2. Exact Reddit post ID match: bulletproof — the app UI post is never
-//    deleted even if its title ever differs.
-const EXCLUDED_TITLES = new Set([
-  'episodescheduler', // the app's own UI custom post (title)
-])
+// Only the exact Reddit post ID of the CURRENT dashboard post is protected.
+// The old title-based protection ("episodescheduler") was removed so stale
+// duplicate dashboard posts (one is created per install / per "Open Episode
+// Scheduler" menu click) can be cleaned up by the dev tool. Update this ID
+// after any reinstall that creates a new dashboard post.
 const EXCLUDED_POST_IDS = new Set([
-  't3_1voyv8p', // the app UI post in the playtest subreddit
+  't3_1vq6iy8', // the live dashboard post in r/LanternsTVShow
 ])
 
-/** True if a post (by title and full t3_ ID) is protected from deletion. */
-function isProtectedPost(fullPostId: string, title: string): boolean {
-  return (
-    EXCLUDED_POST_IDS.has(fullPostId) ||
-    EXCLUDED_TITLES.has(title.trim().toLowerCase())
-  )
+/** True if a post (by full t3_ ID) is protected from deletion. */
+function isProtectedPost(fullPostId: string): boolean {
+  return EXCLUDED_POST_IDS.has(fullPostId)
 }
 
 /**
@@ -123,7 +122,7 @@ export async function handleDevCleanup(
   try {
     // --- TEMPORARY: Sanity check — ensure we're in the playtest subreddit ---
     const currentSubreddit = await reddit.getCurrentSubreddit()
-    if (currentSubreddit.name !== PLAYTEST_SUBREDDIT) {
+    if (currentSubreddit.name.toLowerCase() !== PLAYTEST_SUBREDDIT_LOWER) {
       writeJson(
         403,
         {
@@ -162,7 +161,9 @@ export async function handleDevCleanup(
     }
 
     const dbPosts = allRecords.filter(
-      p => p.redditPostId && p.subreddit === PLAYTEST_SUBREDDIT,
+      p =>
+        p.redditPostId &&
+        p.subreddit.toLowerCase() === PLAYTEST_SUBREDDIT_LOWER,
     )
     console.log(
       `[DevCleanup] TEMPORARY — Strategy A (DB): ${dbPosts.length} records with redditPostId out of ${allRecords.length} total`,
@@ -178,7 +179,7 @@ export async function handleDevCleanup(
         limit: 100,
       })
       for await (const post of listing) {
-        if (post.subredditName === PLAYTEST_SUBREDDIT) {
+        if (post.subredditName.toLowerCase() === PLAYTEST_SUBREDDIT_LOWER) {
           redditPosts.push(post)
         }
       }
@@ -199,7 +200,7 @@ export async function handleDevCleanup(
     for (const p of dbPosts) {
       const rawId = p.redditPostId!
       const id = rawId.startsWith('t3_') ? rawId : `t3_${rawId}`
-      if (isProtectedPost(id, p.title)) {
+      if (isProtectedPost(id)) {
         console.log(
           `[DevCleanup] Skipping protected DB record: ${id} "${p.title}"`,
         )
@@ -213,7 +214,7 @@ export async function handleDevCleanup(
 
     // Add Reddit API posts (dedup), excluding protected posts
     for (const p of redditPosts) {
-      if (!seenIds.has(p.id) && !isProtectedPost(p.id, p.title)) {
+      if (!seenIds.has(p.id) && !isProtectedPost(p.id)) {
         seenIds.add(p.id)
         merged.push({redditId: p.id, title: p.title})
       }
@@ -288,14 +289,14 @@ export async function handleDevCleanup(
     // never touched (they are not ScheduledPosts, but guard anyway).
     if (mode === 'delete') {
       for (const p of allRecords) {
-        if (p.subreddit !== PLAYTEST_SUBREDDIT) continue
+        if (p.subreddit.toLowerCase() !== PLAYTEST_SUBREDDIT_LOWER) continue
         const rawId = p.redditPostId
         const fullId = rawId
           ? rawId.startsWith('t3_')
             ? rawId
             : `t3_${rawId}`
           : ''
-        if (fullId && isProtectedPost(fullId, p.title)) {
+        if (fullId && isProtectedPost(fullId)) {
           console.log(
             `[DevCleanup] Skipping protected DB record: ${fullId} "${p.title}"`,
           )
