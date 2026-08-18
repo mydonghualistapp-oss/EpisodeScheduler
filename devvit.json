@@ -29,6 +29,14 @@
   "triggers": {
     "onAppInstall": "/internal/on/app/install"
   },
+  "scheduler": {
+    "tasks": {
+      "episode-scheduler-tick": {
+        "endpoint": "/internal/scheduler/episode-tick",
+        "cron": "*/1 * * * *"
+      }
+    }
+  },
   "permissions": {
     "http": {
       "enable": true,
@@ -39,7 +47,13 @@
         "img.animeschedule.net",
         "api.simkl.com",
         "simkl.in",
-        "graphql.anilist.co"
+        "graphql.anilist.co",
+        "api.themoviedb.org",
+        "api.trakt.tv",
+        "api4.thetvdb.com",
+        "api.jikan.moe",
+        "www.episodate.com",
+        "episodate.com"
       ]
     }
   },

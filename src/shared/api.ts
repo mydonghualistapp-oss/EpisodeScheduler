@@ -237,6 +237,8 @@ export const Endpoint = {
   Settings: 'api/v1/settings',
   OnAppInstall: 'internal/on/app/install',
   OnMenuNewPost: 'internal/on/menu/new-post',
+  ScheduleTick: 'internal/on/schedule-tick',
+  EpisodeScheduleTick: 'internal/scheduler/episode-tick',
   // Public (no auth) endpoints — safe read-only data for the public dashboard post.
   PublicCountdowns: 'api/public/countdowns',
   PublicSession: 'api/public/session',
@@ -260,6 +262,8 @@ export const EndpointMethod = {
   [Endpoint.Settings]: 'GET',
   [Endpoint.OnAppInstall]: 'POST',
   [Endpoint.OnMenuNewPost]: 'POST',
+  [Endpoint.ScheduleTick]: 'POST',
+  [Endpoint.EpisodeScheduleTick]: 'POST',
   [Endpoint.PublicCountdowns]: 'GET',
   [Endpoint.PublicSession]: 'GET',
 } as const satisfies {[endpoint: string]: 'GET' | 'POST'}

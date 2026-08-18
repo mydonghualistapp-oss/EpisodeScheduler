@@ -332,6 +332,12 @@ async function route(
       case Endpoint.OnAppInstall:
         rsp = await routeAppInstall()
         break
+      case Endpoint.ScheduleTick:
+        rsp = await routeScheduleTick()
+        break
+      case Endpoint.EpisodeScheduleTick:
+        rsp = await routeEpisodeScheduleTick()
+        break
       case Endpoint.PublicCountdowns:
       case Endpoint.PublicSession:
         // Public endpoints are routed by path above and never reach here —
@@ -657,6 +663,37 @@ async function routeMenuNewPost(): Promise<UiResponse> {
 async function routeAppInstall(): Promise<TriggerResponse> {
   await reddit.submitCustomPost({title: context.appSlug})
   return {}
+}
+
+/** Internal endpoint: platform‑triggered schedule tick.
+ *  Fires every 15 min via the scheduler config in devvit.json.
+ *  Runs one full tick so discovery, hub sync, and posting happen reliably.
+ */
+async function routeScheduleTick(): Promise<TriggerResponse> {
+  try {
+    await startSchedulerOnce()
+    console.log('[ScheduleTick] Platform‑triggered tick executed')
+    return {success: true}
+  } catch (err) {
+    console.error('[ScheduleTick] Failed:', err)
+    return {success: false}
+  }
+}
+
+/** Internal endpoint: Devvit Scheduler cron tick.
+ *  Fires every minute via the scheduler config in devvit.json.
+ *  Delegates to scheduler.runScheduleTick() which reuses the exact
+ *  same processScheduleTick logic as the setInterval-based loop.
+ */
+async function routeEpisodeScheduleTick(): Promise<{success: boolean; message: string}> {
+  try {
+    await startSchedulerOnce()
+    const message = await scheduler.runScheduleTick()
+    return {success: true, message}
+  } catch (err) {
+    console.error('[EpisodeScheduleTick] Failed:', err)
+    return {success: false, message: 'tick failed'}
+  }
 }
 
 function writeJson<T extends PartialJsonValue>(

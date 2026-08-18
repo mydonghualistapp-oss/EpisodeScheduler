@@ -24,6 +24,7 @@ import {
   AIR_TIME_ENRICHMENT_VERSION,
   enrichEpisodesAirTimeFromAnimeSchedule,
 } from '../utils/airTimeEnrichment.ts'
+import {DISCOVERY_THROTTLE_INTERVAL_MINUTES} from '../../shared/constants/index.ts'
 
 /**
  * Extract the bare provider ID from the internal show ID for backward
@@ -80,6 +81,20 @@ export class EpisodeWorker {
     const providers = sourceProvider
       ? [sourceProvider]
       : providerRegistry.getAllProviders()
+
+    // Throttle discovery: the cron fires every minute, but external API
+    // calls are rate-limited. Skip getEpisodes() if we already checked this
+    // show within the throttle window — pending posts still get scheduled
+    // and executed normally, so posting is never delayed beyond the next
+    // throttle-eligible discovery.
+    if (await this.wasRecentlyDiscovered(trackedShow.id)) {
+      console.log(
+        `[EpisodeWorker] Discovery throttled for "${show.title}" (${trackedShow.id}) — ` +
+          `checked within last ${DISCOVERY_THROTTLE_INTERVAL_MINUTES} min. ` +
+          `Posting/scheduling still proceeds.`,
+      )
+      return created
+    }
 
     for (const provider of providers) {
       try {
@@ -250,7 +265,38 @@ export class EpisodeWorker {
       } catch {}
     }
 
+    // Record that we attempted discovery, so the next tick within the
+    // throttle window skips provider.getEpisodes() for this show.
+    await this.recordDiscoveryCheck(trackedShow.id)
+
     return created
+  }
+
+  /** Check whether a show was discovered within the throttle window. */
+  private async wasRecentlyDiscovered(trackedShowId: string): Promise<boolean> {
+    const key = `discovery:${trackedShowId}:lastCheck`
+    try {
+      const raw = await this.storage.get(key)
+      if (!raw) return false
+      const lastChecked = Number(raw)
+      if (Number.isNaN(lastChecked)) return false
+      const now = Date.now()
+      const elapsed = now - lastChecked
+      const windowMs = DISCOVERY_THROTTLE_INTERVAL_MINUTES * 60 * 1000
+      return elapsed < windowMs
+    } catch {
+      return false
+    }
+  }
+
+  /** Record the current timestamp for this show's last discovery check. */
+  private async recordDiscoveryCheck(trackedShowId: string): Promise<void> {
+    const key = `discovery:${trackedShowId}:lastCheck`
+    try {
+      await this.storage.set(key, String(Date.now()))
+    } catch (err) {
+      console.warn(`[EpisodeWorker] Failed to record discovery check for ${trackedShowId}:`, err)
+    }
   }
 
   /** Check all active tracked shows for new episodes. */

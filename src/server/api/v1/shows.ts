@@ -577,6 +577,7 @@ export async function handleTrackShow(
       // the 15-minute tick.
       if (posts.length > 0) {
         const scheduleService = new ScheduleService(storage)
+        scheduleService.setRedditPostService(new RedditPostService())
         await scheduleService.processScheduleTick([trackedShow])
       }
     } catch (err) {

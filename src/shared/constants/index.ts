@@ -12,6 +12,14 @@ export const DEFAULT_POST_LEAD_TIME_MINUTES = 0
 /** Default interval between automatic episode-data syncs (in hours). */
 export const DEFAULT_AUTO_SYNC_INTERVAL_HOURS = 6
 
+/**
+ * Minimum interval between provider getEpisodes() calls for the same show.
+ * The cron fires every minute for posting/scheduling, but discovery (external
+ * API calls) is throttled to this interval to avoid exhausting provider
+ * rate limits. 15 min matches the original setInterval frequency.
+ */
+export const DISCOVERY_THROTTLE_INTERVAL_MINUTES = 15
+
 /** Default interval between scheduling checks (in minutes). */
 export const DEFAULT_SCHEDULE_CHECK_INTERVAL_MINUTES = 15
 

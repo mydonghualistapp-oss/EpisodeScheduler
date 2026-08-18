@@ -125,18 +125,31 @@ export class SchedulerJob {
     }
   }
 
+    /**
+   * Run a single schedule tick: load tracked shows, discover new episodes,
+   * schedule due posts, and post anything that's ready.
+   *
+   * This is the reusable core invoked by both the setInterval loop and the
+   * Devvit Scheduler cron endpoint (/internal/scheduler/episode-tick).
+   */
+  async runScheduleTick(): Promise<string> {
+    const trackedShows = await this.loadTrackedShows()
+    const result =
+      await this.scheduleService.processScheduleTick(trackedShows)
+    const msg =
+      `[Scheduler] Tick: ${result.discovered} discovered, ` +
+      `${result.scheduled} scheduled, ${result.posted} posted (pid=${process.pid})`
+    console.log(msg)
+    return msg
+  }
+
   /** Start the periodic scheduling loop. */
   async start(): Promise<void> {
     // ── Schedule tick (every 15 min) ────────────────────────
     const tickIntervalMs = 15 * 60 * 1000
     this.tickInterval = setInterval(async () => {
       try {
-        const trackedShows = await this.loadTrackedShows()
-        const result =
-          await this.scheduleService.processScheduleTick(trackedShows)
-        console.log(
-          `[Scheduler] Tick: ${result.discovered} discovered, ${result.scheduled} scheduled, ${result.posted} posted (pid=${process.pid})`,
-        )
+        await this.runScheduleTick()
       } catch (err) {
         console.error('[Scheduler] Tick failed:', err)
       }
@@ -170,12 +183,7 @@ export class SchedulerJob {
     )
     setTimeout(async () => {
       try {
-        const trackedShows = await this.loadTrackedShows()
-        const initialResult =
-          await this.scheduleService.processScheduleTick(trackedShows)
-        console.log(
-          `[Scheduler] Initial tick: ${initialResult.discovered} discovered, ${initialResult.scheduled} scheduled, ${initialResult.posted} posted (pid=${process.pid})`,
-        )
+        await this.runScheduleTick()
         await this.logNextCountdowns()
       } catch (err) {
         console.error('[Scheduler] Initial tick failed:', err)
