@@ -54,6 +54,14 @@ export interface TrackedShow {
    */
   backfillAiredEpisodes?: boolean
 
+  /**
+   * When true, each episode discussion post wraps its synopsis behind Reddit's
+   * `>!...!<` spoiler markup, and the Discussion Hub hides episode summaries
+   * behind the same markup. Lets moderators publish synopses without spoiling
+   * latecomers. Defaults to false (existing shows are unaffected).
+   */
+  spoilerSynopsis?: boolean
+
   /** Reddit post ID (t3_...) of this show's Discussion Hub post, once created. */
   hubPostId?: string
 

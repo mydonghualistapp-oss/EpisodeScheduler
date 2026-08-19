@@ -484,6 +484,7 @@ export async function handleTrackShow(
       flairTemplateId: body.flairTemplateId,
       flairText: body.flairText,
       backfillAiredEpisodes: body.backfillAiredEpisodes ?? false,
+      spoilerSynopsis: body.spoilerSynopsis ?? false,
       createdAt: now,
       updatedAt: now,
     }
@@ -803,6 +804,7 @@ export async function handleGetShowSettings(
           flairTemplateId: t.flairTemplateId ?? null,
           flairText: t.flairText ?? null,
           backfillAiredEpisodes: t.backfillAiredEpisodes ?? false,
+          spoilerSynopsis: t.spoilerSynopsis ?? false,
           hubPostId: t.hubPostId ?? null,
         },
       },
@@ -828,6 +830,7 @@ export async function handleUpdateShowSettings(
       flairTemplateId?: string
       flairText?: string
       backfillAiredEpisodes?: boolean
+      spoilerSynopsis?: boolean
       titleSeason?: number | null
     }>(reqMsg)
     if (!body.trackedId) {
@@ -849,6 +852,8 @@ export async function handleUpdateShowSettings(
     if (body.flairText !== undefined) t.flairText = body.flairText || undefined
     if (body.backfillAiredEpisodes !== undefined)
       t.backfillAiredEpisodes = body.backfillAiredEpisodes
+    if (body.spoilerSynopsis !== undefined)
+      t.spoilerSynopsis = body.spoilerSynopsis
     // null clears the override (revert to the episode's real season).
     if (body.titleSeason !== undefined)
       t.titleSeason = body.titleSeason ?? undefined

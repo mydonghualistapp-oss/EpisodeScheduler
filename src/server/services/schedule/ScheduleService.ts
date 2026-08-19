@@ -287,6 +287,7 @@ export class ScheduleService {
             timezone: await this.getSubredditTimezone(post.subreddit),
             hubUrl,
             previousPostUrl,
+            spoilerSynopsis: trackedShow?.spoilerSynopsis === true,
             seasonOverride: trackedShow?.titleSeason,
           },
         )
@@ -634,6 +635,7 @@ export class ScheduleService {
               timezone: await this.getSubredditTimezone(fresh.subreddit),
               hubUrl,
               previousPostUrl,
+              spoilerSynopsis: fresh.spoilerSynopsis === true,
               seasonOverride: fresh.titleSeason,
             },
           )
@@ -782,11 +784,13 @@ export class ScheduleService {
           airDate: ep.airDate,
           airTime: ep.airTime,
           airDateTimeUtc: ep.airDateTimeUtc,
+          summary: ep.summary,
           isAired: ep.isAired,
           postStatus: (post?.status ?? null) as ScheduledPostStatusForUI | null,
           redditPostId: post?.redditPostId,
           scheduledAt: post?.scheduledAt,
           errorMessage: post?.errorMessage,
+          delayed: post?.delayed === true,
           trackedShowId: trackedShow.id,
           postId: post?.id,
         }
@@ -797,6 +801,7 @@ export class ScheduleService {
         trackedShow.show,
         {
           timezone: await this.getSubredditTimezone(trackedShow.subreddit),
+          spoilerSynopsis: trackedShow.spoilerSynopsis === true,
         },
       )
       // The show title can occasionally be missing on a freshly-synced tracked

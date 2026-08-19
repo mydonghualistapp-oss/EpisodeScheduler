@@ -56,6 +56,8 @@ export type TrackShowReq = {
   /** Human-readable flair text (for display). */
   flairText?: string
   backfillAiredEpisodes?: boolean
+  /** Hide episode synopses behind `>!...!<` in posts and the hub. */
+  spoilerSynopsis?: boolean
   scheduleOverride?: ScheduleOverride
 }
 
@@ -97,6 +99,8 @@ export type EpisodeWithStatus = {
   episodeNumber: number
   seasonNumber: number
   title: string
+  /** A brief summary/synopsis of the episode (for the hub summary column). */
+  summary?: string
   airDate: string
   airTime?: string
   /** Precise UTC air instant — used for timezone-correct time display. */
@@ -110,6 +114,8 @@ export type EpisodeWithStatus = {
   scheduledAt?: string
   /** Error message if failed */
   errorMessage?: string
+  /** True when the episode air date moved later and the post was rescheduled. */
+  delayed?: boolean
   /** Tracked show ID for retry */
   trackedShowId: string
   /** ScheduledPost ID (used for retry/edit/delete actions) */

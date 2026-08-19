@@ -202,6 +202,7 @@ export class ShowDetailPage {
                 flairTemplateId: config.flairTemplateId ?? null,
                 flairText: config.flairText ?? null,
                 backfillAiredEpisodes: config.backfillAiredEpisodes,
+                spoilerSynopsis: config.spoilerSynopsis,
                 titleSeason: config.titleSeason ?? null,
               },
             )
@@ -222,6 +223,7 @@ export class ShowDetailPage {
             flairTemplateId: settings.flairTemplateId ?? undefined,
             flairText: settings.flairText ?? undefined,
             backfillAiredEpisodes: settings.backfillAiredEpisodes,
+            spoilerSynopsis: settings.spoilerSynopsis,
             titleSeason: settings.titleSeason,
           },
         )
@@ -450,6 +452,7 @@ export class ShowDetailPage {
     const STATUS_ICONS: Record<string, string> = {
       pending: Icons.statusPending,
       scheduled: Icons.statusScheduled,
+      delayed: Icons.statusPending,
       posting: Icons.statusPending,
       posted: Icons.statusPosted,
       retrying: Icons.statusPending,
@@ -460,6 +463,7 @@ export class ShowDetailPage {
     const STATUS_LABELS: Record<string, string> = {
       pending: 'Pending',
       scheduled: 'Scheduled',
+      delayed: 'Delayed',
       posting: 'Posting...',
       posted: 'Posted',
       retrying: 'Retrying',
@@ -485,9 +489,16 @@ export class ShowDetailPage {
     const rows = episodes
       .map((ep: any) => {
         const rawStatus = ep.postStatus || 'none'
-        const displayStatus =
-          (rawStatus === 'cancelled' && ep.isAired) ||
-          (rawStatus === 'none' && ep.isAired)
+        // A delayed episode still has a pending/scheduled post — show the
+        // "Delayed" badge instead of its underlying status so mods can see
+        // at a glance that an episode's air time moved.
+        const isDelayed =
+          ep.delayed === true &&
+          (rawStatus === 'pending' || rawStatus === 'scheduled')
+        const displayStatus = isDelayed
+          ? 'delayed'
+          : (rawStatus === 'cancelled' && ep.isAired) ||
+              (rawStatus === 'none' && ep.isAired)
             ? 'aired'
             : rawStatus
         const icon =
@@ -1234,6 +1245,7 @@ function buildHubPreviewMarkdown(): string {
     '- ✅ **[Thread]** — aired, discussion thread live',
     '- 🕐 **Scheduled** — upcoming, thread not yet created',
     '- 🕐 **Pending** — aired or upcoming, thread queued but not yet posted',
+    '- ⚠️ **Delayed** — air date moved later after scheduling',
     '- ⏳ **Not covered** — aired before this show was tracked, no thread was created',
     '',
     'Missing an episode or see an error above? Message the mods.',

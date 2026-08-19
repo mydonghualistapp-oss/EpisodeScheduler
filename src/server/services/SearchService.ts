@@ -10,8 +10,9 @@
  *
  * Routing:
  *   - TVMaze for Western TV
- *   - AnimeSchedule for anime/donghua
- *   - Results from both paths are merged and deduped by normalized title.
+ *   - SIMKL for anime/donghua (AnimeSchedule is the fallback when SIMKL
+ *     has no match)
+ *   - Results are merged and deduped by normalized title.
  */
 import type {ProviderRegistry} from '../providers/ProviderRegistry.ts'
 import type {ProviderSearchResult} from '../providers/types.ts'
@@ -99,19 +100,18 @@ export class SearchService {
    *
    * Routing:
    *   TVMaze       → primary for Western TV shows
-   *   SIMKL        → primary for anime/donghua; fallback for TV
+   *   SIMKL        → primary for anime/donghua
    *   AnimeSchedule → fallback for anime/donghua not on SIMKL
    *
-   * All run in parallel. Results merged, re-ranked by text relevance.
+   * AniList is NOT queried for search — it's used only for enrichment.
+   * Both paths run in parallel; results merged, re-ranked by text relevance.
    */
   async searchShows(query: string): Promise<{
     shows: ProviderSearchResult['show'][]
     providerStatus: {total: number; succeeded: number; failed: number}
   }> {
     const tvmaze = this.registry.getProvider('TVMaze')
-    const anilist = this.registry.getProvider('AniList')
-
-    const [tvmazeResult, animeResult, anilistResult] = await Promise.all([
+    const [tvmazeResult, animeResult] = await Promise.all([
       tvmaze
         ? tvmaze
             .searchShows(query)
@@ -146,50 +146,16 @@ export class SearchService {
             failed: 0,
           }),
       this.registry.searchWithFallback('SIMKL', 'AnimeSchedule', query),
-      anilist
-        ? anilist
-            .searchShows(query)
-            .then(
-              (
-                results,
-              ): {
-                results: ProviderSearchResult[]
-                succeeded: number
-                failed: number
-              } => {
-                console.log(
-                  `[SearchService] AniList returned ${results.length} results for "${query}"`,
-                )
-                return {results, succeeded: 1, failed: 0}
-              },
-            )
-            .catch(err => {
-              console.error(
-                `[SearchService] AniList search failed for "${query}":`,
-                err instanceof Error ? err.message : err,
-              )
-              return {
-                results: [] as ProviderSearchResult[],
-                succeeded: 0,
-                failed: 1,
-              }
-            })
-        : Promise.resolve({
-            results: [] as ProviderSearchResult[],
-            succeeded: 0,
-            failed: 0,
-          }),
     ])
 
     console.log(
-      `[SearchService] TVMaze: ${tvmazeResult.results.length}, Anime path: ${animeResult.results.length}, AniList: ${anilistResult.results.length}`,
+      `[SearchService] TVMaze: ${tvmazeResult.results.length}, Anime path (SIMKL→AnimeSchedule): ${animeResult.results.length}`,
     )
 
     // Score every result by text relevance to the query, not just provider confidence.
     const scored = [
       ...tvmazeResult.results,
       ...animeResult.results,
-      ...anilistResult.results,
     ].map(r => ({
       result: r,
       textScore: scoreTitleRelevance(query, r.show.title),
@@ -259,18 +225,10 @@ export class SearchService {
     return {
       shows: merged.map(r => r.show),
       providerStatus: {
-        total:
-          (tvmaze ? 1 : 0) +
-          animeResult.providerStatus.total +
-          (anilist ? 1 : 0),
+        total: (tvmaze ? 1 : 0) + animeResult.providerStatus.total,
         succeeded:
-          tvmazeResult.succeeded +
-          animeResult.providerStatus.succeeded +
-          anilistResult.succeeded,
-        failed:
-          tvmazeResult.failed +
-          animeResult.providerStatus.failed +
-          anilistResult.failed,
+          tvmazeResult.succeeded + animeResult.providerStatus.succeeded,
+        failed: tvmazeResult.failed + animeResult.providerStatus.failed,
       },
     }
   }

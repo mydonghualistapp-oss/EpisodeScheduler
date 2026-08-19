@@ -15,7 +15,9 @@
 
 import type {ScheduledPost} from '../../shared/models/ScheduledPost.ts'
 import type {TrackedShow} from '../../shared/models/TrackedShow.ts'
+import type {Episode} from '../../shared/models/Episode.ts'
 import {TitleFormatter} from '../formatters/TitleFormatter.ts'
+import {createEvent, eventBus} from '../events/index.ts'
 import {providerRegistry} from '../providers/ProviderRegistry.ts'
 import {EpisodeRepository} from '../repositories/EpisodeRepository.ts'
 import {PostRepository} from '../repositories/PostRepository.ts'
@@ -34,6 +36,26 @@ function extractExternalIdFromShowId(showId: string): string {
   const idx = showId.indexOf('-')
   if (idx < 0) return showId
   return showId.slice(idx + 1)
+}
+
+/** Extract the provider prefix from an internal show ID (e.g. "simkl-355" → "simkl").
+ *  Uses the first hyphen (same convention as EpisodeRepository) so route-based
+ *  IDs like "animeschedule-koupen-chan" still resolve to "animeschedule". */
+function providerPrefixFromShowId(showId: string): string {
+  const idx = showId.indexOf('-')
+  return idx > 0 ? showId.slice(0, idx) : showId
+}
+
+/** Best-effort absolute air instant for an episode, used for change detection.
+ *  Prefers the precise UTC timestamp; falls back to airDate + airTime / airDate
+ *  (same fallback chain the post-creation code uses). */
+function airInstantOf(ep: Episode): string | null {
+  if (ep.airDateTimeUtc) return ep.airDateTimeUtc
+  if (ep.airDate) {
+    if (ep.airTime) return `${ep.airDate}T${ep.airTime}`
+    return ep.airDate
+  }
+  return null
 }
 
 export class EpisodeWorker {
@@ -58,6 +80,7 @@ export class EpisodeWorker {
    */
   async discoverNewEpisodesForShow(
     trackedShow: TrackedShow,
+    force = false,
   ): Promise<ScheduledPost[]> {
     const created: ScheduledPost[] = []
 
@@ -86,8 +109,8 @@ export class EpisodeWorker {
     // calls are rate-limited. Skip getEpisodes() if we already checked this
     // show within the throttle window — pending posts still get scheduled
     // and executed normally, so posting is never delayed beyond the next
-    // throttle-eligible discovery.
-    if (await this.wasRecentlyDiscovered(trackedShow.id)) {
+    // throttle-eligible discovery. `force` (manual "Sync Now") bypasses this.
+    if (!force && (await this.wasRecentlyDiscovered(trackedShow.id))) {
       console.log(
         `[EpisodeWorker] Discovery throttled for "${show.title}" (${trackedShow.id}) — ` +
           `checked within last ${DISCOVERY_THROTTLE_INTERVAL_MINUTES} min. ` +
@@ -175,6 +198,15 @@ export class EpisodeWorker {
           trackedShow.titleTemplate ?? this.titleFormatter.defaultTemplate
 
         for (const ep of seasonEpisodes) {
+          // Snapshot the previously-stored episode (if any) BEFORE upsert so we
+          // can detect air-time changes and reschedule existing posts.
+          const oldEpisode = ep.externalId
+            ? await this.episodeRepo.getByExternalId(
+                providerPrefixFromShowId(ep.showId),
+                ep.externalId,
+              )
+            : null
+
           // Upsert episode first — this is always safe. For existing episodes,
           // it preserves id/createdAt and refreshes metadata. For new episodes,
           // it inserts with a fresh id.
@@ -207,6 +239,19 @@ export class EpisodeWorker {
               p.status !== 'cancelled' &&
               p.status !== 'archived',
           )
+
+          // If the episode's air time moved and a pending/scheduled post
+          // exists, reschedule it to the new time (and flag it "delayed"
+          // when the move is later). Runs for both the cron tick and the
+          // manual "Sync Now" button (force).
+          if (oldEpisode) {
+            await this.reschedulePostOnAirTimeChange(
+              saved,
+              oldEpisode,
+              existingPosts,
+              trackedShow,
+            )
+          }
 
           if (hasPost) {
             continue
@@ -296,6 +341,86 @@ export class EpisodeWorker {
       await this.storage.set(key, String(Date.now()))
     } catch (err) {
       console.warn(`[EpisodeWorker] Failed to record discovery check for ${trackedShowId}:`, err)
+    }
+  }
+
+  /**
+   * Reschedule an existing pending/scheduled post when the episode's air time
+   * changed (delayed / preempted episode). Preserves the per-show lead time by
+   * computing the old air-time → scheduledAt offset and applying it to the new
+   * air time. Flags the post `delayed` when the move is later.
+   *
+   * Best-effort: only touches posts in `pending`/`scheduled` status — posted,
+   * failed, cancelled etc. are left alone.
+   */
+  private async reschedulePostOnAirTimeChange(
+    saved: Episode,
+    oldEpisode: Episode,
+    posts: ScheduledPost[],
+    trackedShow: TrackedShow,
+  ): Promise<void> {
+    try {
+      const oldInstant = airInstantOf(oldEpisode)
+      const newInstant = airInstantOf(saved)
+      if (!oldInstant || !newInstant) return
+
+      const oldMs = Date.parse(oldInstant)
+      const newMs = Date.parse(newInstant)
+      if (!Number.isFinite(oldMs) || !Number.isFinite(newMs)) return
+      if (oldMs === newMs) return
+
+      // Ignore sub-threshold jitter (placeholder-time corrections from the
+      // cross-provider enrichment shift by a few minutes). Matches SyncWorker.
+      const minShiftMs = 5 * 60 * 1000
+      if (Math.abs(newMs - oldMs) < minShiftMs) return
+
+      const post = posts.find(
+        p =>
+          p.episodeId === saved.id &&
+          (p.status === 'pending' || p.status === 'scheduled'),
+      )
+      if (!post) return
+
+      // Preserve the original lead time: scheduledAt = airTime − lead.
+      const leadMs = Math.max(0, oldMs - Date.parse(post.scheduledAt))
+      const newScheduledMs = newMs - leadMs
+      const wasDelayed = post.delayed === true
+      const isNowDelayed = newMs > oldMs
+      const prevScheduledAt = post.scheduledAt
+
+      post.scheduledAt = new Date(newScheduledMs).toISOString()
+      post.delayed = isNowDelayed
+      post.updatedAt = new Date()
+      await this.postRepo.save(post)
+
+      console.log(
+        `[EpisodeWorker] POST RESCHEDULED: show="${saved.showId}" ` +
+          `S${saved.seasonNumber}E${saved.episodeNumber} ` +
+          `scheduledAt "${prevScheduledAt}" → "${post.scheduledAt}" ` +
+          `(air ${oldInstant} → ${newInstant}, ${isNowDelayed ? 'delayed' : 'moved earlier'})`,
+      )
+
+      // Surface a schedule:changed event so moderator notifications fire
+      // (gated/deduped by NotificationHandler), even if the delayed flag
+      // didn't flip.
+      if (wasDelayed !== isNowDelayed || prevScheduledAt !== post.scheduledAt) {
+        void eventBus.emit(
+          createEvent('schedule:changed', {
+            subreddit: trackedShow.subreddit,
+            showId: trackedShow.show.id,
+            showTitle: trackedShow.show.title,
+            seasonNumber: saved.seasonNumber,
+            episodeNumber: saved.episodeNumber,
+            oldAirDateTimeUtc: oldInstant,
+            newAirDateTimeUtc: newInstant,
+          }),
+        )
+      }
+    } catch (err) {
+      console.error(
+        `[EpisodeWorker] Reschedule failed for episode "${saved.id}":`,
+        err,
+      )
     }
   }
 

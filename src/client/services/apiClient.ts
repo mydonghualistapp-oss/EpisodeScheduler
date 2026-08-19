@@ -90,6 +90,7 @@ export class ApiClient {
       flairTemplateId: string
       flairText: string
       backfillAiredEpisodes: boolean
+      spoilerSynopsis: boolean
       titleSeason: number | null
     }>,
   ): Promise<string> {
@@ -442,6 +443,7 @@ export class ApiClient {
     flairTemplateId: string | null
     flairText: string | null
     backfillAiredEpisodes: boolean
+    spoilerSynopsis: boolean
     hubPostId: string | null
   } | null> {
     try {
@@ -464,6 +466,7 @@ export class ApiClient {
       flairTemplateId: string | null
       flairText: string | null
       backfillAiredEpisodes: boolean
+      spoilerSynopsis: boolean
       titleSeason?: number | null
     },
   ): Promise<boolean> {

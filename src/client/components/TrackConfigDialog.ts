@@ -24,6 +24,8 @@ export interface TrackConfig {
   /** Human-readable flair text (for display). */
   flairText?: string
   backfillAiredEpisodes: boolean
+  /** Hide episode synopses behind `>!...!<` in posts and the hub. */
+  spoilerSynopsis: boolean
   /** Optional season number shown in post titles (franchise season override). */
   titleSeason?: number | null
   scheduleOverride?: ScheduleOverride
@@ -142,6 +144,11 @@ export class TrackConfigDialog {
       ) as HTMLInputElement | null
       if (backfillCheck && this.initial.backfillAiredEpisodes !== undefined)
         backfillCheck.checked = this.initial.backfillAiredEpisodes
+      const spoilerCheck = this.overlay.querySelector(
+        '#track-spoiler',
+      ) as HTMLInputElement | null
+      if (spoilerCheck && this.initial.spoilerSynopsis !== undefined)
+        spoilerCheck.checked = this.initial.spoilerSynopsis
     }
 
     // Load the subreddit's link-flair templates into the flair select so the
@@ -292,6 +299,9 @@ export class TrackConfigDialog {
           backfillAiredEpisodes: (
             this.overlay!.querySelector('#track-backfill') as HTMLInputElement
           ).checked,
+          spoilerSynopsis: (
+            this.overlay!.querySelector('#track-spoiler') as HTMLInputElement
+          ).checked,
           titleSeason,
           scheduleOverride,
         }
@@ -413,6 +423,10 @@ export class TrackConfigDialog {
               <label class="track-dialog-check">
                 <input type="checkbox" id="track-backfill" />
                 <span>Backfill already-aired episodes</span>
+              </label>
+              <label class="track-dialog-check">
+                <input type="checkbox" id="track-spoiler" />
+                <span>Hide synopses behind spoiler markup</span>
               </label>
             </div>
             <span class="track-dialog-hint" style="margin-bottom:14px;display:block;">

@@ -56,6 +56,14 @@ export interface ScheduledPost {
   /** Error message if posting failed. */
   errorMessage?: string
 
+  /**
+   * True when the episode's air time moved to a LATER date after this post was
+   * originally scheduled (delayed / preempted episode). Cleared when the air
+   * time moves earlier again or the post is created. Surface-only — the post
+   * still lives in the normal pending/scheduled lifecycle.
+   */
+  delayed?: boolean
+
   /** Number of times posting was attempted. */
   retryCount: number
 

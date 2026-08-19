@@ -31,6 +31,8 @@ export class DiscussionFormatter {
       previousPostUrl?: string
       hubUrl?: string
       timezone?: string
+      /** When true, wrap the synopsis in `>!...!<` spoiler markup. */
+      spoilerSynopsis?: boolean
       /** Franchise season override for the heading (e.g. "Season 2, Episode 2"). */
       seasonOverride?: number
     },
@@ -120,10 +122,15 @@ export class DiscussionFormatter {
       sections.push(`**Watch:** ${links}`, '')
     }
 
-    // Synopsis — inline bold label matching Airdate/Network style
+    // Synopsis — inline bold label matching Airdate/Network style.
+    // When spoilerSynopsis is on, wrap the text in Reddit's `>!...!<` markup so
+    // it's hidden until the reader taps it.
     if (episode.summary || show.summary) {
+      const summaryText = episode.summary || show.summary || ''
       sections.push(
-        `**Synopsis:** ${episode.summary || show.summary || ''}`,
+        opts?.spoilerSynopsis
+          ? `>!**Synopsis:** ${summaryText}!<`
+          : `**Synopsis:** ${summaryText}`,
         '',
       )
     }
@@ -160,6 +167,7 @@ export class DiscussionFormatter {
    *   [Posted](url) — aired, thread live
    *   Scheduled       — upcoming, thread not yet created
    *   Pending         — aired/upcoming, thread queued but not yet posted
+   *   Delayed         — air date moved later after scheduling
    *   Not covered     — aired before the show was tracked, no thread created
    *
    * @param episodes - Season episodes with their post status (sorted by episode number)
@@ -169,7 +177,7 @@ export class DiscussionFormatter {
   formatHubBody(
     episodes: EpisodeWithStatus[],
     show: Show,
-    opts: {timezone?: string},
+    opts: {timezone?: string; spoilerSynopsis?: boolean},
   ): string {
     // Show's broadcast timezone wins; subreddit timezone is the fallback.
     const timeZone = opts.timezone ?? 'UTC'
@@ -210,10 +218,27 @@ export class DiscussionFormatter {
                   ep.airDateTimeUtc,
                 )
               : ''
-          statusCell = `🕐 Scheduled${timeStr ? ` — ${timeStr}` : ''}`
+          // Delayed episodes (air date moved later after scheduling) get a
+          // ⚠️ badge so readers/mods can see the schedule shift at a glance.
+          const isDelayed =
+            ep.delayed === true &&
+            (ep.postStatus === 'pending' || ep.postStatus === 'scheduled')
+          statusCell = isDelayed
+            ? `⚠️ Delayed${timeStr ? ` — ${timeStr}` : ''}`
+            : `🕐 Scheduled${timeStr ? ` — ${timeStr}` : ''}`
         }
 
-        return `| ${ep.episodeNumber} | ${ep.title} | ${airDateStr} | ${statusCell} |`
+        // Summary column — truncated so the hub table stays manageable, and
+        // wrapped in `>!...!<` spoiler markup when spoilerSynopsis is enabled.
+        const summaryText = ep.summary?.trim()
+          ? ep.summary.trim().replace(/\s+/g, ' ').slice(0, 260)
+          : '—'
+        const summaryCell =
+          opts.spoilerSynopsis && summaryText !== '—'
+            ? `>!${summaryText}!<`
+            : summaryText
+
+        return `| ${ep.episodeNumber} | ${ep.title} | ${airDateStr} | ${summaryCell} | ${statusCell} |`
       })
       .join('\n')
 
@@ -224,8 +249,8 @@ export class DiscussionFormatter {
       '',
       '---',
       '',
-      '| # | Episode | Air Date | Discussion |',
-      '|---|---------|----------|------------|',
+      '| # | Episode | Air Date | Summary | Discussion |',
+      '|---|---------|----------|---------|------------|',
       rows,
       '',
       '---',
@@ -234,6 +259,7 @@ export class DiscussionFormatter {
       '- ✅ **Thread** — aired, discussion thread live',
       '- 🕐 **Scheduled** — upcoming, thread not yet created',
       '- 🕐 **Pending** — aired or upcoming, thread queued but not yet posted',
+      '- ⚠️ **Delayed** — air date moved later after scheduling',
       '- ⏳ **Not covered** — aired before this show was tracked, no thread was created',
       '',
       'Missing an episode or see an error above? Message the mods.',
