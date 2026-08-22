@@ -50,7 +50,7 @@ export class DashboardPage {
           <div class="summary-row">
             <span class="summary-stat"><span class="summary-stat-value" id="val-upcoming">—</span><span class="summary-stat-label">Upcoming</span></span>
             <span class="summary-stat"><span class="summary-stat-value" id="val-published">—</span><span class="summary-stat-label">Published</span></span>
-            <span class="summary-stat"><span class="summary-stat-value" id="val-failed">—</span><span class="summary-stat-label">Failed</span></span>
+            <span class="summary-stat"><span class="summary-stat-value" id="val-failed">—</span><span class="summary-stat-label">Failed</span><button class="btn btn-sm" id="btn-clear-all-failed" style="display:none;margin-top:2px;font-size:10px;padding:2px 6px;">Clear All</button></span>
             <span class="summary-stat"><span class="summary-stat-value" id="val-shows">—</span><span class="summary-stat-label">Shows</span></span>
           </div>
         </div>
@@ -115,6 +115,27 @@ export class DashboardPage {
     this.setVal('val-published', String(data.publishedCount))
     this.setVal('val-failed', String(data.failedCount))
     this.setVal('val-shows', String(data.trackedShowsCount))
+
+    // Show "Clear All" button when there are failed posts
+    const clearAllBtn = document.getElementById('btn-clear-all-failed')
+    if (clearAllBtn) {
+      clearAllBtn.style.display = data.failedCount > 0 ? '' : 'none'
+      clearAllBtn.onclick = () => {
+        void confirmDialog({
+          title: 'Clear all failed posts?',
+          message: 'Delete all failed post records? These posts never reached Reddit.',
+          confirmLabel: 'Clear All',
+          danger: true,
+        }).then(async ok => {
+          if (!ok) return
+          const {deleted} = await this.apiClient.clearAllFailed()
+          if (deleted > 0) {
+            void this.loadSummary()
+            document.dispatchEvent(new CustomEvent('dashboard-refresh'))
+          }
+        })
+      }
+    }
   }
 }
 
@@ -126,6 +147,7 @@ export class ShowDetailPage {
   private subtitleEl: HTMLElement | null = null
   private actionsEl: HTMLElement | null = null
   private currentTrackedId: string | null = null
+  private currentIsComplete: boolean = false
 
   constructor(container: HTMLElement, apiClient: ApiClient) {
     this.container = container
@@ -151,6 +173,7 @@ export class ShowDetailPage {
           <div class="show-actions-left">
             <button class="btn" id="btn-edit-settings">Edit Settings</button>
             <button class="btn" id="btn-sync-now">Sync Now</button>
+            <button class="btn" id="btn-toggle-complete">Mark as Complete</button>
             <button class="btn" id="btn-clear-failed" hidden>Clear Failed</button>
             <button class="btn" id="btn-reset-episodes" hidden>Reset &amp; Re-sync</button>
           </div>
@@ -183,6 +206,9 @@ export class ShowDetailPage {
       .querySelector('#btn-reset-episodes')
       ?.addEventListener('click', () => this.resetEpisodes())
     this.container
+      .querySelector('#btn-toggle-complete')
+      ?.addEventListener('click', () => this.toggleComplete())
+    this.container
       .querySelector('#btn-edit-settings')
       ?.addEventListener('click', async () => {
         if (!this.currentTrackedId) return
@@ -198,6 +224,7 @@ export class ShowDetailPage {
               this.currentTrackedId!,
               {
                 titleTemplate: config.titleTemplate,
+                bodyTemplateOverride: config.bodyTemplateOverride,
                 postLeadTimeMinutes: config.postLeadTimeMinutes,
                 flairTemplateId: config.flairTemplateId ?? null,
                 flairText: config.flairText ?? null,
@@ -219,6 +246,7 @@ export class ShowDetailPage {
           undefined,
           {
             titleTemplate: settings.titleTemplate,
+            bodyTemplateOverride: settings.bodyTemplateOverride,
             postLeadTimeMinutes: settings.postLeadTimeMinutes,
             flairTemplateId: settings.flairTemplateId ?? undefined,
             flairText: settings.flairText ?? undefined,
@@ -353,6 +381,42 @@ export class ShowDetailPage {
       })
   }
 
+  /** Toggle the show's complete status. */
+  private async toggleComplete(): Promise<void> {
+    if (!this.currentTrackedId) return
+    const newComplete = !this.currentIsComplete
+    const ok = await this.apiClient.setComplete(
+      this.currentTrackedId,
+      newComplete,
+    )
+    if (ok) {
+      this.currentIsComplete = newComplete
+      this.updateCompleteButton()
+      document.dispatchEvent(new CustomEvent('dashboard-refresh'))
+    }
+  }
+
+  private updateCompleteButton(): void {
+    const btn = this.container.querySelector('#btn-toggle-complete')
+    if (btn) {
+      btn.textContent = this.currentIsComplete
+        ? 'Mark as Active'
+        : 'Mark as Complete'
+      if (this.currentIsComplete) {
+        btn.classList.add('btn-primary')
+      } else {
+        btn.classList.remove('btn-primary')
+      }
+    }
+    // Update subtitle to show complete status
+    if (this.subtitleEl && this.currentIsComplete) {
+      const season = this.subtitleEl.textContent ?? ''
+      if (!season.includes('Complete')) {
+        this.subtitleEl.textContent = `${season} — ✅ All episodes aired`
+      }
+    }
+  }
+
   /** Delete every failed post record for this show (they are pure metadata — no Reddit thread exists). */
   private clearFailed(): void {
     if (!this.currentTrackedId) return
@@ -414,6 +478,8 @@ export class ShowDetailPage {
         this.apiClient.getTrackedEpisodes(trackedId),
         this.apiClient.getTrackedShowSettings(trackedId),
       ])
+      this.currentIsComplete = settings?.isComplete ?? false
+      this.updateCompleteButton()
       this.renderGrid(episodes, title, settings)
     } catch (err) {
       this.gridEl.innerHTML = `<div class="search-error">Failed to load: ${err instanceof Error ? err.message : ''}</div>`
@@ -439,14 +505,20 @@ export class ShowDetailPage {
     settings?: {
       titleSeason?: number | null
       hubPostId?: string | null
+      postLeadTimeMinutes?: number
     } | null,
   ): void {
     const titleSeason = settings?.titleSeason ?? undefined
     const hubPostId = settings?.hubPostId ?? undefined
     if (episodes.length > 0 && this.subtitleEl) {
+      const detectedSeason = detectSeasonFromTitle(title)
       const displaySeason =
-        titleSeason ?? detectSeasonFromTitle(title) ?? episodes[0].seasonNumber
-      this.subtitleEl.textContent = `Season ${displaySeason}`
+        titleSeason ?? detectedSeason ?? episodes[0].seasonNumber
+      const hasExplicitSeason = titleSeason != null || detectedSeason != null
+      this.subtitleEl.textContent =
+        hasExplicitSeason || displaySeason > 1
+          ? `Season ${displaySeason}`
+          : ''
     }
     if (!this.gridEl) return
     const STATUS_ICONS: Record<string, string> = {
@@ -514,13 +586,50 @@ export class ShowDetailPage {
           ? redditId.slice(3)
           : redditId
         const canEdit = ep.postStatus === 'posted'
-        const actionsBtn = redditId
-          ? `<button class="ep-grid-menu-btn" data-pid="${ep.postId ?? ''}" data-reddit-pid="${cleanId ?? ''}" data-can-edit="${canEdit ? '1' : '0'}" title="Actions">⋮</button>`
+        const postStatus = ep.postStatus ?? ''
+        // Show the ⋮ menu for any post with a live thread OR an actionable
+        // (not-yet-published) ScheduledPost record.
+        const hasActionableRecord =
+          !!ep.redditPostId ||
+          ['pending', 'scheduled', 'retrying', 'failed'].includes(postStatus)
+        const canPostNow =
+          !ep.redditPostId &&
+          ['pending', 'scheduled', 'retrying', 'failed'].includes(postStatus)
+        const actionsBtn = hasActionableRecord
+          ? `<button class="ep-grid-menu-btn" data-pid="${ep.postId ?? ''}" data-reddit-pid="${cleanId ?? ''}" data-can-edit="${canEdit ? '1' : '0'}" data-post-status="${postStatus}" title="Actions">⋮</button>`
+          : ''
+        const postNowBtn = canPostNow
+          ? `<button class="ep-grid-post-now" data-pid="${ep.postId ?? ''}" title="Post this episode now">Post Now</button>`
           : ''
         const error = ep.errorMessage
           ? `<div class="ep-grid-error">${this.esc(ep.errorMessage)}</div>`
           : ''
-        return `<div class="episode-grid-item status-${displayStatus}"><span class="ep-grid-number">${ep.episodeNumber}</span><span class="ep-grid-title">${this.esc(ep.title)}</span><span class="ep-grid-date">${this.formatDate(ep.airDate)}${ep.airTime ? ` ${ep.airTime}` : ''}</span><span class="ep-grid-status">${icon}<span class="ep-grid-status-label">${label}</span></span>${actionsBtn}${error}</div>`
+        // Compute the post go-live time (air time minus lead time) for display
+        let postTimeHtml = ''
+        const leadMin = settings?.postLeadTimeMinutes ?? 0
+        if (leadMin !== 0 && ep.airDate) {
+          try {
+            const airMs = new Date(
+              ep.airTime ? `${ep.airDate}T${ep.airTime}` : ep.airDate,
+            ).getTime()
+            if (!Number.isNaN(airMs)) {
+              const postMs = airMs - leadMin * 60_000
+              const postDate = new Date(postMs)
+              const postTime = postDate.toLocaleTimeString('en-US', {
+                hour: 'numeric',
+                minute: '2-digit',
+              })
+              const absLead = Math.abs(leadMin)
+              const lH = Math.floor(absLead / 60)
+              const lM = absLead % 60
+              const leadStr =
+                lH > 0 ? (lM > 0 ? `${lH}h ${lM}m` : `${lH}h`) : `${lM}m`
+              const dir = leadMin > 0 ? 'before' : 'after'
+              postTimeHtml = `<span class="ep-grid-post-time">Post: ${postTime} (${leadStr} ${dir})</span>`
+            }
+          } catch { /* ignore */ }
+        }
+        return `<div class="episode-grid-item status-${displayStatus}"><span class="ep-grid-number">${ep.episodeNumber}</span><span class="ep-grid-title">${this.esc(ep.title)}</span><span class="ep-grid-date">${this.formatDate(ep.airDate)}${ep.airTime ? ` ${ep.airTime}` : ''}${postTimeHtml}</span><span class="ep-grid-status">${icon}<span class="ep-grid-status-label">${label}</span></span>${postNowBtn}${actionsBtn}${error}</div>`
       })
       .join('')
     const hubHtml = hubPostId
@@ -533,7 +642,10 @@ export class ShowDetailPage {
           <button class="ep-grid-menu-btn" id="btn-hub-actions" data-hub="1" title="Hub actions">⋮</button>
         </div>`
       : ''
-    this.gridEl.innerHTML = `${hubHtml}<div class="episode-grid-items">${rows}</div>`
+    const completeBanner = this.currentIsComplete
+      ? `<div style="background:var(--bg-elevated);border:1px solid var(--accent);border-radius:var(--radius);padding:10px 14px;margin-bottom:12px;font-size:13px;">✅ <strong>Show Complete</strong> — all episodes have aired. Discovery is paused for this show.</div>`
+      : ''
+    this.gridEl.innerHTML = `${completeBanner}${hubHtml}<div class="episode-grid-items">${rows}</div>`
 
     // Wire the hub "⋮" menu — the same View / Edit / Delete bottom sheet the
     // episode rows use. The hub is a Reddit post but not a ScheduledPost, so
@@ -573,13 +685,23 @@ export class ShowDetailPage {
             episodeLabel: `Episode ${episodeNumber}`,
             hasPost: !!rid,
             canEdit: (btn as HTMLElement).dataset.canEdit === '1',
+            postStatus: (btn as HTMLElement).dataset.postStatus,
             onView: () => navigateToRedditPost(rid ?? ''),
             onEdit: () =>
               this.openEditPostDialog(pid, `Episode ${episodeNumber}`),
+            onPostNow: () => void this.postNowPost(pid),
             onDelete: () => this.showDeleteConfirm(pid),
           })
         })
       })
+    // "Post Now" quick-action on individual grid rows.
+    this.gridEl.querySelectorAll('.ep-grid-post-now').forEach(btn => {
+      btn.addEventListener('click', e => {
+        e.stopPropagation()
+        const pid = (btn as HTMLElement).dataset.pid
+        if (pid) void this.postNowPost(pid)
+      })
+    })
   }
 
   private openEditPostDialog(postId: string, episodeLabel: string): void {
@@ -614,6 +736,15 @@ export class ShowDetailPage {
         })
         .catch(() => showAppToast('Delete failed.'))
     })
+  }
+
+  /** Immediately publish an episode thread ("Post Now") and refresh the grid. */
+  private async postNowPost(postId: string): Promise<void> {
+    const result = await this.apiClient.postNow(postId)
+    if (result.success) showAppToast('Post created!')
+    else showAppToast(`Post Now failed: ${result.message ?? 'unknown error'}`)
+    if (this.currentTrackedId)
+      void this.loadShow(this.currentTrackedId, this.titleEl?.textContent ?? '')
   }
 
   /** Edit the show's Discussion Hub post (loads the live Reddit content). */
@@ -690,6 +821,11 @@ export class CountdownPage {
     this.container = container
     this.tz = Intl.DateTimeFormat().resolvedOptions().timeZone
     this.render()
+
+    // Re-fetch countdowns whenever a show is tracked/untracked/edited.
+    document.addEventListener('dashboard-refresh', () => {
+      void this.load()
+    })
   }
 
   private render(): void {
@@ -749,19 +885,66 @@ export class CountdownPage {
 
       const html = data
         .map((d: any) => {
-          // Count down to when the discussion POST goes live (air − lead time)
-          // when a lead time is configured; otherwise the air time itself.
-          // Once the post time passes (post is live) but the episode hasn't
-          // aired yet, switch the target to the AIR time so the countdown
-          // never sits at zeros for the lead-time gap.
+          // Count down based on the ACTUAL post record, never a pure forecast:
+          // only a 'posted' thread is labeled "Post is live". A scheduled post
+          // counts down to its real scheduledAt; if that time already passed
+          // but no thread exists yet (tick lag, stuck 'posting', failed), show
+          // the air time with an honest label instead of claiming it's live.
           const now = Date.now()
           const airMs = new Date(d.airDateTimeUtc).getTime()
-          const postMs = d.postAtUtc ? new Date(d.postAtUtc).getTime() : airMs
-          const postIsLive = postMs <= now
-          const targetMs = postIsLive ? airMs : postMs
-          const targetUtc = postIsLive
-            ? d.airDateTimeUtc
-            : d.postAtUtc || d.airDateTimeUtc
+          const postStatus: string | null | undefined = d.postStatus
+          const scheduledMs = d.postScheduledAt
+            ? new Date(d.postScheduledAt).getTime()
+            : null
+          const isLive = postStatus === 'posted'
+          const airDate = this.formatAirDate(d.airDateTimeUtc)
+
+          // Compute the forecasted post go-live time from the server-provided
+          // postAtUtc (= airTime - leadTime). This is always the authoritative
+          // post time, regardless of whether a post record exists yet.
+          const leadMinutes = d.postLeadMinutes ?? 0
+          const postAtMs = d.postAtUtc
+            ? new Date(d.postAtUtc).getTime()
+            : null
+          const hasLeadTime = leadMinutes !== 0 && postAtMs !== null && postAtMs !== airMs
+          const leadStr = (() => {
+            const abs = Math.abs(leadMinutes)
+            const h = Math.floor(abs / 60)
+            const m = abs % 60
+            return h > 0 ? (m > 0 ? `${h}h ${m}m` : `${h}h`) : `${m}m`
+          })()
+          const leadDir = leadMinutes > 0 ? 'before air' : 'after air'
+
+          let targetMs = airMs
+          let airLabel = airDate
+          if (isLive) {
+            airLabel = `Post is live — Airs ${airDate}`
+          } else if (postStatus === 'scheduled' && scheduledMs !== null) {
+            if (hasLeadTime && postAtMs !== null) {
+              // When lead time is configured, always show the computed post
+              // time (air time − lead) since postScheduledAt in the DB may
+              // not reflect the current offset.
+              targetMs = postAtMs > now ? postAtMs : airMs
+              airLabel = `Post goes live ${this.formatAirDate(d.postAtUtc)} · Airs ${airDate} (${leadStr} ${leadDir})`
+            } else if (scheduledMs > now) {
+              targetMs = scheduledMs
+              airLabel = `Post goes live ${this.formatAirDate(d.postScheduledAt)} · Airs ${airDate}`
+            } else {
+              airLabel = `Post due — Airs ${airDate}`
+            }
+          } else if (postStatus === 'posting' || postStatus === 'retrying') {
+            airLabel = `${
+              postStatus === 'posting' ? 'Posting…' : 'Retrying…'
+            } — Airs ${airDate}`
+          } else if (postStatus === 'failed') {
+            airLabel = `Post failed — Airs ${airDate}`
+          } else if (postStatus === 'pending') {
+            airLabel = `Pending — Airs ${airDate}`
+          } else if (hasLeadTime) {
+            // No post record yet — show the forecasted post go-live time
+            targetMs = postAtMs! > now ? postAtMs! : airMs
+            airLabel = `Post goes live ${this.formatAirDate(d.postAtUtc)} · Airs ${airDate} (${leadStr} ${leadDir})`
+          }
 
           // Type/release badge text
           const releaseType = d.type
@@ -771,17 +954,6 @@ export class CountdownPage {
           const badge = network
             ? `EP ${d.episodeNumber} • ${releaseType} (${network})`
             : `EP ${d.episodeNumber} • ${releaseType}`
-
-          // Formatted air date in selected timezone. When a lead time shifts
-          // the post earlier, show both so it's clear what's counting down.
-          const airDate = this.formatAirDate(d.airDateTimeUtc)
-          const postDate = this.formatAirDate(targetUtc)
-          const airLabel =
-            d.postLeadMinutes > 0
-              ? postIsLive
-                ? `Post is live — Airs ${airDate}`
-                : `Post goes live ${postDate} · Airs ${airDate}`
-              : airDate
 
           return `
         <div class="countdown-block" data-target="${targetMs}">
@@ -963,7 +1135,7 @@ export class PostSettingsPage {
     const tzOptions = generateTimezoneOptions(detectedTz)
     const apiClient = useApiClient()
     const subreddit = (await apiClient.getCurrentSubreddit()) || ''
-    this.container.innerHTML = `<div class="page-inner postsettings-inner"><div class="page-header"><h2>Post Settings</h2><p class="page-subtitle">Configure how episode discussion posts are created</p></div><div class="form-group"><label for="lead-time">Post Lead Time (minutes before airing)</label><input type="number" id="lead-time" class="form-input" value="0" min="0" max="1440" /><span>How many minutes before the episode airs should the post go live?</span></div><div class="form-group"><label for="flairs">Default Post Flair</label><select id="flairs" class="form-input"><option value="">None</option></select><span>Choose from the community's available flairs</span></div><div class="form-group"><label for="timezone">Timezone</label><div class="timezone-select-wrapper"><select id="timezone" class="form-input">${tzOptions}</select></div><span>Auto-detected from your browser</span></div><button class="btn btn-primary" id="save-post-settings" style="margin-top:20px;width:100%;">Save Post Settings</button></div>`
+    this.container.innerHTML = `<div class="page-inner postsettings-inner"><div class="page-header"><h2>Post Settings</h2><p class="page-subtitle">Configure how episode discussion posts are created</p></div><div class="form-group"><label for="lead-time">Post Lead Time Offset (minutes)</label><input type="number" id="lead-time" class="form-input" value="0" min="-1440" max="1440" /><span>Signed offset from air time: positive posts before airing, negative posts after (e.g. -180 = 3 hours after), 0 = at air time.</span></div><div class="form-group"><label for="flairs">Default Post Flair</label><select id="flairs" class="form-input"><option value="">None</option></select><span>Choose from the community's available flairs</span></div><div class="form-group"><label for="timezone">Timezone</label><div class="timezone-select-wrapper"><select id="timezone" class="form-input">${tzOptions}</select></div><span>Auto-detected from your browser</span></div><button class="btn btn-primary" id="save-post-settings" style="margin-top:20px;width:100%;">Save Post Settings</button></div>`
     const btn = this.container.querySelector<HTMLButtonElement>(
       '#save-post-settings',
     )!
@@ -982,10 +1154,7 @@ export class PostSettingsPage {
       try {
         await apiClient.saveSettings(
           {
-            defaultPostLeadTimeMinutes: Math.max(
-              0,
-              Number(leadInput?.value ?? 0),
-            ),
+            defaultPostLeadTimeMinutes: Number(leadInput?.value ?? 0),
             timezone: tzSelect?.value ?? 'UTC',
             postFlairTemplateId: flairSelect?.value || undefined,
             postFlairText:
@@ -1020,7 +1189,19 @@ export class PostSettingsPage {
       const tzSelect = this.container.querySelector(
         '#timezone',
       ) as HTMLSelectElement | null
-      if (tzSelect && settings.timezone) tzSelect.value = settings.timezone
+      if (tzSelect && settings.timezone) {
+        // Add the saved zone as an option when this browser's Intl list lacks
+        // it, so the field always displays the configured value.
+        if (
+          !Array.from(tzSelect.options).some(o => o.value === settings.timezone)
+        ) {
+          const opt = document.createElement('option')
+          opt.value = settings.timezone
+          opt.textContent = settings.timezone
+          tzSelect.appendChild(opt)
+        }
+        tzSelect.value = settings.timezone
+      }
       if (settings.postFlairTemplateId) {
         const flairSelect = this.container.querySelector(
           '#flairs',
@@ -1057,71 +1238,392 @@ export class PostSettingsPage {
 
 export class TemplatesPage {
   private container: HTMLElement
-  private templateInput: HTMLTextAreaElement | null = null
+  private titleInput: HTMLTextAreaElement | null = null
+  private bodyInput: HTMLTextAreaElement | null = null
   private titlePreviewEl: HTMLElement | null = null
   private bodyPreviewEl: HTMLElement | null = null
+  private saveBtn: HTMLButtonElement | null = null
+  private validationEl: HTMLElement | null = null
+
+  /** Real show preview state — when set, the preview renders with real data. */
+  private realShowTitle = ''
+  private realShowYear = 0
+  private realShowNetwork = ''
+  private realShowType = ''
+  private realSeason = 1
+  private realEpisodeIndex = 0
+  private realEpisodes: Array<{
+    episodeNumber: number
+    seasonNumber: number
+    title: string
+    airDate: string
+    airTime: string | null
+    airDateTimeUtc: string | null
+    summary: string
+    isAired: boolean
+  }> = []
+
+  /** Default body template matching the server's DiscussionFormatter.DEFAULT_BODY_TEMPLATE */
+  private static readonly DEFAULT_BODY = [
+    '# Season {season}, Episode {episode}{episodeTitle}',
+    '',
+    '**Airdate:** {airdate} at {airtime}',
+    '',
+    '**Network:** {network}',
+    '',
+    '{studios}',
+    '{producers}',
+    '{writers}',
+    '{directors}',
+    '{runtime}',
+    '{watchLinks}',
+    '',
+    '{synopsis}',
+    '',
+    '{hubLink}',
+    '',
+    '{previousLink}',
+    '',
+    '---',
+    '',
+    '{discussionPrompt}',
+    '',
+  ].join('\n')
+
+  /** All available variables for each template type. */
+  private static readonly TITLE_VARS = [
+    {var: '{title}', desc: 'Show title (e.g. "Dark Matter")'},
+    {var: '{season}', desc: 'Season number (e.g. "2")'},
+    {var: '{episode}', desc: 'Episode number (e.g. "1")'},
+    {var: '{episodeTitle}', desc: 'Episode title with quotes (e.g. \u201cA Quiet Life\u201d)'},
+    {var: '{year}', desc: 'Show premiere year (e.g. "2024")'},
+    {var: '{network}', desc: 'Network/platform (e.g. "Apple TV")'},
+  ]
+
+  private static readonly BODY_VARS = [
+    {var: '{title}', desc: 'Show title'},
+    {var: '{season}', desc: 'Season number'},
+    {var: '{episode}', desc: 'Episode number'},
+    {var: '{episodeTitle}', desc: 'Episode title (": Title" or empty if default)'},
+    {var: '{year}', desc: 'Show premiere year'},
+    {var: '{network}', desc: 'Network/platform name'},
+    {var: '{airdate}', desc: 'Formatted air date (e.g. "Friday, August 28, 2026")'},
+    {var: '{airtime}', desc: 'Formatted air time (e.g. "12:00 PM EDT")'},
+    {var: '{heading}', desc: 'Full heading ("Season 2, Episode 1: A Quiet Life")'},
+    {var: '{studios}', desc: 'Studio names (markdown bold label, or empty)'},
+    {var: '{producers}', desc: 'Producer names (markdown bold label, or empty)'},
+    {var: '{writers}', desc: 'Writer names (markdown bold label, or empty)'},
+    {var: '{directors}', desc: 'Director names (markdown bold label, or empty)'},
+    {var: '{runtime}', desc: 'Runtime in minutes (markdown bold label, or empty)'},
+    {var: '{watchLinks}', desc: 'Watch/streaming links (markdown)'},
+    {var: '{synopsis}', desc: 'Episode synopsis (with optional spoiler markup)'},
+    {var: '{hubLink}', desc: 'Discussion Hub link (markdown, or empty)'},
+    {var: '{previousLink}', desc: 'Previous Episode link (markdown, or empty)'},
+    {var: '{discussionPrompt}', desc: 'Discussion thread opening text'},
+  ]
 
   constructor(container: HTMLElement) {
     this.container = container
-    this.render()
+    void this.render()
   }
 
-  private updatePreview(): void {
-    const template =
-      this.templateInput?.value ??
-      '{title} | S{season}E{episode}{episodeTitle} | Episode Discussion'
+  /** Replace {variables} in a template with sample values for the preview. */
+  private static sampleTitle(template: string): string {
     const vars: Record<string, string> = {
       title: 'Dark Matter',
       season: '2',
       episode: '1',
-      episodeTitle: ' "A Quiet Life"',
+      episodeTitle: ' \u201cA Quiet Life\u201d',
       year: '2024',
       network: 'Apple TV',
     }
-    const title = template.replace(
-      /\{(\w+)\}/g,
-      (_: string, key: string) => vars[key] ?? `{${key}}`,
-    )
-    if (this.titlePreviewEl) this.titlePreviewEl.textContent = title
-    // Render the generated body as markdown so links (network, hub, previous
-    // episode) are actually clickable in the preview.
-    const bodyMarkdown = [
-      '# Season 2, Episode 1: A Quiet Life',
-      '',
-      '**Airdate:** Friday, August 28, 2026 at 12:00 UTC',
-      '',
-      '**Network:** [Apple TV](https://tv.apple.com/)',
-      '',
-      '**Writers:** Chris Mundy, Damon Lindelof, Tom King',
-      '',
-      '**Director:** James Hawes',
-      '',
-      '**Runtime:** 60 minutes',
-      '',
-      '**Synopsis:** Jason Dessen wakes in a world that is not his own and must find his way back to the family he loves.',
-      '',
-      '**[Episode Discussion Hub](https://reddit.com/r/episodescheduler_dev/)**',
-      '',
-      '**[Previous Episode](https://reddit.com/r/episodescheduler_dev/comments/1vj9bo4)**',
-      '',
-      '---',
-      '',
-      'Hello everyone, this is the discussion thread for episode 1 of Dark Matter. Please do not post any spoilers for future episodes.',
-    ].join('\n')
-    if (this.bodyPreviewEl)
-      this.bodyPreviewEl.innerHTML = renderRedditMarkdown(bodyMarkdown)
+    return template.replace(/\{(\w+)\}/g, (_: string, k: string) => vars[k] ?? `{${k}}`)
   }
 
-  private render(): void {
-    this.container.innerHTML = `<div class="page-inner templates-inner"><div class="page-header"><h2>Templates</h2><p class="page-subtitle">Customize episode discussion posts and the season discussion hub</p></div><div class="template-tabs"><button class="template-tab active" id="template-tab-episode" type="button">Episode</button><button class="template-tab" id="template-tab-hub" type="button">Hub</button></div><div id="template-panel-episode"><div class="form-group"><label for="title-template">Title Template</label><textarea id="title-template" class="form-input" rows="2" style="resize:vertical;font-family:monospace;font-size:13px;">{title} | S{season}E{episode}{episodeTitle} | Episode Discussion</textarea><span>Variables: <code>{title}</code> <code>{season}</code> <code>{episode}</code> <code>{episodeTitle}</code> <code>{year}</code> <code>{network}</code></span></div><div class="template-preview" style="margin-top:20px;"><h3 style="font-size:14px;font-weight:600;margin-bottom:8px;">Preview</h3><div style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:10px;"><div style="font-size:10px;color:var(--text-secondary);text-transform:uppercase;margin-bottom:4px;">Generated Title</div><div id="preview-title" style="font-size:14px;font-weight:600;color:var(--primary);word-break:break-word;"></div></div><div style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px;"><div style="font-size:10px;color:var(--text-secondary);text-transform:uppercase;margin-bottom:4px;">Generated Post Body</div><div class="edit-post-preview" id="preview-body"></div></div></div><button class="btn btn-primary" id="save-template" style="margin-top:16px;width:100%;">Save Template</button></div><div id="template-panel-hub" hidden><div class="form-group"><label for="hub-template">Hub Post Template</label><textarea id="hub-template" class="form-input" rows="2" style="resize:vertical;font-family:monospace;font-size:13px;" readonly>{title} | Episode Discussion Hub</textarea><span>One hub post per show/season, created automatically on the first sync and updated as episode threads go live.</span></div><div class="template-preview" style="margin-top:20px;"><h3 style="font-size:14px;font-weight:600;margin-bottom:8px;">Hub Preview</h3><div style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:10px;"><div style="font-size:10px;color:var(--text-secondary);text-transform:uppercase;margin-bottom:4px;">Generated Title</div><div id="hub-title-preview" style="font-size:14px;font-weight:600;color:var(--primary);word-break:break-word;"></div></div><div style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px;"><div style="font-size:10px;color:var(--text-secondary);text-transform:uppercase;margin-bottom:4px;">Generated Post Body</div><div class="edit-post-preview" id="hub-preview"></div></div></div></div><div style="margin-top:20px;padding:12px 14px;border:1px solid var(--border);border-radius:var(--radius);font-size:11px;color:var(--text-secondary);line-height:1.6;"><strong style="font-size:12px;display:block;margin-bottom:4px;">Data Sources</strong>Episode data provided by <a href="https://www.tvmaze.com/" target="_blank" rel="noopener" style="color:var(--primary);text-decoration:none;">TVMaze</a> (Western TV), <a href="https://animeschedule.net/" target="_blank" rel="noopener" style="color:var(--primary);text-decoration:none;">AnimeSchedule.net</a>, <a href="https://anilist.co/" target="_blank" rel="noopener" style="color:var(--primary);text-decoration:none;">AniList</a> and SIMKL (anime & donghua).</div></div>`
-    this.templateInput = this.container.querySelector('#title-template')!
+  /** Render a title template using real show/episode data. */
+  private renderRealTitle(template: string): string {
+    const ep = this.realEpisodes[this.realEpisodeIndex]
+    const epTitle = ep?.title && ep.title !== 'TBA' ? ` \u201c${ep.title}\u201d` : ''
+    const vars: Record<string, string> = {
+      title: this.realShowTitle || 'Show',
+      season: String(this.realSeason),
+      episode: String(ep?.episodeNumber ?? 1),
+      episodeTitle: epTitle,
+      year: this.realShowYear > 0 ? String(this.realShowYear) : '',
+      network: this.realShowNetwork || '',
+    }
+    return template.replace(/\{(\w+)\}/g, (_: string, k: string) => vars[k] ?? `{${k}}`)
+  }
+
+  /** Build a preview markdown from the body template using real show/episode data. */
+  private renderRealBody(template: string): string {
+    const ep = this.realEpisodes[this.realEpisodeIndex]
+    const epTitle = ep?.title && ep.title !== 'TBA' ? `: ${ep.title}` : ''
+    const epTitleQuoted = ep?.title && ep.title !== 'TBA' ? ` \u201c${ep.title}\u201d` : ''
+    const heading = `Season ${this.realSeason}, Episode ${ep?.episodeNumber ?? 1}${epTitle}`
+
+    let airdate = ''
+    let airtime = ''
+    if (ep?.airDateTimeUtc) {
+      try {
+        const d = new Date(ep.airDateTimeUtc)
+        const userTz = Intl.DateTimeFormat().resolvedOptions().timeZone
+        airdate = d.toLocaleDateString('en-US', {weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', timeZone: userTz})
+        airtime = d.toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit', timeZone: userTz})
+      } catch {
+        airdate = ep.airDate || ''
+        airtime = ep.airTime || ''
+      }
+    } else {
+      airdate = ep?.airDate || ''
+      airtime = ep?.airTime || ''
+    }
+
+    const watchLinks = ep?.summary ? `**Watch:** ${this.realShowNetwork || 'Check provider'}` : ''
+    const synopsis = ep?.summary ? `**Synopsis:** ${ep.summary.replace(/<br\s*\/?>/gi, '\n\n').replace(/<[^>]+>/g, '')}` : ''
+
+    const vars: Record<string, string> = {
+      title: this.realShowTitle || 'Show',
+      season: String(this.realSeason),
+      episode: String(ep?.episodeNumber ?? 1),
+      episodeTitle: epTitle,
+      year: this.realShowYear > 0 ? String(this.realShowYear) : '',
+      network: this.realShowNetwork || '',
+      airdate,
+      airtime,
+      heading,
+      studios: '',
+      producers: '',
+      writers: '',
+      directors: '',
+      runtime: '',
+      watchLinks,
+      synopsis,
+      hubLink: '**[Episode Discussion Hub](https://reddit.com/r/yoursubreddit/)**',
+      previousLink: ep && ep.episodeNumber > 1
+        ? `**[Previous Episode](https://reddit.com/r/yoursubreddit/comments/prev)**`
+        : '',
+      discussionPrompt: `Hello everyone, this is the discussion thread for episode ${ep?.episodeNumber ?? 1} of ${this.realShowTitle || 'this show'}. Please do not post any spoilers for future episodes.`,
+    }
+    return template.replace(/\{(\w+)\}/g, (_: string, k: string) => vars[k] ?? `{${k}}`)
+  }
+
+  /** Build a preview markdown from the body template using sample values. */
+  private static sampleBody(template: string): string {
+    const vars: Record<string, string> = {
+      title: 'Dark Matter',
+      season: '2',
+      episode: '1',
+      episodeTitle: ': A Quiet Life',
+      year: '2024',
+      network: 'Apple TV',
+      airdate: 'Friday, August 28, 2026',
+      airtime: '12:00 PM UTC',
+      heading: 'Season 2, Episode 1: A Quiet Life',
+      studios: '',
+      producers: '',
+      writers: '**Writers:** Chris Mundy, Damon Lindelof',
+      directors: '**Director:** James Hawes',
+      runtime: '**Runtime:** 60 minutes',
+      watchLinks: '**Watch:** [Apple TV](https://tv.apple.com/)',
+      synopsis: '**Synopsis:** Jason Dessen wakes in a world that is not his own and must find his way back to the family he loves.',
+      hubLink: '**[Episode Discussion Hub](https://reddit.com/r/example/)**',
+      previousLink: '**[Previous Episode](https://reddit.com/r/example/comments/abc)**',
+      discussionPrompt: 'Hello everyone, this is the discussion thread for episode 1 of Dark Matter. Please do not post any spoilers for future episodes.',
+    }
+    return template.replace(/\{(\w+)\}/g, (_: string, k: string) => vars[k] ?? `{${k}}`)
+  }
+
+  /** Validate templates: check for unclosed {variables} and unknown vars. */
+  private validate(): {valid: boolean; errors: string[]} {
+    const errors: string[] = []
+    const titleVal = this.titleInput?.value ?? ''
+    const bodyVal = this.bodyInput?.value ?? ''
+
+    // Check for unclosed braces
+    const unclosedTitle = titleVal.match(/\{[^}]*$/)
+    if (unclosedTitle) errors.push(`Title: unclosed variable "${unclosedTitle[0]}"`)
+    const unclosedBody = bodyVal.match(/\{[^}]*$/)
+    if (unclosedBody) errors.push(`Body: unclosed variable "${unclosedBody[0]}"`)
+
+    // Check for unknown variables
+    const knownTitleVars = new Set(TemplatesPage.TITLE_VARS.map(v => v.var))
+    const knownBodyVars = new Set(TemplatesPage.BODY_VARS.map(v => v.var))
+
+    const titleVars = [...titleVal.matchAll(/\{(\w+)\}/g)].map(m => `{${m[1]}}`)
+    for (const v of titleVars) {
+      if (!knownTitleVars.has(v)) errors.push(`Title: unknown variable ${v}`)
+    }
+
+    const bodyVars = [...bodyVal.matchAll(/\{(\w+)\}/g)].map(m => `{${m[1]}}`)
+    for (const v of bodyVars) {
+      if (!knownBodyVars.has(v)) errors.push(`Body: unknown variable ${v}`)
+    }
+
+    return {valid: errors.length === 0, errors}
+  }
+
+  private updatePreview(): void {
+    const titleTemplate = this.titleInput?.value ?? '{title} | S{season}E{episode}{episodeTitle} | Episode Discussion'
+    const bodyTemplate = this.bodyInput?.value ?? TemplatesPage.DEFAULT_BODY
+    const useReal = this.realEpisodes.length > 0
+
+    // Title preview
+    if (this.titlePreviewEl) {
+      this.titlePreviewEl.textContent = useReal
+        ? this.renderRealTitle(titleTemplate)
+        : TemplatesPage.sampleTitle(titleTemplate)
+    }
+
+    // Body preview — render as markdown
+    if (this.bodyPreviewEl) {
+      const bodyMarkdown = useReal
+        ? this.renderRealBody(bodyTemplate)
+        : TemplatesPage.sampleBody(bodyTemplate)
+      this.bodyPreviewEl.innerHTML = renderRedditMarkdown(bodyMarkdown)
+    }
+
+    // Validation
+    const {valid, errors} = this.validate()
+    if (this.validationEl) {
+      if (errors.length > 0) {
+        this.validationEl.innerHTML = errors.map(e => `<div style="color:#ef4444;">\u26a0 ${this.esc(e)}</div>`).join('')
+        this.validationEl.style.display = ''
+      } else {
+        this.validationEl.style.display = 'none'
+      }
+    }
+    if (this.saveBtn) this.saveBtn.disabled = !valid
+  }
+
+  private async render(): Promise<void> {
+    const apiClient = useApiClient()
+    const subreddit = (await apiClient.getCurrentSubreddit()) || ''
+
+    const titleVarRef = TemplatesPage.TITLE_VARS.map(v =>
+      `<code style="cursor:pointer;font-size:11px;background:var(--bg-elevated);padding:1px 4px;border-radius:3px;" title="${this.esc(v.desc)}">${this.esc(v.var)}</code>`
+    ).join(' ')
+    const bodyVarRef = TemplatesPage.BODY_VARS.map(v =>
+      `<code style="cursor:pointer;font-size:11px;background:var(--bg-elevated);padding:1px 4px;border-radius:3px;" title="${this.esc(v.desc)}">${this.esc(v.var)}</code>`
+    ).join(' ')
+
+    this.container.innerHTML = `
+      <div class="page-inner templates-inner">
+        <div class="page-header">
+          <h2>Templates</h2>
+          <p class="page-subtitle">Customize episode discussion post titles and bodies</p>
+        </div>
+
+        <div class="template-tabs">
+          <button class="template-tab active" id="template-tab-episode" type="button">Episode</button>
+          <button class="template-tab" id="template-tab-hub" type="button">Hub</button>
+        </div>
+
+        <div id="template-panel-episode">
+          <div class="form-group" style="margin-bottom:12px;">
+            <label for="title-template">Title Template</label>
+            <textarea id="title-template" class="form-input" rows="2"
+              style="resize:vertical;font-family:monospace;font-size:13px;"
+              placeholder="{title} | S{season}E{episode}{episodeTitle} | Episode Discussion"></textarea>
+            <div style="margin-top:4px;">${titleVarRef}</div>
+          </div>
+
+          <div class="form-group" style="margin-bottom:12px;">
+            <label for="body-template">Body Template</label>
+            <textarea id="body-template" class="form-input" rows="14"
+              style="resize:vertical;font-family:monospace;font-size:12px;line-height:1.5;"
+              placeholder="Paste the default body template here..."></textarea>
+            <div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:3px;">${bodyVarRef}</div>
+            <span style="font-size:11px;color:var(--text-secondary);">Leave empty to use the built-in default body. Each variable on a separate line controls its section — remove the variable line to hide that section.</span>
+          </div>
+
+          <div id="template-validation" style="display:none;padding:8px 12px;margin-bottom:12px;background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.3);border-radius:6px;font-size:12px;"></div>
+
+          <div style="margin-bottom:12px;padding:10px 12px;background:var(--bg-elevated, rgba(255,255,255,0.03));border:1px solid var(--border);border-radius:6px;">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
+              <span style="font-size:12px;font-weight:600;">Test with real show</span>
+              <select id="test-show-select" class="form-input" style="flex:1;font-size:12px;padding:4px 8px;">
+                <option value="">Sample data (Dark Matter)</option>
+              </select>
+            </div>
+            <div id="test-episode-row" style="display:none;align-items:center;gap:8px;">
+              <label style="font-size:11px;color:var(--text-secondary);white-space:nowrap;">Episode:</label>
+              <select id="test-episode-select" class="form-input" style="flex:1;font-size:12px;padding:4px 8px;"></select>
+              <span id="test-real-info" style="font-size:10px;color:var(--text-secondary);"></span>
+            </div>
+          </div>
+
+          <div class="template-preview" style="margin-top:12px;">
+            <h3 style="font-size:14px;font-weight:600;margin-bottom:8px;">Preview</h3>
+            <div style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:10px;">
+              <div style="font-size:10px;color:var(--text-secondary);text-transform:uppercase;margin-bottom:4px;">Generated Title</div>
+              <div id="preview-title" style="font-size:14px;font-weight:600;color:var(--primary);word-break:break-word;"></div>
+            </div>
+            <div style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px;">
+              <div style="font-size:10px;color:var(--text-secondary);text-transform:uppercase;margin-bottom:4px;">Generated Post Body</div>
+              <div class="edit-post-preview" id="preview-body"></div>
+            </div>
+          </div>
+
+          <button class="btn btn-primary" id="save-template" style="margin-top:16px;width:100%;">Save Templates</button>
+          <button class="btn" id="reset-body-template" style="margin-top:8px;width:100%;font-size:12px;">Reset Body to Default</button>
+        </div>
+
+        <div id="template-panel-hub" hidden>
+          <div class="form-group">
+            <label for="hub-template">Hub Post Title</label>
+            <textarea id="hub-template" class="form-input" rows="2"
+              style="resize:vertical;font-family:monospace;font-size:13px;" readonly
+              >{title} | Episode Discussion Hub</textarea>
+            <span>One hub post per show/season, created automatically on the first sync and updated as episode threads go live.</span>
+          </div>
+          <div class="template-preview" style="margin-top:20px;">
+            <h3 style="font-size:14px;font-weight:600;margin-bottom:8px;">Hub Preview</h3>
+            <div style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:10px;">
+              <div style="font-size:10px;color:var(--text-secondary);text-transform:uppercase;margin-bottom:4px;">Generated Title</div>
+              <div id="hub-title-preview" style="font-size:14px;font-weight:600;color:var(--primary);word-break:break-word;"></div>
+            </div>
+            <div style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px;">
+              <div style="font-size:10px;color:var(--text-secondary);text-transform:uppercase;margin-bottom:4px;">Generated Post Body</div>
+              <div class="edit-post-preview" id="hub-preview"></div>
+            </div>
+          </div>
+        </div>
+
+        <div style="margin-top:20px;padding:12px 14px;border:1px solid var(--border);border-radius:var(--radius);font-size:11px;color:var(--text-secondary);line-height:1.6;">
+          <strong style="font-size:12px;display:block;margin-bottom:4px;">Data Sources</strong>
+          Episode data provided by <a href="https://www.tvmaze.com/" target="_blank" rel="noopener" style="color:var(--primary);text-decoration:none;">TVMaze</a> (Western TV), <a href="https://animeschedule.net/" target="_blank" rel="noopener" style="color:var(--primary);text-decoration:none;">AnimeSchedule.net</a>, <a href="https://anilist.co/" target="_blank" rel="noopener" style="color:var(--primary);text-decoration:none;">AniList</a> and SIMKL (anime & donghua).
+        </div>
+      </div>
+    `
+
+    // Wire up elements
+    this.titleInput = this.container.querySelector('#title-template')!
+    this.bodyInput = this.container.querySelector('#body-template')!
     this.titlePreviewEl = this.container.querySelector('#preview-title')!
     this.bodyPreviewEl = this.container.querySelector('#preview-body')!
-    this.templateInput.addEventListener('input', () => this.updatePreview())
+    this.validationEl = this.container.querySelector('#template-validation')!
+    this.saveBtn = this.container.querySelector('#save-template') as HTMLButtonElement
+
+    // Live preview on input
+    this.titleInput.addEventListener('input', () => this.updatePreview())
+    this.bodyInput.addEventListener('input', () => this.updatePreview())
     this.updatePreview()
 
+    // Clicking a variable code tag inserts it at cursor
+    this.container.querySelectorAll<HTMLElement>('.form-group code').forEach(tag => {
+      tag.addEventListener('click', () => {
+        const varName = tag.textContent ?? ''
+        const target = tag.closest('.form-group')?.querySelector('textarea') as HTMLTextAreaElement | null
+        if (!target || !varName) return
+        const pos = target.selectionStart ?? target.value.length
+        target.setRangeText(varName, pos, pos, 'end')
+        target.focus()
+        this.updatePreview()
+      })
+    })
+
     // Links in the rendered preview navigate through the native container
-    // (regular <a target="_blank"> is blocked in the sandboxed webview).
     this.bodyPreviewEl?.addEventListener('click', e => {
       const target = e.target as HTMLElement | null
       const anchor = target?.closest?.('a')
@@ -1131,94 +1633,166 @@ export class TemplatesPage {
       }
     })
 
-    // Hub tab preview (mirrors the server's formatHubBody output for the mock show)
-    const hubPreviewEl = this.container.querySelector(
-      '#hub-preview',
-    ) as HTMLElement | null
-    if (hubPreviewEl)
-      hubPreviewEl.innerHTML = renderRedditMarkdown(buildHubPreviewMarkdown())
-    const hubTitlePreviewEl = this.container.querySelector(
-      '#hub-title-preview',
-    ) as HTMLElement | null
-    if (hubTitlePreviewEl)
-      hubTitlePreviewEl.textContent = 'Dark Matter | Episode Discussion Hub'
+    // Hub tab preview
+    const hubPreviewEl = this.container.querySelector('#hub-preview') as HTMLElement | null
+    if (hubPreviewEl) hubPreviewEl.innerHTML = renderRedditMarkdown(buildHubPreviewMarkdown())
+    const hubTitlePreviewEl = this.container.querySelector('#hub-title-preview') as HTMLElement | null
+    if (hubTitlePreviewEl) hubTitlePreviewEl.textContent = 'Dark Matter | Episode Discussion Hub'
 
-    // Episode / Hub tab switching
-    this.container
-      .querySelector('#template-tab-episode')
-      ?.addEventListener('click', () => this.showTemplateTab('episode'))
-    this.container
-      .querySelector('#template-tab-hub')
-      ?.addEventListener('click', () => this.showTemplateTab('hub'))
+    // Tab switching
+    this.container.querySelector('#template-tab-episode')?.addEventListener('click', () => this.showTemplateTab('episode'))
+    this.container.querySelector('#template-tab-hub')?.addEventListener('click', () => this.showTemplateTab('hub'))
 
-    useApiClient()
-      .getSettings()
-      .then(settings => {
-        if (
-          settings &&
-          typeof settings === 'object' &&
-          'defaultTitleTemplate' in settings
-        ) {
-          const saved = (settings as Record<string, unknown>)
-            .defaultTitleTemplate as string
-          if (saved && this.templateInput) {
-            this.templateInput.value = saved
-            this.updatePreview()
+    // Reset body to default
+    this.container.querySelector('#reset-body-template')?.addEventListener('click', () => {
+      if (this.bodyInput) {
+        this.bodyInput.value = TemplatesPage.DEFAULT_BODY
+        this.updatePreview()
+      }
+    })
+
+    // === Test with real show ===
+    const testShowSelect = this.container.querySelector('#test-show-select') as HTMLSelectElement | null
+    const testEpisodeRow = this.container.querySelector('#test-episode-row') as HTMLElement | null
+    const testEpisodeSelect = this.container.querySelector('#test-episode-select') as HTMLSelectElement | null
+    const testInfoEl = this.container.querySelector('#test-real-info') as HTMLElement | null
+
+    // Populate the tracked-shows dropdown
+    apiClient.listTrackedShows().then(shows => {
+      if (!testShowSelect || shows.length === 0) return
+      for (const s of shows) {
+        const opt = document.createElement('option')
+        opt.value = s.id
+        opt.textContent = `${s.title}${s.year ? ` (${s.year})` : ''}`
+        testShowSelect.appendChild(opt)
+      }
+    }).catch(() => {})
+
+    // When a show is selected, load its episodes and populate the episode picker
+    testShowSelect?.addEventListener('change', async () => {
+      const trackedId = testShowSelect.value
+      if (!trackedId) {
+        // Revert to sample data
+        this.realEpisodes = []
+        this.realShowTitle = ''
+        this.realShowYear = 0
+        this.realShowNetwork = ''
+        this.realShowType = ''
+        this.realSeason = 1
+        this.realEpisodeIndex = 0
+        if (testEpisodeRow) testEpisodeRow.style.display = 'none'
+        if (testInfoEl) testInfoEl.textContent = ''
+        this.updatePreview()
+        return
+      }
+      try {
+        const [episodes, settings] = await Promise.all([
+          apiClient.getTrackedEpisodes(trackedId),
+          apiClient.getTrackedShowSettings(trackedId),
+        ])
+        if (!settings) return
+        this.realShowTitle = settings.show.title
+        this.realShowYear = settings.show.year
+        this.realShowNetwork = settings.show.network ?? ''
+        this.realSeason = settings.season
+        this.realEpisodes = episodes
+          .filter(ep => ep.seasonNumber === this.realSeason)
+          .sort((a, b) => a.episodeNumber - b.episodeNumber)
+          .map(ep => ({
+            episodeNumber: ep.episodeNumber,
+            seasonNumber: ep.seasonNumber,
+            title: ep.title,
+            airDate: ep.airDate,
+            airTime: ep.airTime ?? null,
+            airDateTimeUtc: ep.airDateTimeUtc ?? null,
+            summary: ep.summary ?? '',
+            isAired: ep.isAired,
+          }))
+
+        // Populate episode picker
+        if (testEpisodeRow && testEpisodeSelect) {
+          testEpisodeRow.style.display = 'flex'
+          testEpisodeSelect.innerHTML = ''
+          for (let i = 0; i < this.realEpisodes.length; i++) {
+            const ep = this.realEpisodes[i]!
+            const opt = document.createElement('option')
+            opt.value = String(i)
+            const status = ep.isAired ? '\u2705' : '\ud83d\udd52'
+            opt.textContent = `${status} E${ep.episodeNumber}: ${ep.title || 'TBA'}`
+            testEpisodeSelect.appendChild(opt)
+          }
+          // Default to the latest aired or first upcoming episode
+          const nextIdx = this.realEpisodes.findIndex(ep => !ep.isAired)
+          this.realEpisodeIndex = nextIdx >= 0 ? nextIdx : Math.max(0, this.realEpisodes.length - 1)
+          testEpisodeSelect.value = String(this.realEpisodeIndex)
+          if (testInfoEl) {
+            const aired = this.realEpisodes.filter(ep => ep.isAired).length
+            testInfoEl.textContent = `${aired}/${this.realEpisodes.length} aired`
           }
         }
-      })
-      .catch(() => {})
+        this.updatePreview()
+      } catch (err) {
+        console.error('[Templates] Failed to load real show data:', err)
+        showAppToast('Failed to load show data')
+      }
+    })
 
-    const btn = this.container.querySelector(
-      '#save-template',
-    ) as HTMLButtonElement
-    btn.addEventListener('click', async () => {
-      const template = this.templateInput?.value ?? ''
-      const apiClient = useApiClient()
-      btn.disabled = true
-      btn.textContent = 'Saving...'
+    // When episode is changed
+    testEpisodeSelect?.addEventListener('change', () => {
+      this.realEpisodeIndex = Number(testEpisodeSelect.value) || 0
+      this.updatePreview()
+    })
+
+    // Load saved templates from settings
+    apiClient.getSettings(subreddit).then(settings => {
+      if (settings) {
+        if (settings.defaultTitleTemplate && this.titleInput) {
+          this.titleInput.value = settings.defaultTitleTemplate
+        }
+        if (settings.defaultBodyTemplate && this.bodyInput) {
+          this.bodyInput.value = settings.defaultBodyTemplate
+        }
+        this.updatePreview()
+      }
+    }).catch(() => {})
+
+    // Save button
+    this.saveBtn?.addEventListener('click', async () => {
+      if (!this.saveBtn) return
+      this.saveBtn.disabled = true
+      this.saveBtn.textContent = 'Saving...'
       try {
-        await apiClient.saveSettings({defaultTitleTemplate: template})
-        const toast = document.getElementById('toast-container')
-        if (toast) {
-          const el = document.createElement('div')
-          el.className = 'toast'
-          el.textContent = 'Template saved!'
-          toast.appendChild(el)
-          setTimeout(() => el.remove(), 2500)
-        }
+        const titleTemplate = this.titleInput?.value ?? ''
+        const bodyTemplate = this.bodyInput?.value ?? ''
+        const ok = await apiClient.saveSettings(
+          {defaultTitleTemplate: titleTemplate, defaultBodyTemplate: bodyTemplate},
+          subreddit,
+        )
+        showAppToast(ok ? 'Templates saved!' : 'Save failed')
       } catch {
-        const toast = document.getElementById('toast-container')
-        if (toast) {
-          const el = document.createElement('div')
-          el.className = 'toast'
-          el.textContent = 'Save failed'
-          toast.appendChild(el)
-          setTimeout(() => el.remove(), 2500)
-        }
+        showAppToast('Save failed')
       } finally {
-        btn.disabled = false
-        btn.textContent = 'Save Template'
+        if (this.saveBtn) {
+          this.saveBtn.disabled = false
+          this.saveBtn.textContent = 'Save Templates'
+        }
       }
     })
   }
 
-  /** Toggle between the Episode and Hub template panels. */
   private showTemplateTab(tab: 'episode' | 'hub'): void {
-    this.container
-      .querySelector('#template-tab-episode')
-      ?.classList.toggle('active', tab === 'episode')
-    this.container
-      .querySelector('#template-tab-hub')
-      ?.classList.toggle('active', tab === 'hub')
-    const epPanel = this.container.querySelector(
-      '#template-panel-episode',
-    ) as HTMLElement | null
-    const hubPanel = this.container.querySelector(
-      '#template-panel-hub',
-    ) as HTMLElement | null
+    this.container.querySelector('#template-tab-episode')?.classList.toggle('active', tab === 'episode')
+    this.container.querySelector('#template-tab-hub')?.classList.toggle('active', tab === 'hub')
+    const epPanel = this.container.querySelector('#template-panel-episode') as HTMLElement | null
+    const hubPanel = this.container.querySelector('#template-panel-hub') as HTMLElement | null
     if (epPanel) epPanel.hidden = tab !== 'episode'
     if (hubPanel) hubPanel.hidden = tab !== 'hub'
+  }
+
+  private esc(text: string): string {
+    const div = document.createElement('div')
+    div.textContent = text
+    return div.innerHTML
   }
 }
 
@@ -1288,7 +1862,7 @@ export class GeneralSettingsPage {
       <div class="cleanup-status" id="cleanup-status" hidden></div>`
       : ''
 
-    this.container.innerHTML = `<div class="page-inner settings-inner"><div class="page-header"><h2>General Settings</h2><p class="page-subtitle">Manage app behavior and preferences</p></div><div class="settings-section"><div class="settings-section-title">Scheduling</div><label class="settings-row"><div class="settings-row-text"><span>Automatic Scheduling</span><span class="settings-label">Auto-create discussion posts on schedule</span></div><input type="checkbox" id="scheduling-toggle" checked /></label><label class="settings-row"><div class="settings-row-text"><span>Auto Sync Episode Data</span><span class="settings-label">Every</span></div><select class="form-input" id="sync-interval" style="width:auto;min-width:130px;"><option value="1">1 hour</option><option value="3">3 hours</option><option value="6" selected>6 hours</option><option value="12">12 hours</option><option value="24">24 hours</option></select></label></div><div class="settings-section"><div class="settings-section-title">Defaults</div><div class="form-group"><label for="default-tz">Default Time Zone</label><div class="timezone-select-wrapper"><select id="default-tz" class="form-input">${tzOptions}</select></div></div><div class="form-group"><label for="default-lead">Default Post Lead Time</label><select id="default-lead" class="form-input"><option value="0" selected>At air time</option><option value="5">5 minutes before</option><option value="15">15 minutes before</option><option value="30">30 minutes before</option><option value="60">1 hour before</option><option value="120">2 hours before</option></select></div><div class="form-group"><label for="default-flair">Default Post Flair</label><select id="default-flair" class="form-input"><option value="">None</option></select></div></div><div class="settings-section"><div class="settings-section-title">Notifications</div><label class="settings-row"><div class="settings-row-text"><span>Failed posts</span></div><input type="checkbox" id="notify-failed" checked /></label><label class="settings-row"><div class="settings-row-text"><span>Episode schedule changes</span></div><input type="checkbox" id="notify-schedule" checked /></label><label class="settings-row"><div class="settings-row-text"><span>Provider outages</span></div><input type="checkbox" id="notify-outage" /></label></div><div class="settings-section"><div class="settings-section-title">Maintenance</div><div style="display:flex;gap:10px;"><button class="btn" id="btn-sync-all" style="flex:1;">Sync All Shows</button><button class="btn" id="btn-refresh-cache" style="flex:1;">Refresh Cache</button></div></div><div class="settings-section danger"><div class="settings-section-title">Danger Zone</div>${deleteTestPostsHtml}</div><button class="btn btn-primary" id="save-general" style="margin-top:20px;width:100%;">Save Settings</button></div>`
+    this.container.innerHTML = `<div class="page-inner settings-inner"><div class="page-header"><h2>General Settings</h2><p class="page-subtitle">Manage app behavior and preferences</p></div><div class="settings-section"><div class="settings-section-title">Scheduling</div><label class="settings-row"><div class="settings-row-text"><span>Automatic Scheduling</span><span class="settings-label">Auto-create discussion posts on schedule</span></div><input type="checkbox" id="scheduling-toggle" checked /></label><label class="settings-row"><div class="settings-row-text"><span>Auto Sync Episode Data</span><span class="settings-label">Every</span></div><select class="form-input" id="sync-interval" style="width:auto;min-width:130px;"><option value="1">1 hour</option><option value="3">3 hours</option><option value="6" selected>6 hours</option><option value="12">12 hours</option><option value="24">24 hours</option></select></label></div><div class="settings-section"><div class="settings-section-title">Defaults</div><div class="form-group"><label for="default-tz">Default Time Zone</label><div class="timezone-select-wrapper"><select id="default-tz" class="form-input">${tzOptions}</select></div></div><div class="form-group"><label for="default-lead">Default Post Lead Time</label><input type="number" id="default-lead" class="form-input" value="0" min="-1440" max="1440" step="5" /><span>Signed minutes offset from air time: positive = before airing, negative = after airing (e.g. -180 = 3 hours after), 0 = at air time.</span></div><div class="form-group"><label for="default-flair">Default Post Flair</label><select id="default-flair" class="form-input"><option value="">None</option></select></div></div><div class="settings-section"><div class="settings-section-title">Notifications</div><label class="settings-row"><div class="settings-row-text"><span>Failed posts</span></div><input type="checkbox" id="notify-failed" checked /></label><label class="settings-row"><div class="settings-row-text"><span>Episode schedule changes</span></div><input type="checkbox" id="notify-schedule" checked /></label><label class="settings-row"><div class="settings-row-text"><span>Provider outages</span></div><input type="checkbox" id="notify-outage" /></label></div><div class="settings-section"><div class="settings-section-title">Maintenance</div><div style="display:flex;gap:10px;"><button class="btn" id="btn-sync-all" style="flex:1;">Sync All Shows</button><button class="btn" id="btn-refresh-cache" style="flex:1;">Refresh Cache</button></div></div><div class="settings-section danger"><div class="settings-section-title">Danger Zone</div>${deleteTestPostsHtml}</div><button class="btn btn-primary" id="save-general" style="margin-top:20px;width:100%;">Save Settings</button></div>`
     const btn =
       this.container.querySelector<HTMLButtonElement>('#save-general')!
     btn.addEventListener('click', async () => {
@@ -1298,9 +1872,9 @@ export class GeneralSettingsPage {
       const syncInterval = this.container.querySelector(
         '#sync-interval',
       ) as HTMLSelectElement | null
-      const leadSelect = this.container.querySelector(
+      const leadInput = this.container.querySelector(
         '#default-lead',
-      ) as HTMLSelectElement | null
+      ) as HTMLInputElement | null
       const tzSelect = this.container.querySelector(
         '#default-tz',
       ) as HTMLSelectElement | null
@@ -1324,7 +1898,7 @@ export class GeneralSettingsPage {
           {
             schedulingEnabled: schedulingToggle?.checked ?? true,
             autoSyncIntervalHours: Number(syncInterval?.value ?? 6),
-            defaultPostLeadTimeMinutes: Number(leadSelect?.value ?? 0),
+            defaultPostLeadTimeMinutes: Number(leadInput?.value ?? 0),
             timezone: tzSelect?.value ?? 'UTC',
             postFlairTemplateId: flairSelect?.value || undefined,
             postFlairText:
@@ -1511,9 +2085,26 @@ export class GeneralSettingsPage {
         id: string,
         value: string | number | undefined,
       ): void => {
-        const el = this.container.querySelector(id) as HTMLSelectElement | null
-        if (el && value !== undefined && value !== null)
-          el.value = String(value)
+        const el = this.container.querySelector(id) as
+          | HTMLSelectElement
+          | HTMLInputElement
+          | null
+        if (!el || value === undefined || value === null) return
+        const v = String(value)
+        if (el instanceof HTMLSelectElement) {
+          // Some stored timezones may not exist in this browser's Intl option
+          // list — add the option so the select displays the saved value
+          // instead of silently falling back to the first entry.
+          if (!Array.from(el.options).some(o => o.value === v)) {
+            const opt = document.createElement('option')
+            opt.value = v
+            opt.textContent = v
+            el.appendChild(opt)
+          }
+          el.value = v
+        } else {
+          el.value = v
+        }
       }
       setChecked('#scheduling-toggle', settings.schedulingEnabled)
       setChecked('#notify-failed', settings.notifyFailedPosts)

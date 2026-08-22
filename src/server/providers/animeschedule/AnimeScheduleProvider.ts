@@ -40,12 +40,21 @@
 
 import type {Episode} from '../../../shared/models/Episode.ts'
 import type {Show} from '../../../shared/models/Show.ts'
+import {decodeHtmlEntities} from '../../../shared/utils/decodeHtmlEntities.ts'
 import type {IEpisodeProvider, ProviderSearchResult} from '../types.ts'
 
 const ANIMESCHEDULE_BASE_URL = 'https://animeschedule.net/api/v3'
 const ANIMESCHEDULE_IMAGE_BASE =
   'https://img.animeschedule.net/production/assets/public/img/'
 const TIMETABLE_CACHE_TTL_MS = 15 * 60 * 1000 // 15 min — matches the app's own schedule tick interval
+
+/** Extract a numeric ID from a URL using a regex with a capture group.
+ *  Returns undefined if the URL is missing or the regex doesn't match. */
+function extractIdFromUrl(url: string | undefined, pattern: RegExp): number | undefined {
+  if (!url) return undefined
+  const match = url.match(pattern)
+  return match?.[1] ? Number(match[1]) : undefined
+}
 
 /** Always-string date/time formatting — avoids `noUncheckedIndexedAccess`
  * issues from split()[index], which types as `string | undefined`. */
@@ -73,8 +82,21 @@ interface AnimeScheduleAnime {
   mediaTypes?: AnimeScheduleCategory[] | null
   episodes?: number | null
   status?: string | null // 'Finished' | 'Ongoing' | 'Delayed'
+  /** ISO date when the show's current delay started (if delayed). */
+  delayedFrom?: string | null
+  /** ISO date when the delay is expected to end (if delayed). */
+  delayedUntil?: string | null
   createdAt?: string | null
   imageVersionRoute?: string | null
+  websites?: {
+    official?: string
+    mal?: string
+    aniList?: string
+    kitsu?: string
+    animePlanet?: string
+    anidb?: string
+    streams?: {platform: string; url: string; name: string}[]
+  }
 }
 
 /** The "Timetable Anime" object — from /timetables/{airType}. Has donghua. */
@@ -105,6 +127,10 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
   /** route -> donghua, populated lazily from /timetables, used to enrich search results. */
   private donghuaCache: Map<string, boolean> | null = null
   private donghuaCacheFetchedAt = 0
+
+  /** malId -> AnimeSchedule route, populated lazily from /anime/{slug} detail.
+   *  Enables exact matching in findInTimetable without fuzzy title search. */
+  private malRouteCache: Map<number, string> = new Map()
 
   /** Last known rate-limit state, read proactively from every response
    * (not just 429s) so callers get advance warning before actually
@@ -211,7 +237,38 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
     if (!response.ok) return null
     const raw = (await response.json()) as AnimeScheduleAnime
     const donghuaMap = await this.getDonghuaMap()
+
+    // Populate MAL route cache for exact timetable matching
+    const malId = extractIdFromUrl(raw.websites?.mal, /\/anime\/(\d+)/)
+    if (malId && raw.route) {
+      this.malRouteCache.set(malId, raw.route)
+    }
+
     return this.mapAnimeToShow(raw, donghuaMap.get(raw.route))
+  }
+
+  /** Look up a show by title on AnimeSchedule and cache its MAL ID + route.
+   *  Called once per show on first track to enable exact timetable matching.
+   *  Uses the timetable (fuzzy title match) instead of /anime?q= search
+   *  which may return 500.  Returns the MAL route (slug) if found,
+   *  undefined otherwise. */
+  async lookupMalRoute(showTitle: string): Promise<string | undefined> {
+    // Step 1: Find the route via timetable fuzzy match (already works).
+    const timetableEntry = await this.findInTimetable('', showTitle)
+    if (!timetableEntry?.route) return undefined
+    const route = timetableEntry.route
+
+    // Step 2: Fetch /anime/{route} detail to get MAL ID and cache it.
+    try {
+      const detail = await this.getShow(route)
+      if (detail?.malId) {
+        this.malRouteCache.set(detail.malId, route)
+        console.log(
+          `[AnimeSchedule] Cached MAL ${detail.malId} → route "${route}" for "${showTitle}"`,
+        )
+      }
+    } catch { /* non-fatal — timetable match still works without MAL cache */ }
+    return route
   }
 
   async getEpisodes(showExternalId: string): Promise<Episode[]> {
@@ -260,6 +317,7 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
         title: timetableEntry.title,
         airDate: toISODate(airDateTime),
         airTime: toISOTime(airDateTime),
+        airDateTimeUtc: airDateTime.toISOString(),
         isAired: airDateTime <= new Date(),
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -384,13 +442,151 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
 
   private async findInTimetable(
     route: string,
+    showTitle?: string,
+    malId?: number,
   ): Promise<AnimeScheduleTimetableAnime | undefined> {
     const [sub, raw, dub] = await Promise.all([
       this.fetchTimetable('sub'),
       this.fetchTimetable('raw'),
       this.fetchTimetable('dub'),
     ])
-    return [...sub, ...raw, ...dub].find(t => t.route === route)
+    const all = [...sub, ...raw, ...dub]
+    // Try exact route match first
+    const byRoute = all.find(t => t.route === route)
+    if (byRoute) return byRoute
+
+    // Try MAL ID → route lookup via cache
+    if (malId) {
+      const cachedRoute = this.malRouteCache.get(malId)
+      if (cachedRoute) {
+        const byCachedRoute = all.find(t => t.route === cachedRoute)
+        if (byCachedRoute) {
+          console.log(
+            `[AnimeSchedule] MAL ID ${malId} matched route "${cachedRoute}" in timetable`,
+          )
+          return byCachedRoute
+        }
+      }
+    }
+
+    // Fallback: fuzzy match by show title (for SIMKL-sourced shows where
+    // route is a SIMKL ID, not an AnimeSchedule slug).
+    if (!showTitle) return undefined
+    const normalise = (s: string) =>
+      s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+    const target = normalise(showTitle)
+    if (!target) return undefined
+    const matched = all.find(t => {
+      const candidates = [t.title, t.english, t.romaji, t.native]
+        .filter(Boolean)
+        .map(normalise)
+        .filter(c => c.length > 2) // skip empty/short strings (e.g. CJK-only names normalise to empty)
+      return candidates.some(
+        c => c === target || target.includes(c) || c.includes(target),
+      )
+    })
+    if (matched) {
+      console.log(
+        `[AnimeSchedule] Fuzzy matched "${showTitle}" → "${matched.title}" ` +
+          `(route=${matched.route} donghua=${matched.donghua} ` +
+          `english=${matched.english ?? 'n/a'} episodeDate=${matched.episodeDate ?? 'n/a'})`,
+      )
+    }
+    return matched
+  }
+
+  /**
+   * Look up the show's current weekly broadcast slot from the timetable
+   * and its delay status from the /anime/{slug} detail endpoint.
+   *
+   * Returns null if the show isn't in the current timetable (not airing
+   * this week, mid-hiatus, etc.) or the API call fails.
+   *
+   * The timetable's `episodeDate` encodes the current week's single
+   * broadcast instant — we derive weekday + time from it. The timezone
+   * must be supplied by the caller (from the Show record, which already
+   * knows donghua → Asia/Shanghai vs anime → Asia/Tokyo).
+   */
+  async findWeeklySlot(
+    route: string,
+    showTimezone: string | undefined,
+    showTitle?: string,
+    malId?: number,
+  ): Promise<{
+    weekday: number
+    time: string
+    timezone: string
+    isDonghua: boolean
+    isDelayed: boolean
+    delayedUntil?: string | null
+  } | null> {
+    try {
+      const timetableEntry = await this.findInTimetable(route, showTitle, malId)
+      if (!timetableEntry?.episodeDate) return null
+
+      const dt = new Date(timetableEntry.episodeDate)
+      if (Number.isNaN(dt.getTime())) return null
+
+      // Use the timetable's donghua flag to pick the correct timezone.
+      // Chinese donghua broadcast in Asia/Shanghai, anime in Asia/Tokyo.
+      // The show's stored timezone may be wrong (e.g. SIMKL reports JP for
+      // a Chinese show), so prefer the authoritative AnimeSchedule flag.
+      const timezone = timetableEntry.donghua
+        ? 'Asia/Shanghai'
+        : showTimezone ?? 'Asia/Tokyo'
+
+      // AnimeSchedule timetable dates are UTC ("Z" suffix), but we need
+      // the weekday + time in the SHOW's local timezone so that e.g.
+      // 10:00 UTC (= 18:00 CST) is stored as "18:00" / Asia/Shanghai,
+      // not mislabeled as "10:00" Shanghai (= 02:00 UTC, 8h off).
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: timezone,
+        weekday: 'short',
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: false,
+      }).formatToParts(dt)
+
+      const get = (type: string) =>
+        parts.find(p => p.type === type)?.value ?? ''
+
+      const weekdayNames = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
+      const weekday = weekdayNames.indexOf(get('weekday').toLowerCase())
+      // Intl can return "24" for midnight in some locales
+      const rawHour = parseInt(get('hour'), 10)
+      const hh = String(rawHour === 24 ? 0 : rawHour).padStart(2, '0')
+      const mm = get('minute').padStart(2, '0')
+      const time = `${hh}:${mm}`
+
+      // Check delay status from the /anime/{slug} detail endpoint.
+      // Only call it if the show might be delayed — this adds one extra
+      // API call per validation, but the detail endpoint is cheap (not
+      // the expensive timetable fetch).
+      let isDelayed = false
+      let delayedUntil: string | null = null
+      try {
+        const url = `${this.baseUrl}/anime/${route}`
+        const resp = await fetch(url, {
+          headers: this.authHeaders(),
+          signal: AbortSignal.timeout(8_000),
+        })
+        this.trackRateLimit(resp)
+        if (resp.ok) {
+          const raw = (await resp.json()) as AnimeScheduleAnime
+          if (raw.status === 'Delayed' || raw.delayedUntil) {
+            isDelayed = true
+            delayedUntil = raw.delayedUntil ?? null
+          }
+        }
+      } catch {
+        // Non-critical — if we can't check delay status, treat as not delayed
+        // and let the normal interval handle re-validation.
+      }
+
+      return {weekday, time, timezone, isDonghua: timetableEntry.donghua, isDelayed, delayedUntil}
+    } catch {
+      return null
+    }
   }
 
   /** Map a plain Anime object to our internal Show model. */
@@ -427,12 +623,14 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
       language: isDonghua ? 'zh' : 'ja',
       type: isDonghua ? 'donghua' : 'anime',
       source: 'AnimeSchedule',
+      malId: extractIdFromUrl(a.websites?.mal, /\/anime\/(\d+)/),
+      anilistId: extractIdFromUrl(a.websites?.aniList, /\/anime\/(\d+)/),
       createdAt: new Date(),
       updatedAt: new Date(),
     }
   }
 
   private stripHtml(html: string): string {
-    return html.replace(/<[^>]*>/g, '').trim()
+    return decodeHtmlEntities(html.replace(/<[^>]*>/g, '').trim())
   }
 }

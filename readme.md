@@ -14,7 +14,7 @@ A **Devvit** app for Reddit that automatically schedules and posts episode discu
 
 1. **Search** — find a show across TVMaze, AnimeSchedule, SIMKL, and AniList
 2. **Track** — pick the season, set the lead time, choose a post flair, and optionally backfill already-aired episodes
-3. **Schedule** — the app checks air times and auto-posts discussion threads (air time − lead time)
+3. **Schedule** — the app checks air times and auto-posts discussion threads at air time ± a signed offset (positive = before airing, negative = after airing, 0 = at air time)
 4. **Manage** — view episode statuses, retry failed posts, and edit or delete threads from the show detail page
 
 ## Installing on a Subreddit
@@ -95,7 +95,7 @@ The Discussion Hub is **stickied and locked** (no comments) and acts as the seas
 
 ### Countdowns
 
-The **Countdowns** page shows the next episode for every tracked show, counting down to when the discussion **post goes live** (air time minus lead time). Once a post is live, the countdown switches to the episode's air time.
+The **Countdowns** page shows the next episode for every tracked show, counting down to when the discussion **post goes live** (air time plus the signed post offset — positive posts before airing, negative after). Once a post is live, the countdown switches to the episode's air time.
 
 ![Countdowns](https://raw.githubusercontent.com/mydonghualistapp-oss/EpisodeScheduler/main/screenshots/EpisodeSchedulerCountDowns.PNG)
 

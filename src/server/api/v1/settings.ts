@@ -13,6 +13,7 @@ import type {
   GetSettingsRsp,
   UpdateSettingsRsp,
 } from '../../../shared/api.ts'
+import {readJson, writeJson} from '../../utils/httpUtils.ts'
 import {SettingsService} from '../../services/SettingsService.ts'
 import {StorageService} from '../../services/storage/StorageService.ts'
 
@@ -45,7 +46,7 @@ export async function handleGetSettings(
       reqMsg.url ?? '',
       `http://${reqMsg.headers.host ?? 'localhost'}`,
     )
-    const subreddit = url.searchParams.get('subreddit') ?? 'default'
+    const subreddit = url.searchParams.get('subreddit') || 'default'
 
     const settings = await settingsService.getSettings(subreddit)
     const data: AppSettingsPayload = {
@@ -59,6 +60,7 @@ export async function handleGetSettings(
       notifyScheduleChanges: settings.notifyScheduleChanges,
       notifyProviderOutages: settings.notifyProviderOutages,
       defaultTitleTemplate: settings.defaultTitleTemplate,
+      defaultBodyTemplate: settings.defaultBodyTemplate ?? '',
       stickyCommentEnabled: settings.stickyCommentEnabled,
       postFlairText: settings.postFlairText,
       postFlairTemplateId: settings.postFlairTemplateId,
@@ -85,7 +87,7 @@ export async function handleUpdateSettings(
     }
     const body = JSON.parse(`${Buffer.concat(chunks)}`)
 
-    const subreddit = body.subreddit ?? 'default'
+    const subreddit = body.subreddit || 'default'
     const updated = await settingsService.updateSettings(
       subreddit,
       body.settings ?? {},
@@ -101,6 +103,7 @@ export async function handleUpdateSettings(
       notifyScheduleChanges: updated.notifyScheduleChanges,
       notifyProviderOutages: updated.notifyProviderOutages,
       defaultTitleTemplate: updated.defaultTitleTemplate,
+      defaultBodyTemplate: updated.defaultBodyTemplate ?? '',
       stickyCommentEnabled: updated.stickyCommentEnabled,
       postFlairText: updated.postFlairText,
       postFlairTemplateId: updated.postFlairTemplateId,
@@ -116,15 +119,4 @@ export async function handleUpdateSettings(
   }
 }
 
-function writeJson<T extends PartialJsonValue>(
-  status: number,
-  json: Readonly<T>,
-  rsp: ServerResponse,
-): void {
-  const body = JSON.stringify(json)
-  rsp.writeHead(status, {
-    'Content-Length': Buffer.byteLength(body),
-    'Content-Type': 'application/json',
-  })
-  rsp.end(body)
-}
+

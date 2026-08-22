@@ -8,15 +8,19 @@ import type {
 import {
   Endpoint,
   EndpointMethod,
+  TEST_SUBREDDIT,
   type ErrorRsp,
   type PublicCountdownItem,
 } from '../shared/api.ts'
+import {decodeHtmlEntities} from '../shared/utils/decodeHtmlEntities.ts'
 import {
+  handleClearAllFailedPosts,
   handleClearFailedPosts,
   handleDeletePost,
   handleEditPost,
   handleGetPostContent,
   handleGetSchedule,
+  handlePostNow,
   handleRetryPost,
   handleTriggerSchedule,
   requireModerator,
@@ -39,6 +43,7 @@ import {
   handleGetUpcomingEpisode,
   handleListTracked,
   handleSearchShows,
+  handleSetComplete,
   handleSyncShow,
   handleTrackShow,
   handleUntrackShow,
@@ -46,10 +51,17 @@ import {
 } from './api/v1/shows.ts'
 import {registerNotificationHandlers} from './events/handlers/NotificationHandler.ts'
 import {SchedulerJob} from './jobs/SchedulerJob.ts'
+import {
+  indexLatestPosts,
+  PostRepository,
+} from './repositories/PostRepository.ts'
 import {RedditPostService} from './services/reddit/RedditPostService.ts'
 import {StorageService} from './services/storage/StorageService.ts'
 import {devTelemetry} from './services/telemetry/DevTelemetry.ts'
+import {generateRequestId, writeJson as writeJsonUtil} from './utils/httpUtils.ts'
+import {rateLimitMiddleware} from './utils/rateLimit.ts'
 import {handleDevCleanup} from './workers/DevCleanupAction.ts'
+import {EpisodeRepository} from './repositories/EpisodeRepository.ts'
 
 type AnyRsp = UiResponse | TriggerResponse | ErrorRsp
 
@@ -81,6 +93,11 @@ async function startSchedulerOnce(): Promise<void> {
   }
 }
 
+// ── Rate limiters for expensive endpoints ──────────────
+const searchRateLimit = rateLimitMiddleware({name: 'search', limit: 20, windowSeconds: 60})
+const syncAllRateLimit = rateLimitMiddleware({name: 'sync-all', limit: 5, windowSeconds: 300})
+const trackRateLimit = rateLimitMiddleware({name: 'track', limit: 10, windowSeconds: 60})
+
 export async function onReq(
   reqMsg: IncomingMessage,
   rspMsg: ServerResponse,
@@ -94,7 +111,9 @@ export async function onReq(
     // Redis requires a Devvit context, which is only available inside
     // an HTTP handler, not at module load time.
     await startSchedulerOnce()
-    await route(reqMsg, rspMsg)
+    const reqId = generateRequestId()
+    console.log(`[req:${reqId}] ${reqMsg.method ?? 'GET'} ${(reqMsg.url ?? '').split('?')[0]}`)
+    await route(reqMsg, rspMsg, reqId)
   } catch (err) {
     const msg = `server error; ${err instanceof Error ? err.stack : err}`
     console.error(msg)
@@ -105,6 +124,7 @@ export async function onReq(
 async function route(
   reqMsg: IncomingMessage,
   rspMsg: ServerResponse,
+  reqId?: string,
 ): Promise<void> {
   const reqUrl = reqMsg.url ?? ''
   const pathOnly = reqUrl.split('?')[0] ?? ''
@@ -131,10 +151,20 @@ async function route(
 
   // Custom API endpoints that handle their own response writing
   if (endpoint === Endpoint.SearchShows) {
+    const rl = searchRateLimit(reqUrl, reqMsg.headers)
+    if (!rl.allowed) {
+      writeJson(429, {error: `Rate limited — retry in ${Math.ceil(rl.retryAfterMs / 1000)}s`, status: 429}, rspMsg)
+      return
+    }
     await handleSearchShows(reqMsg, rspMsg)
     return
   }
   if (endpoint === Endpoint.TrackShow) {
+    const rl = trackRateLimit(reqUrl, reqMsg.headers)
+    if (!rl.allowed) {
+      writeJson(429, {error: `Rate limited — retry in ${Math.ceil(rl.retryAfterMs / 1000)}s`, status: 429}, rspMsg)
+      return
+    }
     await handleTrackShow(reqMsg, rspMsg)
     return
   }
@@ -176,6 +206,26 @@ async function route(
   // POST /api/v1/shows/sync
   if (pathOnly === '/api/v1/shows/sync') {
     await handleSyncShow(reqMsg, rspMsg)
+    return
+  }
+
+  // POST /api/v1/shows/set-complete — mark a tracked show as complete or active
+  if (pathOnly === '/api/v1/shows/set-complete') {
+    await handleSetComplete(reqMsg, rspMsg)
+    return
+  }
+
+  // GET /api/v1/shows/export — export all tracked data as JSON
+  if (pathOnly === '/api/v1/shows/export') {
+    const {handleExportData} = await import('./api/v1/shows.ts')
+    await handleExportData(reqMsg, rspMsg)
+    return
+  }
+
+  // POST /api/v1/shows/import — import data from a previous export
+  if (pathOnly === '/api/v1/shows/import') {
+    const {handleImportData} = await import('./api/v1/shows.ts')
+    await handleImportData(reqMsg, rspMsg)
     return
   }
 
@@ -221,10 +271,23 @@ async function route(
     return
   }
 
+  // POST /api/v1/schedule/post-now — immediately post an episode thread
+  if (pathOnly === '/api/v1/schedule/post-now') {
+    await handlePostNow(reqMsg, rspMsg)
+    return
+  }
+
   // POST /api/v1/schedule/clear-failed — clear stuck failed posts (and
   // optionally wipe + re-sync the show's episode data)
   if (pathOnly === '/api/v1/schedule/clear-failed') {
     await handleClearFailedPosts(reqMsg, rspMsg)
+    return
+  }
+
+  // POST /api/v1/schedule/clear-all-failed — delete ALL failed/retrying
+  // posts globally (including orphaned ones from untracked shows)
+  if (pathOnly === '/api/v1/schedule/clear-all-failed') {
+    await handleClearAllFailedPosts(reqMsg, rspMsg)
     return
   }
 
@@ -249,6 +312,11 @@ async function route(
 
   // POST /api/v1/sync-all — trigger full provider sync for all shows
   if (endpoint === Endpoint.SyncAll) {
+    const rl = syncAllRateLimit(reqUrl, reqMsg.headers)
+    if (!rl.allowed) {
+      writeJson(429, {error: `Rate limited — retry in ${Math.ceil(rl.retryAfterMs / 1000)}s`, status: 429}, rspMsg)
+      return
+    }
     await handleSyncAll(rspMsg)
     return
   }
@@ -293,11 +361,13 @@ async function route(
   }
 
   if (endpoint === Endpoint.Settings) {
-    // Route based on method: GET = fetch, POST = update
-    if (method === 'GET') {
-      await handleGetSettings(reqMsg, rspMsg)
-    } else {
+    // Route based on actual HTTP method (not the static EndpointMethod map,
+    // which only declares GET for the Settings endpoint).
+    const httpMethod = (reqMsg.method ?? 'GET').toUpperCase()
+    if (httpMethod === 'POST') {
       await handleUpdateSettings(reqMsg, rspMsg)
+    } else {
+      await handleGetSettings(reqMsg, rspMsg)
     }
     return
   }
@@ -315,8 +385,16 @@ async function route(
   }
 
   // TEMPORARY — Dev-only cleanup endpoint for playtest post deletion.
-  // Remove this block and the import when deleting DevCleanupAction.ts.
+  // Only permitted in the test subreddit (or local dev where subreddit is empty).
   if (pathOnly === '/api/v1/dev/cleanup') {
+    try {
+      const subreddit = await reddit.getCurrentSubreddit().catch(() => null)
+      const subName = subreddit?.name ?? ''
+      if (subName && subName !== TEST_SUBREDDIT) {
+        writeJson(403, {error: 'Dev cleanup is only available in r/' + TEST_SUBREDDIT, status: 403}, rspMsg)
+        return
+      }
+    } catch { /* proceed in dev */ }
     await handleDevCleanup(reqMsg, rspMsg)
     return
   }
@@ -384,8 +462,6 @@ async function handleSyncStatus(rspMsg: ServerResponse): Promise<void> {
  *  and failed post counts plus sync status. */
 async function handleDashboardSummary(rspMsg: ServerResponse): Promise<void> {
   try {
-    const PostRepository = (await import('./repositories/PostRepository.ts'))
-      .PostRepository
     const postRepo = new PostRepository(storage)
 
     const [scheduled, pending, posted, failed, retrying] = await Promise.all([
@@ -436,6 +512,7 @@ async function handleDashboardSummary(rspMsg: ServerResponse): Promise<void> {
           lastSyncCount: scheduler.lastSyncCount,
           lastSyncError: scheduler.lastSyncError,
         },
+        redditHealth: await (await import('./services/reddit/RedditHealth.ts')).getRedditHealth(),
         trackedShowsCount: (await storage.hkeys('tracked:all')).length,
       },
     }
@@ -469,11 +546,12 @@ async function handleNextEpisode(rspMsg: ServerResponse): Promise<void> {
       airDateTimeUtc: string
     } | null = null
 
+    const episodeRepo = new EpisodeRepository(storage)
     for (const tracked of shows) {
-      const episodeRepo = (await import('./repositories/EpisodeRepository.ts'))
-        .EpisodeRepository
-      const repo = new episodeRepo(storage)
-      const next = await repo.getNextEpisode(tracked.show.id)
+      // Skip completed shows — no upcoming episodes.
+      if (tracked.isComplete) continue
+
+      const next = await episodeRepo.getNextEpisode(tracked.show.id)
       if (!next) continue
 
       const airTime = next.airDateTimeUtc
@@ -490,9 +568,9 @@ async function handleNextEpisode(rspMsg: ServerResponse): Promise<void> {
         new Date(airTime).getTime() < new Date(best.airDateTimeUtc).getTime()
       ) {
         best = {
-          showTitle: tracked.show.title,
-          episodeTitle: next.title,
-          seasonNumber: next.seasonNumber,
+          showTitle: decodeHtmlEntities(tracked.show.title),
+          episodeTitle: decodeHtmlEntities(next.title),
+          seasonNumber: tracked.titleSeason ?? next.seasonNumber,
           episodeNumber: next.episodeNumber,
           airDateTimeUtc: airTime,
         }
@@ -523,12 +601,14 @@ async function handleCountdowns(rspMsg: ServerResponse): Promise<void> {
       .map(r => JSON.parse(r))
 
     const results: PublicCountdownItem[] = []
+    const postRepo = new PostRepository(storage)
+    const episodeRepo = new EpisodeRepository(storage)
 
     for (const tracked of shows) {
-      const episodeRepo = (await import('./repositories/EpisodeRepository.ts'))
-        .EpisodeRepository
-      const repo = new episodeRepo(storage)
-      const next = await repo.getNextEpisode(tracked.show.id)
+      // Skip completed shows — no upcoming episodes.
+      if (tracked.isComplete) continue
+
+      const next = await episodeRepo.getNextEpisode(tracked.show.id)
       if (!next) continue
 
       const airTime = next.airDateTimeUtc
@@ -541,24 +621,36 @@ async function handleCountdowns(rspMsg: ServerResponse): Promise<void> {
       if (!airTime) continue
 
       // The countdown reflects when the discussion POST goes live, not just
-      // when the episode airs: air time minus the per-show lead time. A lead of
-      // 30 minutes on an episode airing in an hour counts down to ~30 minutes.
+      // when the episode airs: air time minus the per-show SIGNED offset.
+      // Positive = post before airing (30 → 30 min before), negative = post
+      // after airing (-180 → 3 hours after), 0 = at air time. The subtraction
+      // handles both signs naturally.
       const postLeadMinutes = tracked.postLeadTimeMinutes || 0
       const postAtUtc = new Date(
         new Date(airTime).getTime() - postLeadMinutes * 60_000,
       ).toISOString()
 
+      // Cross-reference the ACTUAL post record so the countdown never claims a
+      // thread is live before it exists: 'posted' is the only truthful "live".
+      // A post that is scheduled/due/pending/failed must surface as such, not
+      // as live (forecast time may have passed while the thread doesn't exist
+      // yet due to tick lag, a stuck 'posting' state, or a failed submit).
+      const trackedPosts = await postRepo.getByTrackedShowId(tracked.id)
+      const latestPost = indexLatestPosts(trackedPosts).get(next.id)
+
       results.push({
-        showTitle: tracked.show.title,
+        showTitle: decodeHtmlEntities(tracked.show.title),
         showYear: tracked.show.year || 0,
         network: tracked.show.network || '',
         type: tracked.show.type || tracked.show.source || '',
-        seasonNumber: next.seasonNumber,
+        seasonNumber: tracked.titleSeason ?? next.seasonNumber,
         episodeNumber: next.episodeNumber,
-        episodeTitle: next.title,
+        episodeTitle: decodeHtmlEntities(next.title),
         airDateTimeUtc: airTime,
         postAtUtc,
         postLeadMinutes,
+        postStatus: latestPost?.status ?? null,
+        postScheduledAt: latestPost?.scheduledAt,
       })
     }
 
@@ -592,7 +684,10 @@ async function handlePublicSession(rspMsg: ServerResponse): Promise<void> {
   } catch (err) {
     // Dev environment or unauthenticated — degrade instead of erroring so the
     // webview shell still renders (locked view; server still gates everything).
-    console.warn('[public/session] getCurrentSubreddit failed (expected in dev):', err)
+    console.warn(
+      '[public/session] getCurrentSubreddit failed (expected in dev):',
+      err,
+    )
   }
   writeJson(200, {success: true, isModerator, subreddit}, rspMsg)
 }
@@ -610,16 +705,29 @@ async function handleImageProxy(
   // Only allow proxy for approved external image domains, plus Reddit CDN
   // URLs (i.redd.it, preview.redd.it) as a fallback in case ImageUploadService
   // couldn't upload and returned the original external URL.
-  if (
-    !targetUrl ||
-    !(
-      targetUrl.startsWith('https://static.tvmaze.com/') ||
-      targetUrl.startsWith('https://img.animeschedule.net/') ||
-      targetUrl.startsWith('https://simkl.in/') ||
-      targetUrl.startsWith('https://i.redd.it/') ||
-      targetUrl.startsWith('https://preview.redd.it/')
-    )
-  ) {
+  //
+  // SECURITY: Use hostname-based allowlist (not startsWith on full URL) to
+  // prevent SSRF bypasses like "https://static.tvmaze.com.evil.com/".
+  const ALLOWED_HOSTS = [
+    'static.tvmaze.com',
+    'img.animeschedule.net',
+    'simkl.in',
+    'i.redd.it',
+    'preview.redd.it',
+  ]
+  let isAllowed = false
+  try {
+    if (targetUrl) {
+      const parsed = new URL(targetUrl)
+      if (parsed.protocol === 'https:') {
+        isAllowed = ALLOWED_HOSTS.some(
+          h => parsed.hostname === h || parsed.hostname.endsWith('.' + h),
+        )
+      }
+    }
+  } catch { /* invalid URL — rejected */ }
+
+  if (!isAllowed) {
     console.warn(`[image-proxy] Rejected: ${targetUrl ?? '(no url)'}`)
     rspMsg.writeHead(400, {'Content-Type': 'text/plain'})
     rspMsg.end('Invalid or unsupported image URL')
@@ -628,7 +736,7 @@ async function handleImageProxy(
 
   try {
     console.log(`[image-proxy] Fetching: ${targetUrl}`)
-    const resp = await fetch(targetUrl, {signal: AbortSignal.timeout(10_000)})
+    const resp = await fetch(targetUrl!, {signal: AbortSignal.timeout(10_000)})
     if (!resp.ok) {
       console.warn(`[image-proxy] Upstream ${resp.status}: ${targetUrl}`)
       rspMsg.writeHead(resp.status, {'Content-Type': 'text/plain'})
@@ -685,7 +793,10 @@ async function routeScheduleTick(): Promise<TriggerResponse> {
  *  Delegates to scheduler.runScheduleTick() which reuses the exact
  *  same processScheduleTick logic as the setInterval-based loop.
  */
-async function routeEpisodeScheduleTick(): Promise<{success: boolean; message: string}> {
+async function routeEpisodeScheduleTick(): Promise<{
+  success: boolean
+  message: string
+}> {
   try {
     await startSchedulerOnce()
     const message = await scheduler.runScheduleTick()

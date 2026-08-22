@@ -18,6 +18,8 @@ import {detectSeasonFromTitle} from '../../shared/utils/seasonDetection.ts'
 export interface TrackConfig {
   subreddit: string
   titleTemplate: string
+  /** Per-show body template override (empty string = use global default). */
+  bodyTemplateOverride: string
   postLeadTimeMinutes: number
   /** Post flair template id applied to all episode threads + the hub. */
   flairTemplateId?: string
@@ -33,21 +35,6 @@ export interface TrackConfig {
 
 const DEFAULT_TEMPLATE =
   '{title} | S{season}E{episode}{episodeTitle} | Episode Discussion'
-
-/** Lead-time presets shown in the select dropdown. */
-const LEAD_TIME_OPTIONS = [
-  {value: 0, label: 'At air time'},
-  {value: 5, label: '5 minutes before airing'},
-  {value: 15, label: '15 minutes before airing'},
-  {value: 30, label: '30 minutes before airing'},
-  {value: 60, label: '1 hour before airing'},
-  {value: 90, label: '1.5 hours before airing'},
-  {value: 120, label: '2 hours before airing'},
-  {value: 180, label: '3 hours before airing'},
-  {value: 360, label: '6 hours before airing'},
-  {value: 720, label: '12 hours before airing'},
-  {value: 1440, label: '24 hours before airing'},
-]
 
 export class TrackConfigDialog {
   /** Prevent double-open from fast clicks or duplicate handlers. */
@@ -134,11 +121,11 @@ export class TrackConfigDialog {
       ) as HTMLInputElement | null
       if (titleInput && this.initial.titleTemplate)
         titleInput.value = this.initial.titleTemplate
-      const leadSelect = this.overlay.querySelector(
+      const leadInput = this.overlay.querySelector(
         '#track-lead-time',
-      ) as HTMLSelectElement | null
-      if (leadSelect && this.initial.postLeadTimeMinutes !== undefined)
-        leadSelect.value = String(this.initial.postLeadTimeMinutes)
+      ) as HTMLInputElement | null
+      if (leadInput && this.initial.postLeadTimeMinutes !== undefined)
+        leadInput.value = String(this.initial.postLeadTimeMinutes)
       const backfillCheck = this.overlay.querySelector(
         '#track-backfill',
       ) as HTMLInputElement | null
@@ -149,6 +136,11 @@ export class TrackConfigDialog {
       ) as HTMLInputElement | null
       if (spoilerCheck && this.initial.spoilerSynopsis !== undefined)
         spoilerCheck.checked = this.initial.spoilerSynopsis
+      const bodyTextarea = this.overlay.querySelector(
+        '#track-body-template',
+      ) as HTMLTextAreaElement | null
+      if (bodyTextarea && this.initial.bodyTemplateOverride)
+        bodyTextarea.value = this.initial.bodyTemplateOverride
     }
 
     // Load the subreddit's link-flair templates into the flair select so the
@@ -179,6 +171,26 @@ export class TrackConfigDialog {
         flairSelect.value = this.initial.flairTemplateId
     })()
 
+    // Wire up the body template reset button
+    const bodyResetBtn = this.overlay.querySelector('#track-body-reset') as HTMLButtonElement | null
+    bodyResetBtn?.addEventListener('click', async () => {
+      const bodyTextarea = this.overlay?.querySelector(
+        '#track-body-template',
+      ) as HTMLTextAreaElement | null
+      if (!bodyTextarea) return
+      try {
+        const rsp = await fetch('/api/v1/settings')
+        const data = (await rsp.json()) as {success: boolean; data?: {defaultBodyTemplate?: string}}
+        if (data.success && data.data?.defaultBodyTemplate) {
+          bodyTextarea.value = data.data.defaultBodyTemplate
+        } else {
+          bodyTextarea.value = ''
+        }
+      } catch {
+        bodyTextarea.value = ''
+      }
+    })
+
     const titleInput = this.overlay.querySelector(
       '#track-title-template',
     ) as HTMLInputElement | null
@@ -207,6 +219,14 @@ export class TrackConfigDialog {
     }
     titleInput.addEventListener('input', updatePreview)
     seasonInput?.addEventListener('input', updatePreview)
+
+    // Wire up the lead time input to update the post go-live preview.
+    const leadInput = this.overlay.querySelector(
+      '#track-lead-time',
+    ) as HTMLInputElement | null
+    leadInput?.addEventListener('input', () => this.updatePostTimePreview())
+    // Initialize the preview on first render
+    this.updatePostTimePreview()
 
     // Override toggle
     const overrideCheck = this.overlay.querySelector(
@@ -257,10 +277,10 @@ export class TrackConfigDialog {
           ? (flairSelect.selectedOptions[0]?.textContent ?? undefined)
           : undefined
 
-        const leadSelect = this.overlay!.querySelector(
+        const leadInput = this.overlay!.querySelector(
           '#track-lead-time',
-        ) as HTMLSelectElement
-        const postLeadTimeMinutes = Number(leadSelect.value) || 0
+        ) as HTMLInputElement
+        const postLeadTimeMinutes = Number(leadInput.value) || 0
 
         const titleSeasonRaw = (
           this.overlay!.querySelector('#track-title-season') as HTMLInputElement
@@ -290,9 +310,15 @@ export class TrackConfigDialog {
           }
         }
 
+        const bodyTemplateEl = this.overlay!.querySelector(
+          '#track-body-template',
+        ) as HTMLTextAreaElement | null
+        const bodyTemplateOverride = bodyTemplateEl?.value.trim() ?? ''
+
         const config: TrackConfig = {
           subreddit,
           titleTemplate: titleInput.value.trim() || DEFAULT_TEMPLATE,
+          bodyTemplateOverride,
           postLeadTimeMinutes,
           flairTemplateId,
           flairText,
@@ -331,44 +357,185 @@ export class TrackConfigDialog {
     }
   }
 
+  /** Format a UTC ISO timestamp in a given timezone with short label. */
+  private formatTimeInTz(
+    utcIso: string,
+    tz: string,
+  ): string {
+    try {
+      const d = new Date(utcIso)
+      const time = d.toLocaleTimeString('en-US', {
+        timeZone: tz,
+        hour: 'numeric',
+        minute: '2-digit',
+      })
+      const offset = this.getTzOffset(tz)
+      const label = this.getTzLabel(tz)
+      return `${time} ${label} (UTC${offset})`
+    } catch {
+      return utcIso
+    }
+  }
+
+  /** Short timezone label (e.g. "ET", "PT"). Falls back to IANA name. */
+  private getTzLabel(tz: string): string {
+    try {
+      const d = new Date()
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: tz,
+        timeZoneName: 'short',
+      })
+        .formatToParts(d)
+        .filter(p => p.type === 'timeZoneName')
+      return parts[0]?.value ?? tz.split('/').pop() ?? ''
+    } catch {
+      return tz
+    }
+  }
+
+  /** UTC offset string like "+03:00" or "-05:00". */
+  private getTzOffset(tz: string): string {
+    try {
+      const now = new Date()
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: tz,
+        timeZoneName: 'longOffset',
+      })
+        .formatToParts(now)
+        .filter(p => p.type === 'timeZoneName')
+      const raw = parts[0]?.value ?? ''
+      // raw is like "GMT+3" or "GMT-5" — normalize to "+03:00"
+      const m = raw.match(/GMT([+-])(\d{1,2})(?::(\d{2}))?/)
+      if (m) {
+        const sign = m[1]!
+        const h = (m[2] ?? '0').padStart(2, '0')
+        const min = (m[3] ?? '00').padStart(2, '0')
+        return `${sign}${h}:${min}`
+      }
+      return raw || '+0:00'
+    } catch {
+      return '+0:00'
+    }
+  }
+
+  /** Build a human-readable air-time + post-time summary for the episode. */
+  private buildAirTimeHtml(): string {
+    if (!this.episode) return ''
+
+    const ep = this.episode
+    const userTz = Intl.DateTimeFormat().resolvedOptions().timeZone
+    const showTz = ep.showTimezone
+
+    // Determine the best air-time display.
+    // If we have airDateTimeUtc, convert to both the show's timezone and
+    // the user's local timezone. Otherwise fall back to the raw airTime string.
+    let airTimeLines = ''
+    if (ep.airDateTimeUtc) {
+      // Air time in the show's broadcast timezone (when different from user)
+      if (showTz && showTz !== userTz) {
+        const showTime = this.formatTimeInTz(ep.airDateTimeUtc, showTz)
+        airTimeLines +=
+          `<span class="track-dialog-episode-date" style="display:block;">Air time: ${showTime}</span>`
+      }
+      // Air time in the user's local timezone
+      const localTime = this.formatTimeInTz(ep.airDateTimeUtc, userTz)
+      airTimeLines +=
+        `<span class="track-dialog-episode-date" style="display:block;">Your time: ${localTime}</span>`
+    } else if (ep.airTime) {
+      // Fallback: raw airTime from provider (no timezone conversion possible)
+      airTimeLines =
+        `<span class="track-dialog-episode-date" style="display:block;">Air time: ${ep.airTime} (provider's local time)</span>`
+    }
+
+    // Determine the air time source label.
+    // Prefer the explicit airTimeSource (set server-side based on whether
+    // the time came from AnimeSchedule's weeklyAirSlot or the primary provider).
+    const sourceLabel = ep.airTimeSource ?? this.show.source ?? 'provider'
+
+    // Format the air date nicely (handle full ISO strings from SIMKL)
+    const displayDate = ep.airDate.length > 10
+      ? ep.airDate.slice(0, 10)
+      : ep.airDate
+
+    // Post go-live preview
+    const postTimeHtml =
+      `<div id="track-post-time-preview" style="margin-top:8px;padding:8px 10px;background:var(--bg-elevated, rgba(255,255,255,0.05));border:1px solid var(--border, #333);border-radius:4px;font-size:12px;"></div>`
+
+    return `
+      <div class="track-dialog-section">
+        <div class="track-dialog-section-title">Airing schedule</div>
+        <div class="track-dialog-episode-preview">
+          <span class="track-dialog-episode-label">Episode ${ep.episodeNumber}: ${this.escapeHtml(ep.title)}</span>
+          ${airTimeLines}
+          <span class="track-dialog-episode-source">${this.escapeHtml(sourceLabel)} · ${displayDate}</span>
+        </div>
+        ${postTimeHtml}
+        <div class="track-dialog-checks" style="margin-bottom:0;margin-top:8px;">
+          <label class="track-dialog-check">
+            <input type="checkbox" id="track-override" />
+            <span>Override schedule</span>
+          </label>
+        </div>
+        <div id="track-override-fields" style="display:none;margin-top:10px;">
+          <div style="display:flex;gap:8px;">
+            <div class="form-group" style="flex:2;margin-bottom:0;">
+              <label class="track-dialog-label" style="font-size:11px;">Date</label>
+              <input type="date" id="track-override-date" class="form-input" value="${displayDate}" />
+            </div>
+            <div class="form-group" style="flex:1;margin-bottom:0;">
+              <label class="track-dialog-label" style="font-size:11px;">Time</label>
+              <input type="time" id="track-override-time" class="form-input" value="${ep.airTime ?? '10:00'}" />
+            </div>
+          </div>
+        </div>
+      </div>`
+  }
+
+  /** Compute and render the post go-live time preview. */
+  private updatePostTimePreview(): void {
+    const previewEl = this.overlay?.querySelector(
+      '#track-post-time-preview',
+    ) as HTMLElement | null
+    if (!previewEl) return
+    if (!this.episode?.airDateTimeUtc) {
+      previewEl.style.display = 'none'
+      return
+    }
+    const leadInput = this.overlay?.querySelector(
+      '#track-lead-time',
+    ) as HTMLInputElement | null
+    const leadMinutes = Number(leadInput?.value ?? 0) || 0
+    if (leadMinutes === 0) {
+      previewEl.style.display = 'none'
+      return
+    }
+    const userTz = Intl.DateTimeFormat().resolvedOptions().timeZone
+    const airMs = new Date(this.episode.airDateTimeUtc).getTime()
+    const postMs = airMs - leadMinutes * 60_000
+    const postDate = new Date(postMs)
+    const time = postDate.toLocaleTimeString('en-US', {
+      timeZone: userTz,
+      hour: 'numeric',
+      minute: '2-digit',
+    })
+    const label = this.getTzLabel(userTz)
+    const offset = this.getTzOffset(userTz)
+    const absLead = Math.abs(leadMinutes)
+    const h = Math.floor(absLead / 60)
+    const m = absLead % 60
+    const leadStr = h > 0 ? (m > 0 ? `${h}h ${m}m` : `${h}h`) : `${m}m`
+    const when =
+      leadMinutes > 0 ? `${leadStr} before air time` : `${leadStr} after air time`
+    previewEl.style.display = ''
+    previewEl.textContent = `Post goes live at ${time} ${label} (UTC${offset}) — ${when}`
+  }
+
   private renderDialogHtml(defaultSubreddit: string, isEdit = false): string {
     const displaySeason = this.titleSeason ?? this.season
     const seasonLabel =
       displaySeason > 1 ? `&mdash; Season ${displaySeason}` : ''
-    const leadOptionsHtml = LEAD_TIME_OPTIONS.map(
-      opt =>
-        `<option value="${opt.value}"${opt.value === 0 ? ' selected' : ''}>${opt.label}</option>`,
-    ).join('')
 
-    const episodeHtml = this.episode
-      ? `
-        <div class="track-dialog-section">
-          <div class="track-dialog-section-title">Airing schedule</div>
-          <div class="track-dialog-episode-preview">
-            <span class="track-dialog-episode-label">Episode ${this.episode.episodeNumber}: ${this.escapeHtml(this.episode.title)}</span>
-            <span class="track-dialog-episode-date">${this.formatDate(this.episode.airDate)}${this.episode.airTime ? ` at ${this.episode.airTime}` : ''}</span>
-            <span class="track-dialog-episode-source">from ${this.escapeHtml(this.show.source ?? 'provider')}</span>
-          </div>
-          <div class="track-dialog-checks" style="margin-bottom:0;">
-            <label class="track-dialog-check">
-              <input type="checkbox" id="track-override" />
-              <span>Override schedule</span>
-            </label>
-          </div>
-          <div id="track-override-fields" style="display:none;margin-top:10px;">
-            <div style="display:flex;gap:8px;">
-              <div class="form-group" style="flex:2;margin-bottom:0;">
-                <label class="track-dialog-label" style="font-size:11px;">Date</label>
-                <input type="date" id="track-override-date" class="form-input" value="${this.episode.airDate}" />
-              </div>
-              <div class="form-group" style="flex:1;margin-bottom:0;">
-                <label class="track-dialog-label" style="font-size:11px;">Time</label>
-                <input type="time" id="track-override-time" class="form-input" value="${this.episode.airTime ?? '10:00'}" />
-              </div>
-            </div>
-          </div>
-        </div>`
-      : ''
+    const episodeHtml = this.buildAirTimeHtml()
 
     return `
       <div class="track-dialog" role="dialog" aria-modal="true" aria-label="Configure tracking for ${this.escapeHtml(this.show.title)}">
@@ -409,6 +576,14 @@ export class TrackConfigDialog {
                 <span id="track-title-preview">${this.escapeHtml(this.formatTitle(DEFAULT_TEMPLATE, this.episode?.episodeNumber ?? 1))}</span>
               </div>
             </div>
+            <div class="form-group">
+              <label for="track-body-template" class="track-dialog-label">Body template override</label>
+              <textarea id="track-body-template" class="form-input" rows="5" placeholder="Leave empty to use the global default from Templates page." style="font-family:monospace;font-size:12px;resize:vertical;"></textarea>
+              <span class="track-dialog-hint">Variables: <code>{title}</code> <code>{season}</code> <code>{episode}</code> <code>{episodeTitle}</code> <code>{year}</code> <code>{network}</code> <code>{airdate}</code> <code>{airtime}</code> <code>{heading}</code> <code>{synopsis}</code> <code>{watchLinks}</code> <code>{hubLink}</code> <code>{previousLink}</code></span>
+              <div style="margin-top:6px;">
+                <button type="button" class="btn btn-sm" id="track-body-reset" style="font-size:11px;">Reset to global default</button>
+              </div>
+            </div>
           </div>
 
           ${episodeHtml}
@@ -416,8 +591,13 @@ export class TrackConfigDialog {
           <div class="track-dialog-section">
             <div class="track-dialog-section-title">Scheduling & moderation</div>
             <div class="form-group">
-              <label for="track-lead-time" class="track-dialog-label">Lead time</label>
-              <select id="track-lead-time" class="form-input">${leadOptionsHtml}</select>
+              <label for="track-lead-time" class="track-dialog-label">Post timing</label>
+              <input type="number" id="track-lead-time" class="form-input" value="0" min="-1440" max="1440" step="5" />
+              <span class="track-dialog-hint">
+                Enter a signed number of minutes relative to air time: positive
+                posts before airing (e.g. 60 = 1 hour early), negative posts
+                after airing (e.g. -180 = 3 hours after), 0 = at air time.
+              </span>
             </div>
             <div class="track-dialog-checks" style="margin-bottom:14px;">
               <label class="track-dialog-check">

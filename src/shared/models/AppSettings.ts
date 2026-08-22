@@ -9,7 +9,9 @@ export interface AppSettings {
   /** The subreddit these settings apply to. */
   subreddit: string
 
-  /** Default lead time in minutes before airing to create a post. */
+  /** Default signed offset (minutes) from air time to when the post goes live:
+   *  positive = post before airing, negative = post after airing, 0 = at air
+   *  time. */
   defaultPostLeadTimeMinutes: number
 
   /** Maximum number of posts to create per scheduling tick. */
@@ -45,6 +47,9 @@ export interface AppSettings {
 
   /** Default post title template. */
   defaultTitleTemplate: string
+
+  /** Default post body template. Uses {variable} syntax like the title template. */
+  defaultBodyTemplate: string
 
   /** Whether to post a sticky comment on new discussion threads. */
   stickyCommentEnabled: boolean

@@ -14,6 +14,7 @@
  *   scheduled:status:{status} — Hash of {postId -> '1'}
  *   settings:{subreddit} — JSON string of AppSettings
  */
+import {randomUUID} from 'node:crypto'
 import {redis} from '@devvit/web/server'
 
 export class StorageService {
@@ -65,8 +66,6 @@ export class StorageService {
   // ─── Convenience ─────────────────────────────────────
 
   generateId(): string {
-    const timestamp = Date.now().toString(36)
-    const random = Math.random().toString(36).slice(2, 8)
-    return `${timestamp}-${random}`
+    return randomUUID()
   }
 }

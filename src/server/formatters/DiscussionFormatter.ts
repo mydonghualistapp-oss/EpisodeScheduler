@@ -7,6 +7,7 @@
 import type {EpisodeWithStatus} from '../../shared/api.ts'
 import type {Episode} from '../../shared/models/Episode.ts'
 import type {Show} from '../../shared/models/Show.ts'
+import {decodeHtmlEntities} from '../../shared/utils/decodeHtmlEntities.ts'
 import {formatDateInTimezone, formatTimeInTimezone} from '../utils/dateUtils.ts'
 
 export class DiscussionFormatter {
@@ -44,11 +45,14 @@ export class DiscussionFormatter {
     const timeZone = opts?.timezone ?? 'UTC'
     const displayTimeZone = show.timezone ?? timeZone
 
-    // Heading
+    // Heading — skip the episode title when it's just the default "Episode N"
+    // pattern (e.g. "Episode 167") since it adds nothing beyond the number.
     const headingParts = [
       `Season ${opts?.seasonOverride ?? episode.seasonNumber}, Episode ${episode.episodeNumber}`,
     ]
-    if (episode.title) headingParts.push(`: ${episode.title}`)
+    const epTitle = episode.title?.trim()
+    const isDefaultTitle = epTitle && /^\s*Episode\s+\d+\s*$/i.test(epTitle)
+    if (epTitle && !isDefaultTitle) headingParts.push(`: ${decodeHtmlEntities(epTitle)}`)
     sections.push(`# ${headingParts.join('')}`, '')
 
     // Airdate — timezone-aware using the show's broadcast timezone when known.
@@ -126,7 +130,15 @@ export class DiscussionFormatter {
     // When spoilerSynopsis is on, wrap the text in Reddit's `>!...!<` markup so
     // it's hidden until the reader taps it.
     if (episode.summary || show.summary) {
-      const summaryText = episode.summary || show.summary || ''
+      const rawSummary = episode.summary || show.summary || ''
+      // Convert HTML line breaks and tags to plain text so the synopsis
+      // renders cleanly in Reddit markdown.
+      const summaryText = rawSummary
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<p[^>]*>/gi, '')
+        .replace(/<\/p>/gi, '\n')
+        .replace(/<[^>]+>/g, '')
+        .trim()
       sections.push(
         opts?.spoilerSynopsis
           ? `>!**Synopsis:** ${summaryText}!<`
@@ -148,12 +160,192 @@ export class DiscussionFormatter {
     sections.push('---', '')
 
     // Discussion thread copy
-    sections.push(
-      `Hello everyone, this is the discussion thread for episode ${episode.episodeNumber} of ${show.title}. Please do not post any spoilers for future episodes.`,
+    sections.push(      `Hello everyone, this is the discussion thread for episode ${episode.episodeNumber} of ${decodeHtmlEntities(show.title)}. Please do not post any spoilers for future episodes.`,
       '',
     )
 
     return sections.join('\n')
+  }
+
+  /**
+   * Default body template used when no custom template is configured.
+   * Uses {variable} syntax — same as the title template.
+   */
+  static readonly DEFAULT_BODY_TEMPLATE = [
+    '# Season {season}, Episode {episode}{episodeTitle}',
+    '',
+    '**Airdate:** {airdate} at {airtime}',
+    '',
+    '**Network:** {network}',
+    '',
+    '{studios}',
+    '{producers}',
+    '{writers}',
+    '{directors}',
+    '{runtime}',
+    '{watchLinks}',
+    '',
+    '{synopsis}',
+    '',
+    '{hubLink}',
+    '',
+    '{previousLink}',
+    '',
+    '---',
+    '',
+    '{discussionPrompt}',
+    '',
+  ].join('\n')
+
+  /**
+   * Build the variable map for body template substitution.
+   * Returns a Record<string, string> of all available variables.
+   */
+  buildBodyVars(
+    episode: Episode,
+    show: Show,
+    opts?: {
+      previousPostUrl?: string
+      hubUrl?: string
+      timezone?: string
+      spoilerSynopsis?: boolean
+      seasonOverride?: number
+    },
+  ): Record<string, string> {
+    const timeZone = opts?.timezone ?? 'UTC'
+    const displayTimeZone = show.timezone ?? timeZone
+
+    // Heading
+    const headingParts = [
+      `Season ${opts?.seasonOverride ?? episode.seasonNumber}, Episode ${episode.episodeNumber}`,
+    ]
+    const epTitle = episode.title?.trim()
+    const isDefaultTitle = epTitle && /^\s*Episode\s+\d+\s*$/i.test(epTitle)
+    if (epTitle && !isDefaultTitle) headingParts.push(`: ${decodeHtmlEntities(epTitle)}`)
+    const heading = headingParts.join('')
+
+    // Airdate + time
+    let airdate = ''
+    let airtime = ''
+    if (episode.airDate) {
+      airdate = formatDateInTimezone(episode.airDateTimeUtc ?? episode.airDate, displayTimeZone)
+      if (episode.airTime || episode.airDateTimeUtc) {
+        airtime = formatTimeInTimezone(episode.airDate, episode.airTime, displayTimeZone, episode.airDateTimeUtc)
+      }
+    }
+
+    // Studios
+    const studios = show.studios?.length ? `**Studios:** ${show.studios.join(', ')}` : ''
+    const producers = show.producers?.length ? `**Producers:** ${show.producers.join(', ')}` : ''
+    const writers = show.writers?.length ? `**${show.writers.length > 1 ? 'Writers' : 'Writer'}:** ${show.writers.join(', ')}` : ''
+    const directors = show.directors?.length ? `**${show.directors.length > 1 ? 'Directors' : 'Director'}:** ${show.directors.join(', ')}` : ''
+    const runtime = episode.runtime ? `**Runtime:** ${episode.runtime} minutes` : ''
+
+    // Watch links
+    const watchLinks: {label: string; url: string}[] = []
+    const seenUrls = new Set<string>()
+    for (const l of [...(show.streamingLinks ?? []), ...(show.externalLinks ?? [])]) {
+      if (!l?.url || seenUrls.has(l.url)) continue
+      seenUrls.add(l.url)
+      watchLinks.push(l)
+    }
+    const watchLinksStr = watchLinks.length > 0
+      ? `**Watch:** ${watchLinks.slice(0, 6).map(l => `[${l.label}](${l.url})`).join(' · ')}`
+      : ''
+
+    // Synopsis
+    let synopsis = ''
+    const rawSummary = episode.summary || show.summary || ''
+    if (rawSummary) {
+      const summaryText = rawSummary
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<p[^>]*>/gi, '')
+        .replace(/<\/p>/gi, '\n')
+        .replace(/<[^>]+>/g, '')
+        .trim()
+      synopsis = opts?.spoilerSynopsis
+        ? `>!**Synopsis:** ${summaryText}!<`
+        : `**Synopsis:** ${summaryText}`
+    }
+
+    // Hub + previous links
+    const hubLink = opts?.hubUrl ? `**[Episode Discussion Hub](${opts.hubUrl})**` : ''
+    const previousLink = opts?.previousPostUrl ? `**[Previous Episode](${opts.previousPostUrl})**` : ''
+
+    // Discussion prompt
+    const discussionPrompt = `Hello everyone, this is the discussion thread for episode ${episode.episodeNumber} of ${decodeHtmlEntities(show.title)}. Please do not post any spoilers for future episodes.`
+
+    return {
+      title: decodeHtmlEntities((show.title ?? '').trim()) || 'Show',
+      season: String(opts?.seasonOverride ?? episode.seasonNumber),
+      episode: String(episode.episodeNumber),
+      episodeTitle: epTitle && !isDefaultTitle ? `: ${decodeHtmlEntities(epTitle)}` : '',
+      year: show.year > 0 ? String(show.year) : '',
+      network: show.network ?? '',
+      airdate,
+      airtime,
+      heading,
+      studios,
+      producers,
+      writers,
+      directors,
+      runtime,
+      watchLinks: watchLinksStr,
+      synopsis,
+      hubLink,
+      previousLink,
+      discussionPrompt,
+    }
+  }
+
+  /**
+   * Format a discussion body from a template string.
+   * If the template is empty, falls back to formatDiscussionBody().
+   *
+   * Template variables:
+   *   {title}           — Show title
+   *   {season}          — Season number
+   *   {episode}         — Episode number
+   *   {episodeTitle}    — ": Episode Title" (with colon, or empty)
+   *   {year}            — Show year
+   *   {network}         — Network name
+   *   {airdate}         — Formatted air date (e.g. "Friday, August 28, 2026")
+   *   {airtime}         — Formatted air time (e.g. "12:00 PM EDT")
+   *   {heading}         — Full heading (e.g. "Season 2, Episode 1: A Quiet Life")
+   *   {studios}         — Studio names (markdown bold label)
+   *   {producers}       — Producer names (markdown bold label)
+   *   {writers}         — Writer names (markdown bold label)
+   *   {directors}       — Director names (markdown bold label)
+   *   {runtime}         — Runtime in minutes (markdown bold label)
+   *   {watchLinks}      — Watch/streaming links (markdown)
+   *   {synopsis}        — Episode synopsis (with optional spoiler markup)
+   *   {hubLink}         — Discussion Hub link (markdown)
+   *   {previousLink}    — Previous Episode link (markdown)
+   *   {discussionPrompt} — Discussion thread copy
+   */
+  formatBodyFromTemplate(
+    template: string,
+    episode: Episode,
+    show: Show,
+    opts?: {
+      previousPostUrl?: string
+      hubUrl?: string
+      timezone?: string
+      spoilerSynopsis?: boolean
+      seasonOverride?: number
+    },
+  ): string {
+    if (!template?.trim()) {
+      return this.formatDiscussionBody(episode, show, opts)
+    }
+    const vars = this.buildBodyVars(episode, show, opts)
+    return template.replace(
+      /\{(\w+)\}/g,
+      (_match: string, key: string): string => {
+        const val = vars[key]
+        return val !== undefined ? val : _match
+      },
+    )
   }
 
   /**
@@ -177,7 +369,7 @@ export class DiscussionFormatter {
   formatHubBody(
     episodes: EpisodeWithStatus[],
     show: Show,
-    opts: {timezone?: string; spoilerSynopsis?: boolean},
+    opts: {timezone?: string; spoilerSynopsis?: boolean; isComplete?: boolean},
   ): string {
     // Show's broadcast timezone wins; subreddit timezone is the fallback.
     const timeZone = opts.timezone ?? 'UTC'
@@ -243,7 +435,10 @@ export class DiscussionFormatter {
       .join('\n')
 
     return [
-      `All episode discussion threads for **${show.title}** in one place. Click an episode to jump to its thread.`,
+      ...(opts.isComplete
+        ? ['> ✅ **Show Complete** — all episodes have aired and this show is no longer actively tracked.', '']
+        : []),
+      `All episode discussion threads for **${decodeHtmlEntities(show.title)}** in one place. Click an episode to jump to its thread.`,
       '',
       'This hub updates automatically as new episodes air. Bookmark this post for easy navigation all season.',
       '',

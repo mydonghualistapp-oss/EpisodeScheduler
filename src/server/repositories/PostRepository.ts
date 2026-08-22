@@ -102,6 +102,39 @@ export class PostRepository {
     return results
   }
 
+  /** Get posts by tracked show with cursor-based pagination.
+   *  Returns at most `limit` posts and a cursor (the next post's ID) that
+   *  can be passed to the next call. When `cursor` is returned as null,
+   *  there are no more pages. */
+  async getByTrackedShowIdPaged(
+    trackedShowId: string,
+    opts: {limit: number; cursor?: string} = {limit: 50},
+  ): Promise<{posts: ScheduledPost[]; nextCursor: string | null}> {
+    const all = await this.getByTrackedShowId(trackedShowId)
+    // Sort by scheduledAt descending (most recent first)
+    all.sort((a, b) => new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime())
+    const startIdx = opts.cursor
+      ? all.findIndex(p => p.id === opts.cursor) + 1
+      : 0
+    const sliced = all.slice(startIdx, startIdx + opts.limit)
+    const nextCursor = startIdx + opts.limit < all.length ? sliced[sliced.length - 1]?.id ?? null : null
+    return {posts: sliced, nextCursor}
+  }
+
+  /** Get due posts with optional pagination.
+   *  When `limit` is provided, returns cursor-based paged results. */
+  async getDuePostsPaged(
+    opts: {limit: number; cursor?: string} = {limit: 50},
+  ): Promise<{posts: ScheduledPost[]; nextCursor: string | null}> {
+    const all = await this.getDuePosts()
+    const startIdx = opts.cursor
+      ? all.findIndex(p => p.id === opts.cursor) + 1
+      : 0
+    const sliced = all.slice(startIdx, startIdx + opts.limit)
+    const nextCursor = startIdx + opts.limit < all.length ? sliced[sliced.length - 1]?.id ?? null : null
+    return {posts: sliced, nextCursor}
+  }
+
   /**
    * Claim a post for posting: transition "scheduled" → "posting" ONLY if it is
    * still scheduled and has no redditPostId yet. Returns the claimed post, or
@@ -126,19 +159,43 @@ export class PostRepository {
       )
       return null
     }
-    await this.updateStatus(id, 'posting')
+    // Atomic-ish claim: only transition if status is still 'scheduled'.
+    // If a concurrent instance already claimed it, updateStatus returns null.
+    const claimed = await this.updateStatus(id, 'posting', undefined, 'scheduled')
+    if (!claimed) return null
     return post
   }
 
-  /** Update the status of a post (state machine transition). */
+  /** Update the status of a post (state machine transition).
+   *  Optionally merge extra fields (e.g. scheduledAt) into the record
+   *  before saving. This is needed because updateStatus re-reads from
+   *  storage, which would lose any in-memory field changes.
+   *
+   *  @param expectedStatus - If provided, the transition only proceeds when
+   *    the current status matches this value. This makes the transition
+   *    atomic-ish: a concurrent instance that already moved the status will
+   *    cause the check to fail and return null. */
   async updateStatus(
     id: string,
     newStatus: ScheduledPostStatus,
+    fields?: Partial<ScheduledPost>,
+    expectedStatus?: ScheduledPostStatus,
   ): Promise<ScheduledPost | null> {
     const post = await this.getById(id)
     if (!post) {
       console.warn(
         `[PostRepo] updateStatus: post "${id}" not found, cannot transition to ${newStatus}`,
+      )
+      return null
+    }
+
+    // Conditional guard: only proceed if the status hasn't changed since
+    // the caller last checked. Prevents duplicate transitions when
+    // multiple scheduler instances race.
+    if (expectedStatus && post.status !== expectedStatus) {
+      console.log(
+        `[PostRepo] updateStatus: post "${id}" status changed ` +
+          `("${post.status}" ≠ expected "${expectedStatus}") — skip`,
       )
       return null
     }
@@ -152,7 +209,8 @@ export class PostRepository {
     // Remove from old status index
     await this.storage.hdel(`scheduled:status:${post.status}`, [id])
 
-    // Update and save
+    // Merge extra fields, then transition status
+    if (fields) Object.assign(post, fields)
     post.status = newStatus
     post.updatedAt = new Date()
     await this.save(post)

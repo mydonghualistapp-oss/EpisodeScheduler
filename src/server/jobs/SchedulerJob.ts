@@ -161,13 +161,13 @@ export class SchedulerJob {
       await this.runSync()
     }, syncIntervalMs)
 
-    // ── Cleanup tick (every 2 hours, offset by 30 min) ──────
-    const cleanupIntervalMs = 5 * 60 * 1000
+    // ── Cleanup tick (every 2 hours) ──────────────────────
+    const cleanupIntervalMs = 2 * 60 * 60 * 1000
     this.cleanupInterval = setInterval(async () => {
       try {
         const result = await this.cleanupWorker.runAll()
         console.log(
-          `[Scheduler] Cleanup: ${result.archived} archived, ${result.cleaned} cleaned, ${result.orphanedPosts} orphaned posts cancelled, ${result.orphanedEpisodes} orphaned episodes removed`,
+          `[Scheduler] Cleanup: ${result.archived} archived, ${result.cleaned} cleaned, ${result.orphanedPosts} orphaned posts cancelled, ${result.orphanedEpisodes} orphaned episodes removed, ${result.expired} stale posts expired`,
         )
       } catch (err) {
         console.error('[Scheduler] Cleanup failed:', err)

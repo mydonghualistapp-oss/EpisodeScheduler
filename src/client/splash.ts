@@ -21,7 +21,13 @@ import {
 } from './pages/index.ts'
 
 const OPENED_KEY = 'ep-dash-open'
-const isMobile = context.client != null
+// iOS detection: the Reddit iOS webview is WKWebView (Safari engine). Detect it
+// explicitly so mobile-only workarounds (reload-on-return, expanded-mode
+// handling) apply even if the Devvit `context.client` bridge reports null.
+const isIOS =
+  /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+const isMobile = context.client != null || isIOS
 
 // Whether the current viewer is a moderator of the installed subreddit.
 // Defaults to false — the dashboard post is public, so most viewers are
@@ -77,18 +83,14 @@ function applyPresentation(): void {
     // the true presentation once both the mode and session have settled.
     landing?.style.setProperty('display', 'flex')
     appLayout?.style.setProperty('display', 'none')
-    document
-      .getElementById('app-loading')
-      ?.style.setProperty('display', 'none')
+    document.getElementById('app-loading')?.style.setProperty('display', 'none')
     document.body.classList.remove('webview-expanded')
     return
   }
 
   landing?.style.setProperty('display', expanded ? 'none' : 'flex')
   appLayout?.style.setProperty('display', expanded ? '' : 'none')
-  document
-    .getElementById('app-loading')
-    ?.style.setProperty('display', 'none')
+  document.getElementById('app-loading')?.style.setProperty('display', 'none')
   // Inline webviews (desktop posts) auto-size to content — don't force the
   // body to full viewport height, or the landing stretches full-page. The
   // expanded (fullscreen) webview still needs the full height. The class is
@@ -183,21 +185,44 @@ function renderUserCountdown(items: PublicCountdownItem[]): void {
 
   const now = Date.now()
   const airMs = new Date(item.airDateTimeUtc).getTime()
-  const postMs = item.postAtUtc ? new Date(item.postAtUtc).getTime() : airMs
-  // Count down to the post going live; once it's live but not yet aired,
-  // keep counting down to the air time instead of sitting at zeros.
-  const postIsLive = postMs <= now
-  const targetMs = postIsLive ? airMs : postMs
+  const isLive = item.postStatus === 'posted'
+  const scheduledMs = item.postScheduledAt
+    ? new Date(item.postScheduledAt).getTime()
+    : null
+  const airText = airFmt.format(new Date(airMs))
   const releaseType = item.type
     ? item.type.charAt(0).toUpperCase() + item.type.slice(1)
     : 'TV'
   const badge = item.network
     ? `EP ${item.episodeNumber} • ${releaseType} (${item.network})`
     : `EP ${item.episodeNumber} • ${releaseType}`
-  const airText = airFmt.format(new Date(airMs))
-  const airLabel = postIsLive
-    ? `Post is live — Airs ${airText}`
-    : `Airs ${airText}`
+
+  // Count down based on the ACTUAL post record, never a pure forecast: only a
+  // 'posted' thread is labeled "Post is live". A scheduled post counts to its
+  // real scheduledAt; if that already passed with no thread yet, we show the
+  // air time with an honest "Post due" label.
+  let targetMs = airMs
+  let airLabel = `Airs ${airText}`
+  if (isLive) {
+    airLabel = `Post is live — Airs ${airText}`
+  } else if (item.postStatus === 'scheduled' && scheduledMs !== null) {
+    if (scheduledMs > now) {
+      targetMs = scheduledMs
+      airLabel = `Post goes live ${airFmt.format(new Date(scheduledMs))} · Airs ${airText}`
+    } else {
+      airLabel = `Post due — Airs ${airText}`
+    }
+  } else if (item.postStatus === 'pending') {
+    airLabel = `Pending — Airs ${airText}`
+  } else if (
+    item.postStatus === 'posting' ||
+    item.postStatus === 'retrying' ||
+    item.postStatus === 'failed'
+  ) {
+    airLabel = `Post ${
+      item.postStatus === 'failed' ? 'failed' : 'in progress'
+    } — Airs ${airText}`
+  }
 
   // When the subreddit tracks more than one show, offer a link to the full
   // Countdown page (expanded view) instead of stacking cards on the landing.
@@ -279,6 +304,13 @@ function installModeListener(): void {
       localStorage.removeItem(OPENED_KEY)
     } catch {}
   })
+  // iOS can change the reported mode / viewport on rotation, resize, or when
+  // the Reddit app's bottom bar collapses — re-run the presentation so the
+  // landing/dashboard swap and expanded-height class stay correct.
+  window.addEventListener('resize', applyPresentation)
+  window.addEventListener('orientationchange', () => {
+    setTimeout(applyPresentation, 200)
+  })
   addWebViewModeListener(applyPresentation)
 }
 
@@ -320,6 +352,23 @@ function applyAccessState(): void {
 }
 
 function init(): void {
+  // iOS/WebView diagnostics — the Devvit iOS webview can fail silently, so log
+  // the environment plus every uncaught error/rejection to make the failure
+  // point visible in the playtest console instead of a blank screen.
+  if (isIOS) document.documentElement.classList.add('ios')
+  console.log(
+    `[webview] init: isMobile=${isMobile} isIOS=${isIOS} ` +
+      `mode=${getWebViewMode()} ua=${navigator.userAgent}`,
+  )
+  window.addEventListener('error', e => {
+    console.error(
+      `[webview] uncaught error: ${e.message} (${e.filename}:${e.lineno})`,
+    )
+  })
+  window.addEventListener('unhandledrejection', e => {
+    console.error('[webview] unhandled rejection:', e.reason)
+  })
+
   installReloadOnReturn()
   installModeListener()
 

@@ -63,6 +63,17 @@ export interface Show {
   /** Source provider name shown in the UI (e.g., "TVMaze", "AnimeSchedule"). */
   source?: string
 
+  /** MyAnimeList numeric ID (e.g., 56524 for Swallowed Star 4).
+   *  Used as a stable cross-provider link for matching shows between
+   *  SIMKL, AnimeSchedule, and AniList. Extracted from AnimeSchedule's
+   *  websites.mal or SIMKL's ids.mal. */
+  malId?: number
+
+  /** AniList numeric ID (e.g., 166219 for Swallowed Star 4).
+   *  Extracted from AnimeSchedule's websites.aniList or AniList provider.
+   *  Used for direct lookups without fuzzy title matching. */
+  anilistId?: number
+
   /**
    * Provider-specific external identifier (e.g., "355" for TVMaze show 355,
    * "swallowed-star" for an AnimeSchedule route).
@@ -74,6 +85,26 @@ export interface Show {
    * backward compatibility (e.g., "tvmaze-355" → "355").
    */
   externalId?: string
+
+  /**
+   * The show's recurring weekly broadcast slot, derived once from
+   * AnimeSchedule's timetable and reapplied to every episode's date
+   * rather than re-fetched per episode or per tick.
+   *
+   * - `weekday`: 0-6 (Sunday-Saturday) in the timezone below.
+   * - `time`: "HH:MM" 24-hour, in the timezone below.
+   * - `timezone`: IANA zone, e.g. "Asia/Tokyo" — MUST travel with weekday/time.
+   * - `lastValidatedAt`: ISO timestamp — when this slot was last confirmed.
+   *
+   * Null if no AnimeSchedule match was found yet, or the show doesn't
+   * have a fixed weekly slot (e.g. irregular donghua releases).
+   */
+  weeklyAirSlot?: {
+    weekday: number
+    time: string
+    timezone: string
+    lastValidatedAt: string
+  } | null
 
   /** When this record was first saved. */
   createdAt: Date

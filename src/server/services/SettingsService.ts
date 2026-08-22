@@ -21,6 +21,7 @@ const DEFAULTS: Omit<
   scheduleCheckIntervalMinutes: DEFAULT_SCHEDULE_CHECK_INTERVAL_MINUTES,
   schedulingEnabled: true,
   defaultTitleTemplate: '[Episode Discussion] {title} S{season}E{episode}',
+  defaultBodyTemplate: '',
   stickyCommentEnabled: false,
   timezone: 'UTC',
   autoSyncIntervalHours: DEFAULT_AUTO_SYNC_INTERVAL_HOURS,

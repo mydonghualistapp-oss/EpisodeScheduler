@@ -62,15 +62,19 @@ export class RedditPostService {
     body: string,
   ): Promise<string> {
     try {
+      const {recordSuccess, recordFailure} = await import('../reddit/RedditHealth.ts')
       const post = await this.redditApiClient.submitPost({
         subredditName: subreddit,
         title,
         text: body,
         sendreplies: false,
       })
+      void recordSuccess()
       return post.id
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
+      const {recordFailure} = await import('../reddit/RedditHealth.ts')
+      void recordFailure(message)
       // Map common Devvit API error patterns to a code
       const code = this.inferErrorCode(message)
       throw new RedditApiError(

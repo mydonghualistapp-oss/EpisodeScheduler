@@ -1,136 +1,326 @@
 /**
  * Cross-provider air-time enrichment, shared by SyncWorker and EpisodeWorker.
  *
+ * **v2 — weeklyAirSlot cache** (replaces the old per-episode search model):
+ *
  * SIMKL stores many donghua dates as midnight placeholders with no real air
- * time. AnimeSchedule (the anime/donghua specialist) knows the actual weekly
- * broadcast slot — this matches the tracked show by title, applies the slot's
- * air time + recomputed UTC instant to every episode that lacks one, and
- * backfills the show's broadcast timezone when it's still unknown.
+ * time.  AnimeSchedule's timetable encodes the show's *recurring* weekly
+ * broadcast slot (same weekday, same time-of-day, every week in a season).
+ * That slot is fetched ONCE and stored as `show.weeklyAirSlot`, then applied
+ * to every episode that lacks a time — no more per-episode AnimeSchedule
+ * calls.
+ *
+ * The slot is re-validated:
+ *   - When `lastValidatedAt` is older than the Auto Sync interval setting.
+ *   - Immediately if the show is currently delayed (delayedUntil in the
+ *     future) — a stale cached slot during a delay would be confidently
+ *     wrong.
+ *
+ * SIMKL remains authoritative for: episode calendar DATEs (day-level), and
+ * `raw.aired` (isAired).  AnimeSchedule is ONLY used for time-of-day,
+ * cached via `weeklyAirSlot`.
  *
  * Never throws — a failure simply leaves the episodes as the source provider
- * returned them. Callers persist `trackedShow` and the episodes themselves.
+ * returned them.  Callers persist `trackedShow` and the show record.
  */
 
 import type {Episode} from '../../shared/models/Episode.ts'
 import type {TrackedShow} from '../../shared/models/TrackedShow.ts'
 import {providerRegistry} from '../providers/ProviderRegistry.ts'
+import type {AnimeScheduleProvider} from '../providers/animeschedule/AnimeScheduleProvider.ts'
+import {extractExternalIdFromShowId} from './showUtils.ts'
 
 /** Bump when the enrichment's instant computation changes. Stored episodes
  * with an older (or missing) airTimeVersion are re-enriched on the next sync
  * instead of carrying forward their stale air time. */
-export const AIR_TIME_ENRICHMENT_VERSION = 1
+export const AIR_TIME_ENRICHMENT_VERSION = 2 // bumped for weeklyAirSlot refactor
 
-/** Per-show title backoff for failed/no-match AnimeSchedule searches — the
- * endpoint sometimes 500s (e.g. on accented queries), and a no-match means
- * the show isn't on AnimeSchedule at all. Neither should be retried on every
- * tick; each search can take 2-3s before it fails. */
-const searchBackoffUntil = new Map<string, number>()
-const SEARCH_BACKOFF_MS = 10 * 60 * 1000
+/** Bump when the timezone derivation logic in findWeeklySlot changes
+ * (e.g. when we started using the timetable's donghua flag instead of
+ * blindly using the show's stored timezone).  Slots with an older
+ * tzVersion are force-re-validated on the next tick. */
+const SLOT_TZ_VERSION = 2 // v2: donghua flag-based timezone (was v1 with wrong Asia/Tokyo for donghua)
 
-/** Extract the bare provider ID from the internal show ID (backward compat). */
-function extractExternalIdFromShowId(showId: string): string {
-  const idx = showId.indexOf('-')
-  if (idx < 0) return showId
-  return showId.slice(idx + 1)
-}
-
-/** Strip trailing season markers so a failing verbose title search can be
- * retried with the base title ("Swallowed Star 4th Season" → "Swallowed Star"). */
-function stripSeasonSuffix(title: string): string {
-  return title
-    .replace(/\s+\d+(st|nd|rd|th)\s+season$/i, '')
-    .replace(/\s+season\s+\d+$/i, '')
-    .replace(/\s+[ivx]+$/i, '')
-    .replace(/\s+\d+$/i, '')
-    .trim()
-}
-
-export async function enrichEpisodesAirTimeFromAnimeSchedule(
-  trackedShow: TrackedShow,
+/**
+ * Apply the show's cached `weeklyAirSlot` to every episode that lacks an
+ * air time.  No API calls — pure computation from the cached slot + each
+ * episode's SIMKL-provided calendar date.
+ *
+ * SIMKL's `raw.date` carries a calendar DATE (day-level) that is correct for
+ * each episode — even donghua placeholders have the right *day*, just a fake
+ * midnight time.  We take that date portion and combine it with the cached
+ * weekly slot's time-of-day and timezone to produce the real airDateTimeUtc.
+ *
+ * @returns true if any episode was enriched (caller should persist)
+ */
+export function applyWeeklySlotToEpisodes(
+  show: {weeklyAirSlot?: {weekday: number; time: string; timezone: string; lastValidatedAt: string} | null},
   episodes: Episode[],
-): Promise<void> {
-  if (episodes.length === 0) return
-  const asProvider = providerRegistry.getProvider('AnimeSchedule')
-  if (!asProvider) return
-  const showTitle = trackedShow.show.title?.trim()
-  if (!showTitle) return
+): boolean {
+  const slot = show.weeklyAirSlot
+  if (!slot) {
+    console.log(`[WeeklySlot] applyWeeklySlotToEpisodes: no slot available — skipping ${episodes.length} episodes`)
+    return false
+  }
 
-  try {
-    const now = Date.now()
-    const backoffUntil = searchBackoffUntil.get(showTitle) ?? 0
-    if (now < backoffUntil) return
-
-    // AnimeSchedule's search endpoint sometimes 500s on verbose titles
-    // (e.g. "Swallowed Star 4th Season") — retry once with the base title.
-    let results = await asProvider.searchShows(showTitle)
-    if (results.length === 0) {
-      const base = stripSeasonSuffix(showTitle)
-      if (base !== showTitle) {
-        results = await asProvider.searchShows(base)
-      }
-    }
-    if (results.length === 0) {
-      // No AnimeSchedule match, or the search endpoint is erroring (it
-      // sometimes returns 500). Back off so this isn't retried every tick.
-      searchBackoffUntil.set(showTitle, now + SEARCH_BACKOFF_MS)
-      return
-    }
-    // Prefer an exact title match; then a result containing the full show
-    // title; then a result whose title the show title contains; else first.
-    const lower = showTitle.toLowerCase()
-    const match =
-      results.find(r => r.show.title?.toLowerCase() === lower) ??
-      results.find(r => r.show.title?.toLowerCase().includes(lower)) ??
-      results.find(r => lower.includes(r.show.title?.toLowerCase() ?? '')) ??
-      results[0]
-    if (!match) return
-    const route =
-      match.show.externalId ?? extractExternalIdFromShowId(match.show.id)
-    if (!route) return
-
-    const asEpisodes = await asProvider.getEpisodes(route)
-    const slot = asEpisodes[0]
-    if (!slot?.airTime) return
-
-    let changed = 0
-    // The AnimeSchedule slot is the authoritative broadcast instant: its
-    // airDate/airTime are the UTC components of the real air time. SIMKL's
-    // donghua placeholder dates are typically the day AFTER the real broadcast
-    // (e.g. "2026-08-20T00:00:00+09:00" for an Aug 19 airing), so building the
-    // instant from the episode's own date would shift everything by a day.
-    // Base it on the slot instead, assuming the same weekly cadence
-    // AnimeSchedule itself uses (+7 days / +1 episode) when projecting ahead.
-    const slotMs = new Date(`${slot.airDate}T${slot.airTime}:00Z`).getTime()
-    const WEEK_MS = 7 * 86_400_000
-    for (const ep of episodes) {
-      if (ep.airTime) continue
-      ep.airTime = slot.airTime
-      if (!Number.isNaN(slotMs)) {
-        const weekOffset = (ep.episodeNumber ?? 1) - (slot.episodeNumber ?? 1)
-        ep.airDateTimeUtc = new Date(
-          slotMs + weekOffset * WEEK_MS,
-        ).toISOString()
-        ep.airTimeVersion = AIR_TIME_ENRICHMENT_VERSION
-      }
-      changed++
+  let changed = 0
+  let skipped = 0
+  for (const ep of episodes) {
+    if (ep.airTime) {
+      skipped++
+      continue
     }
 
-    // Backfill the broadcast timezone from the AnimeSchedule match when the
-    // tracked show has none — AnimeSchedule knows donghua (China) vs anime
-    // (Japan), so air times render with a correct local label.
-    if (!trackedShow.show.timezone && match.show.timezone) {
-      trackedShow.show.timezone = match.show.timezone
-      trackedShow.show.updatedAt = new Date()
+    // Extract the date portion from SIMKL's raw.date (YYYY-MM-DDT...)
+    const dateStr = ep.airDate?.slice(0, 10)
+    if (!dateStr) {
+      console.log(`[WeeklySlot] applyWeeklySlotToEpisodes: no date for S${ep.seasonNumber}E${ep.episodeNumber} (airDate=${ep.airDate ?? 'null'})`)
+      continue
     }
 
+    const airDateTimeUtc = zonedTimeToUtcIso(dateStr, slot.time, slot.timezone)
+    if (!airDateTimeUtc) {
+      console.log(`[WeeklySlot] applyWeeklySlotToEpisodes: zonedTimeToUtcIso failed for date=${dateStr} time=${slot.time} tz=${slot.timezone}`)
+      continue
+    }
+
+    ep.airTime = slot.time
+    ep.airDateTimeUtc = airDateTimeUtc
+    ep.airTimeVersion = AIR_TIME_ENRICHMENT_VERSION
+    changed++
+  }
+
+  console.log(
+    `[WeeklySlot] applyWeeklySlotToEpisodes: slot=${slot.time}/${slot.timezone} changed=${changed} skipped=${skipped} total=${episodes.length}`,
+  )
+  return changed > 0
+}
+
+/**
+ * Re-validate (or first-populate) the show's `weeklyAirSlot` from
+ * AnimeSchedule.  Called by SyncWorker/EpisodeWorker during sync.
+ *
+ * Skips the API call if the slot is already fresh AND the show isn't
+ * delayed — this is the key performance win versus the old per-episode
+ * enrichment.
+ *
+ * @param autoSyncIntervalMs  The app's Auto Sync interval in milliseconds
+ *   (from GeneralSettings.autoSyncIntervalHours * 3600_000).  The slot is
+ *   re-validated when `lastValidatedAt` is older than this.
+ * @returns true if the show record was modified (caller should persist)
+ */
+export async function refreshWeeklyAirSlotIfNeeded(
+  trackedShow: TrackedShow,
+  autoSyncIntervalMs: number,
+): Promise<boolean> {
+  const show = trackedShow.show
+  if (show.source !== 'SIMKL') {
+    console.log(`[WeeklySlot] Skip "${show.title}" — source=${show.source}, not SIMKL`)
+    return false // only SIMKL shows use AnimeSchedule enrichment
+  }
+
+  const route = show.externalId ?? extractExternalIdFromShowId(show.id)
+  if (!route) {
+    console.log(`[WeeklySlot] Skip "${show.title}" — no externalId found (show.id=${show.id})`)
+    return false
+  }
+
+  const asProviderRaw = providerRegistry.getProvider('AnimeSchedule')
+  if (!asProviderRaw) {
+    console.log(`[WeeklySlot] Skip "${show.title}" — AnimeSchedule provider not registered`)
+    return false
+  }
+  const asProvider = asProviderRaw as AnimeScheduleProvider
+
+  // Determine whether we need to re-validate.
+  const slot = show.weeklyAirSlot
+  const now = Date.now()
+  const lastValidated = slot?.lastValidatedAt ? new Date(slot.lastValidatedAt).getTime() : 0
+  const intervalElapsed = now - lastValidated > autoSyncIntervalMs
+
+  // If we already have a slot and the interval hasn't elapsed, skip.
+  // Exception: force re-validation on first track (no slot yet) or when
+  // the slot's tzVersion is stale (timezone logic changed).
+  const tzVersion = (slot as any)?.tzVersion as number | undefined
+  const tzStale = slot && tzVersion !== SLOT_TZ_VERSION
+  if (slot && !intervalElapsed && !tzStale) {
     console.log(
-      `[AirTime] Enriched "${showTitle}": ${changed} episode(s) with slot ${slot.airTime} ` +
-        `(from AnimeSchedule "${match.show.title}", tz=${match.show.timezone ?? 'none'})`,
+      `[WeeklySlot] Skip "${show.title}" — slot exists (weekday=${slot.weekday} time=${slot.time} tz=${slot.timezone}), ` +
+        `interval not elapsed (lastValidated=${slot.lastValidatedAt}, intervalMs=${autoSyncIntervalMs})`,
     )
-  } catch (err) {
-    console.warn(
-      `[AirTime] Enrichment skipped for "${showTitle}": ` +
-        (err instanceof Error ? err.message : String(err)),
+    return false
+  }
+  if (tzStale) {
+    console.log(
+      `[WeeklySlot] Force re-validation for "${show.title}" — slot tzVersion=${tzVersion ?? 'missing'} < required ${SLOT_TZ_VERSION}`,
     )
   }
+  console.log(
+    `[WeeklySlot] Will fetch for "${show.title}" — route=${route} slot=${slot ? 'exists' : 'null'} intervalElapsed=${intervalElapsed}`,
+  )
+
+  try {
+    // If the show doesn't have a MAL ID yet (first track from SIMKL),
+    // look it up on AnimeSchedule to enable exact timetable matching.
+    let malId = show.malId
+    if (!malId && show.title) {
+      try {
+        const resolvedRoute = await asProvider.lookupMalRoute(show.title)
+        if (resolvedRoute) {
+          console.log(
+            `[WeeklySlot] Resolved MAL route for "${show.title}" → "${resolvedRoute}"`,
+          )
+        }
+      } catch { /* non-fatal — fall back to fuzzy title match */ }
+    }
+    const result = await asProvider.findWeeklySlot(route, show.timezone, show.title, malId)
+    if (!result) {
+      // No timetable entry found — show not airing this week.  Only set to
+      // null if we never had a slot (first track).  Preserve an existing slot
+      // if the interval simply elapsed but the show is temporarily absent.
+      if (!slot) {
+        show.weeklyAirSlot = null
+        show.updatedAt = new Date()
+        console.log(
+          `[WeeklySlot] No timetable entry for "${show.title}" — weeklyAirSlot set to null`,
+        )
+      }
+      return false
+    }
+
+    const {weekday, time, timezone, isDelayed, delayedUntil} = result
+
+    // Build the new slot
+    const newSlot = {
+      weekday,
+      time,
+      timezone,
+      tzVersion: SLOT_TZ_VERSION,
+      lastValidatedAt: new Date().toISOString(),
+    }
+
+    // Check if the slot actually changed
+    const slotChanged =
+      !slot ||
+      slot.weekday !== weekday ||
+      slot.time !== time ||
+      slot.timezone !== timezone
+
+    if (isDelayed) {
+      console.log(
+        `[WeeklySlot] Forced re-check for "${show.title}" — show is delayed` +
+          (delayedUntil ? ` until ${delayedUntil}` : ''),
+      )
+    }
+
+    if (slotChanged) {
+      show.weeklyAirSlot = newSlot
+      show.updatedAt = new Date()
+      // Backfill timezone from AnimeSchedule match if still unknown
+      if (!show.timezone && timezone) {
+        show.timezone = timezone
+      }
+      console.log(
+        `[WeeklySlot] Set for "${show.title}": weekday=${weekday} time=${time} tz=${timezone}` +
+          (isDelayed ? ` [delayed${delayedUntil ? ` until ${delayedUntil}` : ''}]` : ''),
+      )
+      return true
+    }
+
+    // Slot unchanged — just update lastValidatedAt
+    if (slot) {
+      slot.lastValidatedAt = newSlot.lastValidatedAt
+      show.updatedAt = new Date()
+    }
+    return true
+  } catch (err) {
+    console.warn(
+      `[WeeklySlot] Refresh failed for "${show.title}": ` +
+        (err instanceof Error ? err.message : String(err)),
+    )
+    return false
+  }
+}
+
+// ── Helpers ─────────────────────────────────────────────────
+
+/**
+ * Convert a "YYYY-MM-DD" date + "HH:MM" time in a given IANA timezone
+ * to a UTC ISO string.
+ *
+ * Uses `Intl.DateTimeFormat` to resolve the UTC offset at the given wall
+ * clock instant, then subtracts it from the wall clock expressed as UTC
+ * milliseconds — no external deps.
+ *
+ * Returns undefined if the inputs are invalid.
+ */
+function zonedTimeToUtcIso(
+  dateStr: string, // "YYYY-MM-DD"
+  timeStr: string, // "HH:MM"
+  timeZone: string,
+): string | undefined {
+  try {
+    const parts = dateStr.split('-').map(Number)
+    const timeParts = timeStr.split(':').map(Number)
+    const year = parts[0] ?? 0
+    const month = (parts[1] ?? 1) - 1
+    const day = parts[2] ?? 1
+    const hour = timeParts[0] ?? 0
+    const minute = timeParts[1] ?? 0
+    if ([year, month, day, hour, minute].some(v => Number.isNaN(v))) return undefined
+
+    // Express the wall clock as UTC milliseconds.  This is NOT the final
+    // answer — it's the anchor point from which we measure the timezone offset.
+    const wallClockAsUtcMs = Date.UTC(year, month, day, hour, minute)
+
+    // Get the UTC offset (in ms) of the target timezone at this instant.
+    // Intl.DateTimeFormat gives us the wall-clock parts in the target zone;
+    // we reconstruct the UTC ms and subtract.
+    const offsetMs = getTimezoneOffsetMs(wallClockAsUtcMs, timeZone)
+
+    const result = new Date(wallClockAsUtcMs - offsetMs)
+    return result.toISOString()
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Get the UTC offset (in milliseconds) of an IANA timezone at a given
+ * instant.  Positive = timezone is ahead of UTC (e.g. Asia/Tokyo = +9h).
+ *
+ * Uses `Intl.DateTimeFormat` to extract the wall-clock representation of
+ * `utcMs` in the target timezone, then recomputes the UTC ms of that wall
+ * clock.  The difference is the offset.
+ */
+function getTimezoneOffsetMs(utcMs: number, timeZone: string): number {
+  const dt = new Date(utcMs)
+  // Format in the target timezone to get decomposed parts
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: 'numeric',
+    second: 'numeric',
+    hour12: false,
+  }).formatToParts(dt)
+
+  const get = (type: string): number => {
+    const val = parts.find(p => p.type === type)
+    return val ? parseInt(val.value, 10) : 0
+  }
+
+  // Reconstruct the wall-clock as UTC ms
+  const tzWallMs = Date.UTC(
+    get('year'),
+    get('month') - 1,
+    get('day'),
+    get('hour') === 24 ? 0 : get('hour'), // hour12:false can return 24 for midnight
+    get('minute'),
+    get('second'),
+  )
+
+  return tzWallMs - utcMs
 }

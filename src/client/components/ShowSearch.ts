@@ -240,6 +240,11 @@ export class ShowSearch {
             this.debug('success', `Successfully tracked "${entry.title}"`)
             // Tell the dashboard to refresh so the new show appears immediately
             document.dispatchEvent(new CustomEvent('dashboard-refresh'))
+            // Re-refresh after 5s so the background episode discovery has time
+            // to populate the dashboard with episodes and post statuses.
+            setTimeout(() => {
+              document.dispatchEvent(new CustomEvent('dashboard-refresh'))
+            }, 5000)
             // Clear search input and results so the search section resets
             if (this.searchInput) this.searchInput.value = ''
             this.logs = []

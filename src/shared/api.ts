@@ -49,8 +49,12 @@ export type TrackShowReq = {
   season: number
   /** Optional season number shown in post titles (franchise season override). */
   titleSeason?: number | null
+  /** Signed offset (minutes) from air time: positive = post before airing,
+   *  negative = post after airing, 0 = at air time. */
   postLeadTimeMinutes?: number
   titleTemplate?: string
+  /** Per-show body template override (empty = use global default). */
+  bodyTemplateOverride?: string
   /** Post flair template id applied to all episode threads + the hub. */
   flairTemplateId?: string
   /** Human-readable flair text (for display). */
@@ -75,6 +79,7 @@ export type TrackedShowItem = {
   imageUrl?: string
   network?: string
   isActive: boolean
+  isComplete?: boolean
 }
 
 export type ListTrackedShowsRsp =
@@ -91,6 +96,13 @@ export type UpcomingEpisodePreview = {
   airDate: string
   airTime?: string
   isAired: boolean
+  /** Precise UTC air instant — used for timezone-correct display. */
+  airDateTimeUtc?: string
+  /** IANA timezone of the show's broadcast (e.g. "Asia/Shanghai"). */
+  showTimezone?: string
+  /** Where the air time came from: "AnimeSchedule" (weeklyAirSlot),
+   * "SIMKL", "TVMaze", etc.  Displayed in the track config dialog. */
+  airTimeSource?: string
 }
 
 /** An episode with its post status for the dashboard grid. */
@@ -176,9 +188,19 @@ export type PublicCountdownItem = {
   episodeTitle: string
   /** Exact UTC air instant. */
   airDateTimeUtc: string
-  /** When the discussion post goes live = air time − lead time. */
+  /** When the discussion post goes live = air time − signed postLeadMinutes. */
   postAtUtc: string
+  /** Signed offset in minutes: positive = post before airing, negative =
+   *  post after airing, 0 = at air time. */
   postLeadMinutes: number
+  /** Actual status of the post record for this episode (null = none yet).
+   *  Only 'posted' means the thread really exists — the countdown uses this
+   *  instead of trusting the postAtUtc forecast alone. */
+  postStatus?: ScheduledPostStatusForUI | null
+  /** Real scheduled post time (ISO) from the stored post record — reflects
+   *  the actual thread time, so the countdown is honest about when it goes up
+   *  even when the offset was recently changed. */
+  postScheduledAt?: string
 }
 
 /** Public countdowns response (no auth required — public custom post). */
@@ -203,6 +225,7 @@ export type AppSettingsPayload = {
   notifyScheduleChanges: boolean
   notifyProviderOutages: boolean
   defaultTitleTemplate: string
+  defaultBodyTemplate: string
   stickyCommentEnabled: boolean
   postFlairText?: string
   postFlairTemplateId?: string

@@ -86,6 +86,7 @@ export class ApiClient {
     season: number,
     config?: Partial<{
       titleTemplate: string
+      bodyTemplateOverride: string
       postLeadTimeMinutes: number
       flairTemplateId: string
       flairText: string
@@ -141,7 +142,8 @@ export class ApiClient {
         isModerator: boolean
         subreddit: string
       }>('api/public/session')
-      if (rsp.success) return {isModerator: rsp.isModerator, subreddit: rsp.subreddit}
+      if (rsp.success)
+        return {isModerator: rsp.isModerator, subreddit: rsp.subreddit}
       return {isModerator: false, subreddit: ''}
     } catch {
       return {isModerator: false, subreddit: ''}
@@ -400,6 +402,22 @@ export class ApiClient {
     }
   }
 
+  /** Mark a tracked show as complete (skip future discovery) or active. */
+  async setComplete(trackedId: string, isComplete: boolean): Promise<boolean> {
+    try {
+      const rsp = await this.request<{success: boolean}>(
+        'api/v1/shows/set-complete',
+        {
+          method: 'POST',
+          body: JSON.stringify({trackedId, isComplete}),
+        },
+      )
+      return rsp.success
+    } catch {
+      return false
+    }
+  }
+
   /**
    * Dev-only: dry-run preview of the posts that would be deleted by the
    * cleanup action (only permitted in the test subreddit).
@@ -439,11 +457,13 @@ export class ApiClient {
     season: number
     titleSeason: number | null
     titleTemplate: string
+    bodyTemplateOverride: string
     postLeadTimeMinutes: number
     flairTemplateId: string | null
     flairText: string | null
     backfillAiredEpisodes: boolean
     spoilerSynopsis: boolean
+    isComplete: boolean
     hubPostId: string | null
   } | null> {
     try {
@@ -462,11 +482,13 @@ export class ApiClient {
     trackedId: string,
     config: {
       titleTemplate: string
+      bodyTemplateOverride: string
       postLeadTimeMinutes: number
       flairTemplateId: string | null
       flairText: string | null
       backfillAiredEpisodes: boolean
       spoilerSynopsis: boolean
+      isComplete?: boolean
       titleSeason?: number | null
     },
   ): Promise<boolean> {
@@ -524,6 +546,19 @@ export class ApiClient {
     }
   }
 
+  /** Delete ALL failed/retrying post records globally (orphaned + active). */
+  async clearAllFailed(): Promise<{deleted: number}> {
+    try {
+      const rsp = await this.request<{success: boolean; deleted: number}>(
+        'api/v1/schedule/clear-all-failed',
+        {method: 'POST', body: JSON.stringify({})},
+      )
+      return {deleted: rsp.deleted ?? 0}
+    } catch {
+      return {deleted: 0}
+    }
+  }
+
   /** Trigger a full provider sync for all tracked shows. */
   async syncAll(): Promise<{showsSynced: number}> {
     try {
@@ -567,10 +602,33 @@ export class ApiClient {
   async saveSettings(
     settings: Record<string, unknown>,
     subreddit?: string,
-  ): Promise<void> {
-    await this.request('api/v1/settings', {
-      method: 'POST',
-      body: JSON.stringify({subreddit, settings}),
-    })
+  ): Promise<boolean> {
+    try {
+      await this.request('api/v1/settings', {
+        method: 'POST',
+        body: JSON.stringify({subreddit, settings}),
+      })
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /** Immediately post an episode discussion thread, bypassing the scheduled
+   *  time. Returns false with a message when the post can't be published. */
+  async postNow(postId: string): Promise<{success: boolean; message?: string}> {
+    try {
+      const rsp = await this.request<{success: boolean}>(
+        'api/v1/schedule/post-now',
+        {
+          method: 'POST',
+          body: JSON.stringify({postId}),
+        },
+      )
+      return {success: rsp.success}
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Request failed'
+      return {success: false, message}
+    }
   }
 }

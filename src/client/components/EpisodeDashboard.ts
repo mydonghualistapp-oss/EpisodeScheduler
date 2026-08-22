@@ -90,7 +90,7 @@ export class EpisodeDashboard {
       .map(
         s => `
         <div class="ep-dash-show" data-id="${this.escapeHtml(s.id)}">
-          <span class="ep-dash-show-title">${this.escapeHtml(s.title)}</span>
+          <span class="ep-dash-show-title">${this.escapeHtml(s.title)}${s.isComplete ? ' <span style="color:var(--accent);font-size:11px;font-weight:600;">✅ Complete</span>' : ''}</span>
           <span class="ep-dash-show-year">${s.year || ''}</span>
         </div>`,
       )

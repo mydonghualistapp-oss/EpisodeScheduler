@@ -8,6 +8,7 @@
 
 import {TVMAZE_BASE_URL} from '../../../shared/constants/index.ts'
 import type {Episode} from '../../../shared/models/Episode.ts'
+import {decodeHtmlEntities} from '../../../shared/utils/decodeHtmlEntities.ts'
 import type {Show} from '../../../shared/models/Show.ts'
 import type {IEpisodeProvider, ProviderSearchResult} from '../types.ts'
 
@@ -441,7 +442,7 @@ export class TVMazeProvider implements IEpisodeProvider {
   }
 
   private stripHtml(html: string): string {
-    return html.replace(/<[^>]*>/g, '').trim()
+    return decodeHtmlEntities(html.replace(/<[^>]*>/g, '').trim())
   }
 
   private inferType(tvmazeType: string): string | undefined {

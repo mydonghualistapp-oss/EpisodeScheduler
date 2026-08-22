@@ -6,7 +6,8 @@
 export const DEFAULT_TITLE_TEMPLATE =
   '[Episode Discussion] {title} S{season}E{episode}'
 
-/** Default lead time before airing to create a post (in minutes). 0 = at air time. */
+/** Default signed post offset in minutes relative to air time: positive = post
+ *  before airing, negative = post after airing, 0 = at air time. */
 export const DEFAULT_POST_LEAD_TIME_MINUTES = 0
 
 /** Default interval between automatic episode-data syncs (in hours). */

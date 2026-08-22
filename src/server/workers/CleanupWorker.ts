@@ -11,6 +11,9 @@ import type {StorageService} from '../services/storage/StorageService.ts'
 
 const ARCHIVE_AFTER_DAYS = 30
 const FAILED_RETENTION_DAYS = 7
+/** Scheduled posts for episodes that aired more than this many days ago
+ *  are auto-cancelled to prevent infinite accumulation. */
+const SCHEDULED_POST_EXPIRY_DAYS = 90
 
 export class CleanupWorker {
   private postRepo: PostRepository
@@ -105,14 +108,21 @@ export class CleanupWorker {
 
     let cancelled = 0
 
-    // Only pending and scheduled posts affect the "Upcoming" count.
-    // posted/failed/archived/cancelled posts don't need cleanup here.
-    const statusesToCheck: ScheduledPostStatus[] = ['pending', 'scheduled']
+    // Pending/scheduled orphaned posts inflate the "Upcoming" count;
+    // failed/retrying orphaned posts inflate the "Failed" count.
+    // All are cleaned up when their tracked show no longer exists.
+    const statusesToCheck: ScheduledPostStatus[] = ['pending', 'scheduled', 'failed', 'retrying']
     for (const status of statusesToCheck) {
       const posts = await this.postRepo.getByStatus(status)
       for (const post of posts) {
         if (!activeTrackedIds.has(post.trackedShowId)) {
-          await this.postRepo.updateStatus(post.id, 'cancelled')
+          if (status === 'failed' || status === 'retrying') {
+            // Failed/retrying orphaned posts never reached Reddit — delete
+            // the record entirely so it doesn't inflate dashboard counts.
+            await this.postRepo.delete(post.id)
+          } else {
+            await this.postRepo.updateStatus(post.id, 'cancelled')
+          }
           cancelled++
         }
       }
@@ -121,17 +131,43 @@ export class CleanupWorker {
     return cancelled
   }
 
+  /**
+   * Cancel stale scheduled posts for episodes that aired long ago.
+   * Prevents infinite accumulation of orphaned scheduled posts
+   * (e.g., episode 167 of a 160-episode show that's still pending
+   * from a previous tracking session).
+   */
+  async expireScheduledPosts(): Promise<number> {
+    const scheduled = await this.postRepo.getByStatus('scheduled')
+    const cutoff = Date.now() - SCHEDULED_POST_EXPIRY_DAYS * 86_400_000
+    let expired = 0
+    for (const post of scheduled) {
+      const scheduledMs = new Date(post.scheduledAt).getTime()
+      if (scheduledMs < cutoff) {
+        console.log(
+          `[CleanupWorker] Expiring stale scheduled post "${post.id}" ` +
+            `(${post.episodeId}) — scheduledAt ${post.scheduledAt} is >${SCHEDULED_POST_EXPIRY_DAYS}d old`,
+        )
+        await this.postRepo.updateStatus(post.id, 'cancelled')
+        expired++
+      }
+    }
+    return expired
+  }
+
   /** Run all cleanup tasks. Returns summary of actions taken. */
   async runAll(): Promise<{
     archived: number
     cleaned: number
     orphanedPosts: number
     orphanedEpisodes: number
+    expired: number
   }> {
     const archived = await this.archiveOldPosts()
     const cleaned = await this.cleanFailedPosts()
     const orphanedPosts = await this.removeOrphanedPosts()
     const orphanedEpisodes = await this.removeOrphanedEpisodes()
-    return {archived, cleaned, orphanedPosts, orphanedEpisodes}
+    const expired = await this.expireScheduledPosts()
+    return {archived, cleaned, orphanedPosts, orphanedEpisodes, expired}
   }
 }

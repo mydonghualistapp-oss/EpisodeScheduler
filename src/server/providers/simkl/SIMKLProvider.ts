@@ -250,13 +250,15 @@ export class SIMKLProvider implements IEpisodeProvider {
       const episodeNumber = raw.tvdb?.episode ?? raw.episode
       const airDate = raw.date ?? ''
 
-      // SIMKL's `date` is "YYYY-MM-DDTHH:MM:SS±HH:MM". Some entries carry a
-      // real air time; many donghua entries only have a midnight placeholder
-      // (e.g. "2026-06-25T00:00:00+09:00") that does NOT represent a real
-      // airtime — it's filler for date-only data. This placeholder must be
-      // treated as unreliable everywhere it's used: display fields (below)
-      // AND isAired (previously this only applied to display, letting a fake
-      // midnight timestamp override SIMKL's own correct `aired` flag).
+      // SIMKL's `date` is "YYYY-MM-DDTHH:MM:SS±HH:MM".  Many donghua entries
+      // carry a midnight placeholder (e.g. "2026-06-25T00:00:00+09:00") that
+      // does NOT represent a real airtime — it's filler for date-only data.
+      //
+      // We need to detect the placeholder for the isAired calculation below,
+      // but we deliberately do NOT read SIMKL's time component for airTime/
+      // airDateTimeUtc — the show's weeklyAirSlot (from AnimeSchedule) is
+      // now the sole authority for time-of-day.  SIMKL is authoritative for
+      // calendar DATE (day-level) and the `aired` flag only.
       const timePart = airDate.length >= 16 ? airDate.slice(11, 16) : ''
       const isMidnightPlaceholder =
         /^\d{2}:\d{2}$/.test(timePart) && timePart === '00:00'
@@ -265,9 +267,8 @@ export class SIMKLProvider implements IEpisodeProvider {
         raw.aired ||
         (airDate && !isMidnightPlaceholder ? new Date(airDate) <= now : false)
 
-      // Observable fix: log when a midnight placeholder would have flipped
-      // isAired early, so playtest logs confirm SIMKL's own `aired` flag is
-      // now the authority for placeholder dates.
+      // Log when a midnight placeholder would have flipped isAired early —
+      // confirms SIMKL's own `aired` flag is the authority for placeholders.
       if (isMidnightPlaceholder && !raw.aired && new Date(airDate) <= now) {
         console.log(
           `[SIMKL] S${seasonNumber}E${episodeNumber} midnight placeholder (${airDate}) ` +
@@ -279,18 +280,11 @@ export class SIMKLProvider implements IEpisodeProvider {
         ? String(raw.ids.simkl_id)
         : `simkl-${showExternalId}-${seasonNumber}-${episodeNumber}`
 
-      // Skip midnight placeholders here too — leave airTime/airDateTimeUtc
-      // unset so the caller's cross-provider enrichment (AnimeSchedule) can
-      // fill in the real weekly slot; showing "12:00 AM" would be misleading.
-      let airTime: string | undefined
-      let airDateTimeUtc: string | undefined
-      if (airDate && timePart && !isMidnightPlaceholder) {
-        const dt = new Date(airDate)
-        if (!Number.isNaN(dt.getTime())) {
-          airTime = timePart
-          airDateTimeUtc = dt.toISOString()
-        }
-      }
+      // Do NOT read SIMKL's time-of-day — weeklyAirSlot from AnimeSchedule
+      // is the sole authority.  Leave airTime/airDateTimeUtc unset so the
+      // caller's enrichment (applyWeeklySlotToEpisodes) fills them in.
+      const airTime: string | undefined = undefined
+      const airDateTimeUtc: string | undefined = undefined
 
       if (DEBUG) {
         debugLog('Episode season/number:', `S${seasonNumber}E${episodeNumber}`)

@@ -15,7 +15,9 @@ export const serverConfig = {
   /** Whether to enable SIMKL-specific debug logging. */
   simklDebug: Boolean(process.env.SIMKL_DEBUG),
 
-  /** Default lead time for posts. */
+  /** Default signed post offset for shows without an explicit setting
+   *  (positive = before airing, negative = after airing). NOTE: unused legacy
+   *  config — the app reads DEFAULT_POST_LEAD_TIME_MINUTES / settings. */
   defaultLeadTimeMinutes: 60,
 
   /** Maximum schedule processing batch size. */

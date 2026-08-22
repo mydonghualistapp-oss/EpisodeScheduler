@@ -24,7 +24,7 @@ export interface TrackedShow {
    * Optional season number shown in POST TITLES, overriding `season`/the
    * episode's real season. Useful for sequel entries whose internal season is
    * 1 but whose franchise season is higher (e.g. "Slay The Gods 2" should
-   * render S2E… not S1E…). Discovery/filtering still uses `season`.
+   * render S2E& not S1E&). Discovery/filtering still uses `season`.
    */
   titleSeason?: number
 
@@ -37,7 +37,16 @@ export interface TrackedShow {
   /** Custom title template for post (e.g., "[Episode Discussion] {show} S{season}E{episode}"). */
   titleTemplate?: string
 
-  /** How long before airing to create the post (in minutes). Defaults to 60. */
+  /** Custom body template override for episode discussion posts.
+   *  Falls back to the global defaultBodyTemplate in AppSettings when empty. */
+  bodyTemplateOverride?: string
+
+  /**
+   * Signed offset (in minutes) from air time to when the post goes live:
+   * positive = post BEFORE airing (e.g. 30 = 30 min before), negative = post
+   * AFTER airing (e.g. -180 = 3 hours after), 0 = at air time. Existing shows
+   * keep their positive values unchanged (no migration needed).
+   */
   postLeadTimeMinutes: number
 
   /** Post flair applied to every episode thread AND the Discussion Hub.
@@ -67,6 +76,37 @@ export interface TrackedShow {
 
   /** Hash of the last hub body written, to avoid redundant edits every tick. */
   hubBodyHash?: string
+
+  /**
+   * When true, the show has been marked as complete (all episodes aired,
+   * provider status = Ended). The scheduler skips episode discovery for
+   * completed shows to conserve API quota.
+   * Can be set automatically during sync or manually by the moderator.
+   */
+  isComplete?: boolean
+
+  /**
+   * Per-season tracking configuration. When a show has multiple seasons
+   * being tracked simultaneously (e.g. Season 1 still wrapping up while
+   * Season 2 has started), each season can have its own lead time, title
+   * template, flair, etc.
+   *
+   * Keys are season numbers (as strings). The root-level `season`,
+   * `postLeadTimeMinutes`, etc. serve as defaults for any season not
+   * present in this map.
+   */
+  trackedSeasons?: Record<string, {
+    season: number
+    titleSeason?: number
+    postLeadTimeMinutes?: number
+    titleTemplate?: string
+    flairTemplateId?: string
+    flairText?: string
+    backfillAiredEpisodes?: boolean
+    spoilerSynopsis?: boolean
+    isActive?: boolean
+    isComplete?: boolean
+  }>
 
   /** When tracking was first started. */
   createdAt: Date

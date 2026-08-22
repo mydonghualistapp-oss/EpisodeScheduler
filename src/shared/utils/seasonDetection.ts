@@ -41,10 +41,27 @@ function plausible(n: number): boolean {
 export function detectSeasonFromTitle(title: string): number | undefined {
   if (!title) return undefined
 
+  // Ordinal + Season — "5th Season", "2nd Season", "3rd Season"
+  const ordinalSeason = title.match(
+    /\b(\d{1,2})(?:st|nd|rd|th)\s+Season\b/i,
+  )
+  if (ordinalSeason) {
+    const n = Number(ordinalSeason[1])
+    if (plausible(n)) return n
+  }
+
   // "Tower of God Season 2" / "Show S2"
   const seasonMatch = title.match(/\b(?:season|s)\s*(\d{1,2})\b/i)
   if (seasonMatch) {
     const n = Number(seasonMatch[1])
+    if (plausible(n)) return n
+  }
+
+  // Number before a colon/dash subtitle separator — "Soul Land 2: The Peerless
+  // Tang Clan" → 2. Very common in anime/donghua franchise numbering.
+  const colonMatch = title.match(/\s(\d{1,2})\s*[:–—-]/)
+  if (colonMatch) {
+    const n = Number(colonMatch[1])
     if (plausible(n)) return n
   }
 

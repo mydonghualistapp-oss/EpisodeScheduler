@@ -11,6 +11,7 @@ import type {IncomingMessage, ServerResponse} from 'node:http'
 import {reddit} from '@devvit/web/server'
 import type {PartialJsonValue} from '@devvit/web/shared'
 import type {GetScheduleRsp, ScheduleItem} from '../../../shared/api.ts'
+import {readJson, writeJson} from '../../utils/httpUtils.ts'
 import type {TrackedShow} from '../../../shared/models/TrackedShow.ts'
 import {EpisodeRepository} from '../../repositories/EpisodeRepository.ts'
 import {PostRepository} from '../../repositories/PostRepository.ts'
@@ -160,6 +161,36 @@ export async function handleRetryPost(
   }
 }
 
+/** POST /api/v1/schedule/post-now — immediately post an episode discussion
+ *  thread, bypassing the scheduled time. Eligibility is enforced in
+ *  ScheduleService.postNow (refuses already-posted/cancelled/archived). */
+export async function handlePostNow(
+  reqMsg: IncomingMessage,
+  rspMsg: ServerResponse,
+): Promise<void> {
+  try {
+    const body = await readJson<{postId: string}>(reqMsg)
+    if (!body.postId) {
+      writeJson(400, {error: 'Missing postId', status: 400}, rspMsg)
+      return
+    }
+    const result = await scheduleService.postNow(body.postId)
+    if (!result.success) {
+      writeJson(
+        400,
+        {error: result.message ?? 'Failed to post now', status: 400},
+        rspMsg,
+      )
+      return
+    }
+    writeJson(200, {success: true as const}, rspMsg)
+  } catch (err) {
+    const msg = `Post now failed: ${err instanceof Error ? err.message : String(err)}`
+    console.error(msg)
+    writeJson(500, {error: msg, status: 500}, rspMsg)
+  }
+}
+
 /** POST /api/v1/schedule/clear-failed — remove stuck failed post records for a tracked show.
  * Optional `resetEpisodes: true` also wipes the show's episode records and re-syncs them
  * from the provider (used to clear contaminated episode data from earlier bugs). */
@@ -213,6 +244,36 @@ export async function handleClearFailedPosts(
     writeJson(200, {success: true as const, cleared, episodesReset}, rspMsg)
   } catch (err) {
     const msg = `Clear failed posts failed: ${err instanceof Error ? err.message : String(err)}`
+    console.error(msg)
+    writeJson(500, {error: msg, status: 500}, rspMsg)
+  }
+}
+
+/** POST /api/v1/schedule/clear-all-failed — delete ALL failed/retrying post records.
+ *  This is a global cleanup for orphaned failed posts whose tracked show was
+ *  already removed. Failed posts never reached Reddit, so deletion is safe. */
+export async function handleClearAllFailedPosts(
+  reqMsg: IncomingMessage,
+  rspMsg: ServerResponse,
+): Promise<void> {
+  try {
+    const auth = await requireModerator(rspMsg)
+    if (!auth.ok) return
+
+    const postRepo = new PostRepository(storage)
+    const [failed, retrying] = await Promise.all([
+      postRepo.getByStatus('failed'),
+      postRepo.getByStatus('retrying'),
+    ])
+    let deleted = 0
+    for (const post of [...failed, ...retrying]) {
+      await postRepo.delete(post.id).catch(() => {})
+      deleted++
+    }
+    console.log(`[schedule] Cleared all failed posts: ${deleted} deleted`)
+    writeJson(200, {success: true as const, deleted}, rspMsg)
+  } catch (err) {
+    const msg = `Clear all failed posts failed: ${err instanceof Error ? err.message : String(err)}`
     console.error(msg)
     writeJson(500, {error: msg, status: 500}, rspMsg)
   }
@@ -458,23 +519,4 @@ export async function requireModerator(
   return {ok: true, subredditName: subreddit.name}
 }
 
-async function readJson<T>(reqMsg: IncomingMessage): Promise<T> {
-  const chunks: Uint8Array[] = []
-  for await (const chunk of reqMsg) {
-    chunks.push(chunk as Uint8Array)
-  }
-  return JSON.parse(`${Buffer.concat(chunks)}`)
-}
 
-function writeJson<T extends PartialJsonValue>(
-  status: number,
-  json: Readonly<T>,
-  rsp: ServerResponse,
-): void {
-  const body = JSON.stringify(json)
-  rsp.writeHead(status, {
-    'Content-Length': Buffer.byteLength(body),
-    'Content-Type': 'application/json',
-  })
-  rsp.end(body)
-}

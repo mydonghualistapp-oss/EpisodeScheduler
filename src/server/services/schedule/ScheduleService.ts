@@ -17,11 +17,13 @@ import type {
 } from '../../../shared/models/ScheduledPost.ts'
 import type {Show} from '../../../shared/models/Show.ts'
 import type {TrackedShow} from '../../../shared/models/TrackedShow.ts'
+import {decodeHtmlEntities} from '../../../shared/utils/decodeHtmlEntities.ts'
 import {detectSeasonFromTitle} from '../../../shared/utils/seasonDetection.ts'
 import {createEvent, eventBus} from '../../events/index.ts'
 import {DiscussionFormatter} from '../../formatters/DiscussionFormatter.ts'
 import {TitleFormatter} from '../../formatters/TitleFormatter.ts'
 import {providerRegistry} from '../../providers/ProviderRegistry.ts'
+import {metadataCache} from '../cache/MetadataCache.ts'
 import {EpisodeRepository} from '../../repositories/EpisodeRepository.ts'
 import {
   indexLatestPosts,
@@ -34,15 +36,13 @@ import type {RedditPostService} from '../reddit/RedditPostService.ts'
 import {SettingsService} from '../SettingsService.ts'
 import type {StorageService} from '../storage/StorageService.ts'
 
+import {extractExternalIdFromShowId} from '../../utils/showUtils.ts'
+
 const MAX_POSTS_PER_TICK = 5
 
-/** Extract the bare provider ID from the internal show ID for backward
- *  compatibility when show.externalId is not set. */
-function extractExternalIdFromShowId(showId: string): string {
-  const idx = showId.indexOf('-')
-  if (idx < 0) return showId
-  return showId.slice(idx + 1)
-}
+/** A post stuck in 'posting' longer than this (e.g. a scheduler process
+ *  crashed mid-submit) is presumed orphaned and reset so it can be retried. */
+const POSTING_STUCK_MS = 5 * 60_000
 
 /** Tiny deterministic hash used to skip redundant hub edits between ticks. */
 function simpleHash(input: string): string {
@@ -128,14 +128,17 @@ export class ScheduleService {
           `trackedShowId="${post.trackedShowId}" airDate="${post.scheduledAt}"`,
       )
 
-      // Calculate scheduled time (air date minus per-show lead time,
-      // falling back to the app default). Skip posts whose air time has
-      // already passed — we never want to create threads for old episodes.
-      // Exception: if the moderator opted into backfill for this show, let
-      // past-dated posts fall through — their scheduled time has already
-      // passed, so they post immediately. This only affects the initial
-      // backfill batch (the episodes' air dates were already in the past at
-      // discovery); future episodes discovered late still get cancelled.
+      // Calculate the scheduled post time: air time minus the per-show SIGNED
+      // offset (falling back to the app default). Positive = post before
+      // airing, negative = post after airing, 0 = at air time. The subtraction
+      // handles both signs naturally — a -180 offset lands 3 hours AFTER air.
+      // Skip posts whose air time has already passed — we never want to create
+      // threads for old episodes. Exception: if the moderator opted into
+      // backfill for this show, let past-dated posts fall through — their
+      // scheduled time has already passed, so they post immediately. This only
+      // affects the initial backfill batch (the episodes' air dates were
+      // already in the past at discovery); future episodes discovered late
+      // still get cancelled.
       const airDate = new Date(post.scheduledAt)
       if (airDate <= new Date()) {
         const tracked = await this.loadTrackedShow(post.trackedShowId)
@@ -153,15 +156,20 @@ export class ScheduleService {
         )
       }
 
-      const leadTimeMinutes =
+      const offsetMinutes =
         (await this.getLeadTimeForPost(post)) ?? DEFAULT_POST_LEAD_TIME_MINUTES
-      const postTime = new Date(airDate.getTime() - leadTimeMinutes * 60_000)
+      const postAt = new Date(airDate.getTime() - offsetMinutes * 60_000)
 
-      post.scheduledAt = postTime.toISOString()
-      await this.postRepo.updateStatus(post.id, 'scheduled')
+      // Pass the corrected scheduledAt into updateStatus so it persists
+      // the lead-time-adjusted time (updateStatus re-reads from storage,
+      // which would otherwise lose the in-memory change).
+      post.scheduledAt = postAt.toISOString()
+      await this.postRepo.updateStatus(post.id, 'scheduled', {
+        scheduledAt: postAt.toISOString(),
+      })
       console.log(
         `[ScheduleService] SCHEDULED: id="${post.id}" ` +
-          `postAt="${post.scheduledAt}" leadTimeMin=${leadTimeMinutes}`,
+          `postAt="${post.scheduledAt}" offsetMin=${offsetMinutes}`,
       )
       scheduled++
     }
@@ -175,6 +183,7 @@ export class ScheduleService {
     if (this.redditPostService) {
       for (const tracked of trackedShows) {
         if (tracked.isActive === false) continue
+        if (tracked.isComplete) continue
         await this.syncHubPost(tracked)
       }
     }
@@ -198,6 +207,27 @@ export class ScheduleService {
 
   /** Check for posts due to be created and execute them. */
   async executeDuePosts(): Promise<number> {
+    // Recover posts that got stuck in 'posting' — a scheduler process can die
+    // between the claim and the final save, leaving a post that would never be
+    // retried (getDuePosts only looks at 'scheduled'). Reset stale ones so the
+    // next claim/posting attempt happens.
+    try {
+      const stuck = (await this.postRepo.getByStatus('posting')).filter(
+        p =>
+          !p.redditPostId &&
+          Date.now() - new Date(p.updatedAt).getTime() > POSTING_STUCK_MS,
+      )
+      for (const post of stuck) {
+        console.log(
+          `[ScheduleService] RECOVERING stuck 'posting' post: id="${post.id}" ` +
+            `episodeId="${post.episodeId}" — resetting to 'scheduled' for retry`,
+        )
+        await this.postRepo.updateStatus(post.id, 'scheduled')
+      }
+    } catch (err) {
+      console.error('[ScheduleService] Stuck-posting recovery failed:', err)
+    }
+
     const duePosts = await this.postRepo.getDuePosts()
     let posted = 0
 
@@ -242,10 +272,25 @@ export class ScheduleService {
           ? trackedShow.show
           : await this.loadShowByEpisode(episode)
 
+        // Load settings once: the default title template is the fallback for
+        // shows without a per-show override, and the timezone drives the
+        // body's air-time formatting. Best-effort — a failed read falls back
+        // to defaults rather than failing the post.
+        let settings: AppSettings | null = null
+        try {
+          settings = await this.settingsService.getSettings(post.subreddit)
+        } catch (err) {
+          console.error(
+            `[ScheduleService] Settings load failed for r/${post.subreddit}:`,
+            err,
+          )
+        }
+
         const title =
           episode && trackedShow
             ? this.titleFormatter.formatTitle(
                 trackedShow.titleTemplate ??
+                  settings?.defaultTitleTemplate ??
                   this.titleFormatter.defaultTemplate,
                 episode,
                 show ?? trackedShow.show,
@@ -280,11 +325,14 @@ export class ScheduleService {
           trackedShow,
           episode,
         )
-        const body = this.discussionFormatter.formatDiscussionBody(
+        const body = this.discussionFormatter.formatBodyFromTemplate(
+          trackedShow?.bodyTemplateOverride ||
+            settings?.defaultBodyTemplate ||
+            '',
           episode,
           show,
           {
-            timezone: await this.getSubredditTimezone(post.subreddit),
+            timezone: settings?.timezone || 'UTC',
             hubUrl,
             previousPostUrl,
             spoilerSynopsis: trackedShow?.spoilerSynopsis === true,
@@ -329,12 +377,9 @@ export class ScheduleService {
           // These are best-effort: if they fail, the post is still considered
           // posted but we log the error.
           try {
-            const settings: AppSettings =
-              await this.settingsService.getSettings(post.subreddit)
-
             // Post a sticky comment if enabled
             if (
-              settings.stickyCommentEnabled &&
+              settings?.stickyCommentEnabled &&
               settings.stickyCommentTemplate
             ) {
               await this.redditPostService.postStickyComment(
@@ -349,7 +394,7 @@ export class ScheduleService {
               post.trackedShowId,
             )
             const flairId =
-              trackedForFlair?.flairTemplateId || settings.postFlairTemplateId
+              trackedForFlair?.flairTemplateId || settings?.postFlairTemplateId
             if (flairId) {
               await this.redditPostService.assignPostFlair(
                 redditPostId,
@@ -362,7 +407,7 @@ export class ScheduleService {
               console.log(
                 `[Schedule] No flair configured for post ${redditPostId} ` +
                   `(tracked=${trackedForFlair?.flairTemplateId ?? 'none'}, ` +
-                  `subreddit=${settings.postFlairTemplateId ?? 'none'})`,
+                  `subreddit=${settings?.postFlairTemplateId ?? 'none'})`,
               )
             }
           } catch (postProcessErr) {
@@ -416,6 +461,54 @@ export class ScheduleService {
     return posted
   }
 
+  /**
+   * Immediately publish an episode discussion thread, bypassing the scheduled
+   * time (a moderator clicks "Post Now"). Used for early posting or to push a
+   * thread that missed its window. Refuses to re-post an already-published
+   * episode; any other state (pending / scheduled / retrying / failed) is
+   * eligible. The post is made due immediately and run through the exact same
+   * claim → publish path as the scheduler tick, so duplicate guards and the
+   * retry/failed transitions all apply.
+   */
+  async postNow(postId: string): Promise<{success: boolean; message?: string}> {
+    const post = await this.postRepo.getById(postId)
+    if (!post) return {success: false, message: 'Post not found'}
+    if (
+      post.redditPostId ||
+      post.status === 'posted' ||
+      post.status === 'cancelled' ||
+      post.status === 'archived'
+    ) {
+      return {
+        success: false,
+        message: `Cannot post now — status is "${post.status}"`,
+      }
+    }
+    if (!this.redditPostService) {
+      return {success: false, message: 'Reddit posting is not available'}
+    }
+
+    // Make the post due immediately. Keep the status transition separate from
+    // the scheduledAt write so the claim guard sees a clean "scheduled" post.
+    post.scheduledAt = new Date().toISOString()
+    await this.postRepo.save(post)
+    if (post.status !== 'scheduled') {
+      await this.postRepo.updateStatus(post.id, 'scheduled')
+    }
+
+    await this.executeDuePosts()
+
+    const after = await this.postRepo.getById(postId)
+    if (after?.redditPostId) return {success: true}
+    if (after?.status === 'failed' || after?.status === 'retrying') {
+      return {
+        success: false,
+        message: after.errorMessage ?? `Post is in "${after.status}" status`,
+      }
+    }
+    return {success: false, message: 'Post was not published'}
+  }
+
   /** Throttle for absent summary/timezone lookups — don't refetch every tick. */
   private static readonly METADATA_RETRY_MS = 30 * 60 * 1000
   private lastMetadataAttemptAt = new Map<string, number>()
@@ -436,6 +529,25 @@ export class ScheduleService {
    */
   private async ensureShowSummary(trackedShow: TrackedShow): Promise<void> {
     const show = trackedShow.show
+
+    // HTML-entity cleanup: providers (especially AniList) may return titles
+    // containing &#039; (apostrophe), &amp;, etc. Decode once at storage time
+    // so all downstream consumers (posts, UI, countdowns) get clean text.
+    const decodedTitle = decodeHtmlEntities(show.title)
+    if (decodedTitle !== show.title) {
+      show.title = decodedTitle
+      await this.storage.set(
+        `tracked:${trackedShow.id}`,
+        JSON.stringify(trackedShow),
+      )
+      await this.storage.set(
+        `show:${show.id}`,
+        JSON.stringify(show),
+      )
+      console.log(
+        `[Schedule] Decoded HTML entities in title for "${decodedTitle}"`,
+      )
+    }
 
     // Franchise-season auto-heal: shows tracked before the override existed
     // (or from a provider without season data) get it inferred from the title.
@@ -498,7 +610,12 @@ export class ScheduleService {
 
     for (const provider of providers) {
       try {
-        const freshShow = await provider.getShow(externalId)
+        const cacheKey = `show-meta:${provider.name}:${externalId}`
+        const freshShow = await metadataCache.getOrCompute(
+          cacheKey,
+          () => provider.getShow(externalId),
+          5 * 60 * 1000, // 5 min TTL
+        )
         // Only accept a refresh that actually improves the record: the caller
         // needs a summary AND ideally the broadcast timezone.
         if (!freshShow?.summary?.trim() && !freshShow?.timezone) continue
@@ -520,6 +637,8 @@ export class ScheduleService {
           freshShow.writers = trackedShow.show.writers
         if (!freshShow.directors?.length)
           freshShow.directors = trackedShow.show.directors
+        // Decode HTML entities from provider title (e.g. &#039; → ')
+        freshShow.title = decodeHtmlEntities(freshShow.title)
         trackedShow.show = freshShow
         await this.storage.set(
           `tracked:${trackedShow.id}`,
@@ -534,6 +653,35 @@ export class ScheduleService {
             `summary=${freshShow.summary ? freshShow.summary.length : 0} chars, ` +
             `timezone=${freshShow.timezone ?? 'none'}`,
         )
+
+        // Auto-detect completed shows: if the provider says the show status is
+        // "Ended" or "Cancelled" and all tracked-season episodes have aired,
+        // mark as complete so the scheduler stops hitting the provider for this show.
+        if (!trackedShow.isComplete) {
+          const statusLower = (freshShow.status ?? '').toLowerCase()
+          if (statusLower === 'ended' || statusLower === 'cancelled') {
+            const epRepo = new EpisodeRepository(this.storage)
+            const allEps = await epRepo.getByShowId(trackedShow.show.id)
+            let seasonEps = allEps.filter(
+              ep => ep.seasonNumber === trackedShow.season,
+            )
+            if (seasonEps.length === 0 && allEps.length > 0) seasonEps = allEps
+            if (seasonEps.length > 0 && seasonEps.every(ep => ep.isAired)) {
+              trackedShow.isComplete = true
+              trackedShow.updatedAt = new Date()
+              await this.storage.set(
+                `tracked:${trackedShow.id}`,
+                JSON.stringify(trackedShow),
+              )
+              console.log(
+                `[Schedule] Auto-marked "${trackedShow.show.title}" as COMPLETE ` +
+                  `(provider status=\"${freshShow.status}\", ` +
+                  `${seasonEps.length} episodes all aired)`,
+              )
+            }
+          }
+        }
+
         return
       } catch {}
     }
@@ -628,7 +776,11 @@ export class ScheduleService {
           if (!episode) continue
 
           const previousPostUrl = await this.getPreviousPostUrl(fresh, episode)
-          const rebuilt = this.discussionFormatter.formatDiscussionBody(
+          const repairSettings = await this.settingsService.getSettings(fresh.subreddit)
+          const rebuilt = this.discussionFormatter.formatBodyFromTemplate(
+            fresh.bodyTemplateOverride ||
+              repairSettings?.defaultBodyTemplate ||
+              '',
             episode,
             fresh.show,
             {
@@ -765,9 +917,12 @@ export class ScheduleService {
 
     try {
       const episodes = await this.episodeRepo.getByShowId(trackedShow.show.id)
-      const seasonEps = episodes
+      let seasonEps = episodes
         .filter(ep => ep.seasonNumber === trackedShow.season)
         .sort((a, b) => a.episodeNumber - b.episodeNumber)
+      if (seasonEps.length === 0 && episodes.length > 0) {
+        seasonEps = episodes.sort((a, b) => a.episodeNumber - b.episodeNumber)
+      }
       if (seasonEps.length === 0) return
 
       const posts = await this.postRepo.getByTrackedShowId(trackedShow.id)
@@ -802,6 +957,7 @@ export class ScheduleService {
         {
           timezone: await this.getSubredditTimezone(trackedShow.subreddit),
           spoilerSynopsis: trackedShow.spoilerSynopsis === true,
+          isComplete: trackedShow.isComplete === true,
         },
       )
       // The show title can occasionally be missing on a freshly-synced tracked
@@ -810,28 +966,94 @@ export class ScheduleService {
       const rawTitle = trackedShow.show.title?.trim()
       const rawId = trackedShow.show.id
       const showTitle =
-        rawTitle || (rawId && !rawId.includes('undefined') ? rawId : 'Show')
-      const title = `${showTitle} | Episode Discussion Hub`
+        decodeHtmlEntities(rawTitle) || (rawId && !rawId.includes('undefined') ? rawId : 'Show')
+      // Include the season number in the hub title unless the show title already
+      // contains one (e.g. "5th Season", "Season 2", trailing "2").
+      // Only append season when it's > 1 (Season 1 is the default and
+      // redundant) or when manually overridden via titleSeason.
+      const displaySeason = trackedShow.titleSeason ?? trackedShow.season
+      const titleAlreadyHasSeason = !!detectSeasonFromTitle(showTitle)
+      const hasExplicitSeason = trackedShow.titleSeason != null
+      const seasonLabel =
+        displaySeason && !titleAlreadyHasSeason && (hasExplicitSeason || displaySeason > 1)
+          ? ` Season ${displaySeason}`
+          : ''
+      const title = `${showTitle}${seasonLabel} | Episode Discussion Hub`
       const hash = simpleHash(body)
 
       // No change since the last sync — skip the Reddit call entirely.
       if (trackedShow.hubPostId && trackedShow.hubBodyHash === hash) return
 
-      const hubPostId = trackedShow.hubPostId
-        ? trackedShow.hubPostId
-        : await this.redditPostService.createDiscussionPost(
-            trackedShow.subreddit,
-            title,
-            body,
-          )
+      let hubPostId = trackedShow.hubPostId
+      if (!hubPostId) {
+        // Before creating, re-read storage one more time: a concurrent tick
+        // (e.g. the background block after tracking + the scheduler cron)
+        // may have created the hub between our initial re-read and now.
+        try {
+          const latest = await this.storage.get(`tracked:${trackedShow.id}`)
+          if (latest) {
+            const fresh = JSON.parse(latest) as TrackedShow
+            if (fresh.hubPostId) {
+              hubPostId = fresh.hubPostId
+              trackedShow.hubPostId = fresh.hubPostId
+              trackedShow.hubBodyHash = fresh.hubBodyHash
+              // Body may have changed — update if hash differs.
+              if (trackedShow.hubBodyHash !== hash) {
+                await this.redditPostService.editPost(hubPostId, body)
+                trackedShow.hubBodyHash = hash
+                await this.saveTrackedShow(trackedShow)
+              }
+              console.log(`[Schedule] Hub already exists (concurrent create): "${title}" -> ${hubPostId}`)
+              return
+            }
+          }
+        } catch {
+          // ignore — proceed with creation
+        }
 
-      if (trackedShow.hubPostId) {
+        hubPostId = await this.redditPostService.createDiscussionPost(
+          trackedShow.subreddit,
+          title,
+          body,
+        )
+        // Post-creation dedup: a concurrent tick (background block vs.
+        // scheduler cron) may have raced us and already saved a hubPostId.
+        // Re-read storage — if a different hub exists, delete ours.
+        try {
+          const afterCreate = await this.storage.get(`tracked:${trackedShow.id}`)
+          if (afterCreate) {
+            const race = JSON.parse(afterCreate) as TrackedShow
+            if (race.hubPostId && race.hubPostId !== hubPostId) {
+              console.log(
+                `[Schedule] Duplicate hub detected — removing our ` +
+                `"${hubPostId}" in favour of "${race.hubPostId}"`,
+              )
+              try {
+                await this.redditPostService.deletePost(hubPostId)
+              } catch {
+                // Best-effort: if delete fails, both hubs remain but
+                // the tracked record points to the other one.
+              }
+              hubPostId = race.hubPostId
+              trackedShow.hubPostId = race.hubPostId
+              trackedShow.hubBodyHash = race.hubBodyHash
+              if (trackedShow.hubBodyHash !== hash) {
+                await this.redditPostService.editPost(hubPostId, body)
+                trackedShow.hubBodyHash = hash
+                await this.saveTrackedShow(trackedShow)
+              }
+              return
+            }
+          }
+        } catch {
+          // ignore — proceed with the hub we just created
+        }
+        console.log(`[Schedule] Hub created: "${title}" -> ${hubPostId}`)
+      } else {
         await this.redditPostService.editPost(hubPostId, body)
         console.log(`[Schedule] Hub updated: "${title}" -> ${hubPostId}`)
-      } else {
-        trackedShow.hubPostId = hubPostId
-        console.log(`[Schedule] Hub created: "${title}" -> ${hubPostId}`)
       }
+      trackedShow.hubPostId = hubPostId
       trackedShow.hubBodyHash = hash
       await this.saveTrackedShow(trackedShow)
 
@@ -981,19 +1203,30 @@ export class ScheduleService {
     }
   }
 
-  /** Cancel all pending posts for a tracked show. */
+  /** Delete all pending/scheduled/failed/retrying posts for a tracked show.
+   *  Pending and scheduled posts are deleted (not just cancelled) so they
+   *  never linger as orphans in the dashboard "Upcoming" count after
+   *  untracking or deleting a show.  Failed/retrying posts never reached
+   *  Reddit, so deleting them removes them from the "Failed" count. */
   async cancelPendingPosts(trackedShowId: string): Promise<number> {
     const posts = await this.postRepo.getByTrackedShowId(trackedShowId)
-    let cancelled = 0
+    let affected = 0
 
     for (const post of posts) {
-      if (post.status === 'pending' || post.status === 'scheduled') {
-        await this.postRepo.updateStatus(post.id, 'cancelled')
-        cancelled++
+      if (
+        post.status === 'pending' ||
+        post.status === 'scheduled' ||
+        post.status === 'failed' ||
+        post.status === 'retrying'
+      ) {
+        // Delete the record entirely so it never shows up as an orphan
+        // in any dashboard count.
+        await this.postRepo.delete(post.id).catch(() => {})
+        affected++
       }
     }
 
-    return cancelled
+    return affected
   }
 
   /** Get a summary of upcoming scheduled posts. */

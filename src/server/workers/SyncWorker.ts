@@ -10,6 +10,7 @@
  */
 import type {Episode} from '../../shared/models/Episode.ts'
 import type {TrackedShow} from '../../shared/models/TrackedShow.ts'
+import {decodeHtmlEntities} from '../../shared/utils/decodeHtmlEntities.ts'
 import {createEvent, eventBus} from '../events/index.ts'
 import {providerRegistry} from '../providers/ProviderRegistry.ts'
 import {EpisodeRepository} from '../repositories/EpisodeRepository.ts'
@@ -17,20 +18,11 @@ import {ShowRepository} from '../repositories/ShowRepository.ts'
 import type {StorageService} from '../services/storage/StorageService.ts'
 import {
   AIR_TIME_ENRICHMENT_VERSION,
-  enrichEpisodesAirTimeFromAnimeSchedule,
+  applyWeeklySlotToEpisodes,
+  refreshWeeklyAirSlotIfNeeded,
 } from '../utils/airTimeEnrichment.ts'
 import {enrichShowLinksFromAniList} from '../utils/anilistLinkEnrichment.ts'
-
-/**
- * Extract the bare provider ID from the internal show ID for backward
- * compatibility when show.externalId is not set.
- * e.g. "tvmaze-355" → "355", "animeschedule-swallowed-star" → "swallowed-star"
- */
-function extractExternalIdFromShowId(showId: string): string {
-  const idx = showId.indexOf('-')
-  if (idx < 0) return showId
-  return showId.slice(idx + 1)
-}
+import {extractExternalIdFromShowId} from '../utils/showUtils.ts'
 
 export class SyncWorker {
   private storage: StorageService
@@ -45,7 +37,7 @@ export class SyncWorker {
 
   /** Refresh data for a single tracked show from its provider. */
   async syncShow(trackedShow: TrackedShow): Promise<void> {
-    const show = trackedShow.show
+    let show = trackedShow.show
 
     // Prefer explicit externalId; fall back to parsing the internal ID for
     // backward compatibility with shows saved before the field was added.
@@ -105,10 +97,18 @@ export class SyncWorker {
             if (!freshShow.directors?.length)
               freshShow.directors = trackedShow.show.directors
             await this.showRepo.save(freshShow)
+            // Decode HTML entities from provider title (e.g. &#039; → ')
+            freshShow.title = decodeHtmlEntities(freshShow.title)
             // Persist the enriched show back into the tracked show too, so the
             // posting flow (which reads trackedShow.show) picks up metadata the
             // search result didn't have (e.g. SIMKL studios/producers).
+            // Preserve weeklyAirSlot from the previous show record —
+            // freshShow from the provider never carries it.
+            if (!freshShow.weeklyAirSlot && trackedShow.show.weeklyAirSlot) {
+              freshShow.weeklyAirSlot = trackedShow.show.weeklyAirSlot
+            }
             trackedShow.show = freshShow
+            show = freshShow // re-sync local alias after replacement
             await this.storage.set(
               `tracked:${trackedShow.id}`,
               JSON.stringify(trackedShow),
@@ -132,66 +132,104 @@ export class SyncWorker {
 
         // Refresh episodes — upsert instead of delete+save so existing
         // episodes keep their IDs, createdAt timestamps, and index entries.
-        const episodes = await provider.getEpisodes(externalId)
+        let episodes = await provider.getEpisodes(externalId)
+
+        // Some providers (e.g. AnimeSchedule) only return the current
+        // timetable entry (1 episode).  Supplement with SIMKL's full catalog
+        // when the source provider returns very few episodes.
+        if (episodes.length <= 1 && provider.name !== 'SIMKL') {
+          const simkl = providerRegistry.getProvider('SIMKL')
+          if (simkl) {
+            try {
+              // Search SIMKL by title to find the numeric ID.
+              const simklResults = await simkl.searchShows(show.title)
+              const simklId = simklResults[0]?.show?.externalId
+              if (simklId) {
+                const simklEps = await simkl.getEpisodes(simklId)
+                if (simklEps.length > episodes.length) {
+                  console.log(
+                    `[SyncWorker] ${show.title}: supplementing ${episodes.length} ${provider.name} episode(s) with ${simklEps.length} SIMKL episodes (simklId=${simklId})`,
+                  )
+                  episodes = simklEps
+                }
+              }
+            } catch { /* non-fatal — keep source provider's episodes */ }
+          }
+        }
+
         if (episodes.length > 0) {
           // Normalize showId to the internal prefixed format so lookups work.
           for (const ep of episodes) {
             ep.showId = trackedShow.show.id
           }
 
-          // Cross-provider air-time enrichment (shared with EpisodeWorker):
-          // SIMKL stores donghua dates as midnight placeholders with no real
-          // air time; AnimeSchedule knows the actual weekly slot. Carry
-          // forward already-enriched times from storage so the AnimeSchedule
-          // call happens only once per episode, not on every sync.
+          // ── Weekly air-slot enrichment ─────────────────────
+          // v2: Fetch the show's weekly broadcast slot from AnimeSchedule
+          // ONCE (or when the auto-sync interval has elapsed / show is
+          // delayed), cache it as show.weeklyAirSlot, then apply it to
+          // every episode that lacks an airTime.  No per-episode API calls.
+          const episodesWithoutTime = episodes.filter(ep => !ep.airTime).length
+          console.log(
+            `[SyncWorker] ${show.title}: ${episodesWithoutTime}/${episodes.length} episodes lack airTime, weeklyAirSlot=${show.weeklyAirSlot ? 'set' : 'null'}`,
+          )
           if (episodes.some(ep => !ep.airTime)) {
-            const stored = await this.episodeRepo.getByShowId(
-              trackedShow.show.id,
-            )
-            const storedById = new Map(stored.map(s => [s.externalId, s]))
-            for (const ep of episodes) {
-              if (ep.airTime) continue
-              const prev = storedById.get(ep.externalId)
-              // Only carry forward values produced by the current enrichment
-              // logic — stale entries (older or missing version) are left for
-              // re-enrichment instead of reusing their buggy airDateTimeUtc.
-              // Copy airTimeVersion too, or the next upsert would strip it and
-              // the enrichment would re-run (and possibly wipe good data) again.
-              if (
-                prev?.airTime &&
-                prev.airTimeVersion === AIR_TIME_ENRICHMENT_VERSION
-              ) {
-                ep.airTime = prev.airTime
-                ep.airDateTimeUtc = prev.airDateTimeUtc
-                ep.airTimeVersion = prev.airTimeVersion
+            // Determine the auto-sync interval for re-validation.
+            let autoSyncIntervalMs = 6 * 3600_000 // 6h default
+            try {
+              const settings = await this.storage.get(
+                `settings:${trackedShow.subreddit}`,
+              )
+              if (settings) {
+                const parsed = JSON.parse(settings) as {autoSyncIntervalHours?: number}
+                if (parsed.autoSyncIntervalHours) {
+                  autoSyncIntervalMs = parsed.autoSyncIntervalHours * 3600_000
+                }
               }
+            } catch { /* use default */ }
+
+            console.log(
+              `[SyncWorker] ${show.title}: calling refreshWeeklyAirSlotIfNeeded (intervalMs=${autoSyncIntervalMs})`,
+            )
+            const slotChanged = await refreshWeeklyAirSlotIfNeeded(
+              trackedShow,
+              autoSyncIntervalMs,
+            )
+            console.log(
+              `[SyncWorker] ${show.title}: refreshWeeklyAirSlotIfNeeded returned ${slotChanged}, weeklyAirSlot=${JSON.stringify(show.weeklyAirSlot)}`,
+            )
+            if (slotChanged) {
+              await this.storage.set(
+                `tracked:${trackedShow.id}`,
+                JSON.stringify(trackedShow),
+              )
+              await this.storage.set(
+                `show:${trackedShow.show.id}`,
+                JSON.stringify(trackedShow.show),
+              )
             }
-          }
-          if (episodes.some(ep => !ep.airTime)) {
-            await enrichEpisodesAirTimeFromAnimeSchedule(trackedShow, episodes)
-            // The util may have backfilled the broadcast timezone.
-            await this.storage.set(
-              `tracked:${trackedShow.id}`,
-              JSON.stringify(trackedShow),
-            )
-            await this.storage.set(
-              `show:${trackedShow.show.id}`,
-              JSON.stringify(trackedShow.show),
-            )
-            // Never wipe previously-computed air times: if the enrichment left
-            // episodes without a time (failed / rate-limited / no match), restore
-            // the stored values so the countdown doesn't regress to placeholders.
-            const stored = await this.episodeRepo.getByShowId(
-              trackedShow.show.id,
-            )
-            const storedById = new Map(stored.map(s => [s.externalId, s]))
-            for (const ep of episodes) {
-              if (ep.airTime) continue
-              const prev = storedById.get(ep.externalId)
-              if (prev?.airTime) {
-                ep.airTime = prev.airTime
-                ep.airDateTimeUtc = prev.airDateTimeUtc
-                ep.airTimeVersion = prev.airTimeVersion
+
+            // Apply the cached slot to episodes that still lack airTime.
+            applyWeeklySlotToEpisodes(trackedShow.show, episodes)
+
+            // Fallback: carry forward stored air times for episodes the slot
+            // couldn't cover (e.g. no AnimeSchedule match, or episode is
+            // outside the weekly pattern).
+            if (episodes.some(ep => !ep.airTime)) {
+              const stored = await this.episodeRepo.getByShowId(
+                trackedShow.show.id,
+              )
+              const storedById = new Map(stored.map(s => [s.externalId, s]))
+              for (const ep of episodes) {
+                if (ep.airTime) continue
+                const prev = storedById.get(ep.externalId)
+                if (
+                  prev?.airTime &&
+                  prev.airTimeVersion === AIR_TIME_ENRICHMENT_VERSION
+                ) {
+                  ep.airTime = prev.airTime
+                  ep.airDateTimeUtc = prev.airDateTimeUtc
+                  ep.airTimeVersion = prev.airTimeVersion
+                }
               }
             }
           }

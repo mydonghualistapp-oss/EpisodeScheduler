@@ -32,25 +32,28 @@ export class ProviderRegistry {
    * Search across all registered providers, returning merged results.
    * Results are deduplicated by normalized title and sorted by confidence.
    * Returns provider status info so the UI can show partial failures.
-   */
-  async searchAll(query: string): Promise<{
+   */  async searchAll(query: string): Promise<{
     results: ProviderSearchResult[]
     providerStatus: {total: number; succeeded: number; failed: number}
   }> {
     const allResults: ProviderSearchResult[] = []
     const seenTitles = new Set<string>()
-    let succeeded = 0
-    let failed = 0
-    let total = 0
 
     const providers = this.getAllProviders()
-    total = providers.length
+    const total = providers.length
 
-    for (const provider of providers) {
-      try {
-        const results = await provider.searchShows(query)
+    // Run all provider searches in parallel for faster results.
+    const outcomes = await Promise.allSettled(
+      providers.map(p => p.searchShows(query)),
+    )
+
+    let succeeded = 0
+    let failed = 0
+
+    for (const outcome of outcomes) {
+      if (outcome.status === 'fulfilled') {
         succeeded++
-        for (const result of results) {
+        for (const result of outcome.value) {
           // Exclude concluded shows — no value in tracking shows that won't air new episodes
           const status = result.show.status?.toLowerCase()
           if (
@@ -58,7 +61,7 @@ export class ProviderRegistry {
             status === 'canceled/ended' ||
             status === 'finished'
           )
-            continue
+          continue
 
           const normalized = result.show.title.toLowerCase().trim()
           if (!seenTitles.has(normalized)) {
@@ -66,9 +69,9 @@ export class ProviderRegistry {
             allResults.push(result)
           }
         }
-      } catch (err) {
+      } else {
         failed++
-        console.error(`Provider ${provider.name} search failed:`, err)
+        console.error(`Provider search failed:`, outcome.reason)
       }
     }
 
@@ -144,7 +147,9 @@ export class ProviderRegistry {
         if (await provider.isAvailable()) {
           return provider
         }
-      } catch {}
+      } catch (err) {
+        console.warn(`[ProviderRegistry] ${provider.name} availability check failed:`, err)
+      }
     }
     return null
   }

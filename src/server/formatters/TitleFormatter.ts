@@ -11,6 +11,7 @@
  */
 import type {Episode} from '../../shared/models/Episode.ts'
 import type {Show} from '../../shared/models/Show.ts'
+import {decodeHtmlEntities} from '../../shared/utils/decodeHtmlEntities.ts'
 
 export class TitleFormatter {
   /** Default template used when none is configured. */
@@ -38,10 +39,10 @@ export class TitleFormatter {
     show: Pick<Show, 'id' | 'title' | 'year' | 'network'>,
     seasonOverride?: number,
   ): string {
-    const quotedTitle = episode.title ? ` "${episode.title}"` : ''
+    const quotedTitle = episode.title ? ` "${decodeHtmlEntities(episode.title)}"` : ''
     // If the show title is missing (corrupted tracked-show record), fall back
     // to the show id so {title} never renders as a literal placeholder.
-    const showTitle = (show.title ?? '').trim() || (show.id ?? 'Show')
+    const showTitle = decodeHtmlEntities((show.title ?? '').trim()) || (show.id ?? 'Show')
     const vars: Record<string, string> = {
       title: showTitle,
       season: String(seasonOverride ?? episode.seasonNumber),

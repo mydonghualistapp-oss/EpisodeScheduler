@@ -19,6 +19,7 @@
 
 import type {Episode} from '../../../shared/models/Episode.ts'
 import type {Show} from '../../../shared/models/Show.ts'
+import {decodeHtmlEntities} from '../../../shared/utils/decodeHtmlEntities.ts'
 import {countryToTimezone} from '../../utils/countryToTimezone.ts'
 import type {IEpisodeProvider, ProviderSearchResult} from '../types.ts'
 
@@ -100,9 +101,9 @@ const EPISODES_QUERY = `
 const PING_QUERY =
   'query { Page(page: 1, perPage: 1) { media(type: ANIME) { id } } }'
 
-/** Strip HTML tags from AniList's HTML description. */
+/** Strip HTML tags from AniList's HTML description and decode entities. */
 function stripHtml(html: string): string {
-  return html.replace(/<[^>]*>/g, '').trim()
+  return decodeHtmlEntities(html.replace(/<[^>]*>/g, '').trim())
 }
 
 export class AniListProvider implements IEpisodeProvider {

@@ -23,7 +23,9 @@ import type {
   TrackShowRsp,
   UntrackShowRsp,
 } from '../../../shared/api.ts'
+import {readJson, writeJson} from '../../utils/httpUtils.ts'
 import type {TrackedShow} from '../../../shared/models/TrackedShow.ts'
+import {decodeHtmlEntities} from '../../../shared/utils/decodeHtmlEntities.ts'
 import {detectSeasonFromTitle} from '../../../shared/utils/seasonDetection.ts'
 import {AniListProvider} from '../../providers/anilist/AniListProvider.ts'
 import {AnimeScheduleProvider} from '../../providers/animeschedule/AnimeScheduleProvider.ts'
@@ -45,6 +47,13 @@ import {ScheduleService} from '../../services/schedule/ScheduleService.ts'
 import {StorageService} from '../../services/storage/StorageService.ts'
 import {EpisodeWorker} from '../../workers/EpisodeWorker.ts'
 import {requireModerator} from './schedule.ts'
+import {logAudit} from '../../services/audit/AuditLog.ts'
+import {
+  applyWeeklySlotToEpisodes,
+  refreshWeeklyAirSlotIfNeeded,
+  AIR_TIME_ENRICHMENT_VERSION,
+} from '../../utils/airTimeEnrichment.ts'
+import {ShowRepository} from '../../repositories/ShowRepository.ts'
 
 // Provider registration is async because Devvit Global Secrets
 // require settings.get() which is only available at request time.
@@ -193,7 +202,13 @@ export async function handleGetUpcomingEpisode(
         const episodes = await provider.getEpisodes(externalId)
         if (episodes.length === 0) continue
 
-        const seasonEps = episodes.filter(ep => ep.seasonNumber === season)
+        let seasonEps = episodes.filter(ep => ep.seasonNumber === season)
+        // Fall back to all episodes when no match for the requested season.
+        // This handles sequel shows where the provider numbers episodes
+        // differently from the franchise season (e.g. SIMKL lists
+        // "Skeleton Knight II" as season 1 internally, but the user
+        // tracks it as franchise season 2).
+        if (seasonEps.length === 0) seasonEps = episodes
         if (seasonEps.length === 0) continue
 
         const upcoming = seasonEps.filter(ep => !ep.isAired && ep.airDate)
@@ -203,12 +218,97 @@ export async function handleGetUpcomingEpisode(
         const target = sorted[0]
         if (!target) continue
 
+        // Load the stored show record (which has weeklyAirSlot from
+        // AnimeSchedule) and apply it to the fresh episode, so the
+        // dialog shows the correct air time and source label.
+        let showTimezone: string | undefined
+        let airTimeSource: string | undefined
+        try {
+          const showRepo = new ShowRepository(storage)
+          const storedShow = await showRepo.getById(showId)
+          showTimezone = storedShow?.timezone ?? undefined
+
+          console.log(
+            `[UpcomingEp] showId=${showId} storedShow=${!!storedShow} ` +
+              `weeklyAirSlot=${JSON.stringify(storedShow?.weeklyAirSlot ?? null)} ` +
+              `target.airTime=${target.airTime ?? 'undefined'} airDate=${target.airDate}`,
+          )
+
+          // Apply weeklyAirSlot if available — this sets airTime +
+          // airTimeVersion on the fresh episode so the dialog shows
+          // the correct time.
+          if (storedShow?.weeklyAirSlot && !target.airTime) {
+            applyWeeklySlotToEpisodes(storedShow, [target])
+            console.log(
+              `[UpcomingEp] Applied weeklyAirSlot to episode: ` +
+                `airTime=${target.airTime ?? 'undefined'} ` +
+                `airTimeVersion=${target.airTimeVersion ?? 'undefined'}`,
+            )
+          } else if (!storedShow?.weeklyAirSlot && storedShow) {
+            console.log(
+              `[UpcomingEp] No weeklyAirSlot for "${storedShow.title}" — fetching from AnimeSchedule`,
+            )
+            // No slot yet — fetch it on-demand so the dialog shows the
+            // correct air time even before the first sync tick runs.
+            try {
+              const slotChanged = await refreshWeeklyAirSlotIfNeeded(
+                {show: storedShow, id: showId, subreddit: '', season: 1, isActive: true} as TrackedShow,
+                6 * 3600_000, // 6h default interval
+              )
+              if (slotChanged) {
+                await new ShowRepository(storage).save(storedShow)
+                applyWeeklySlotToEpisodes(storedShow, [target])
+                console.log(
+                  `[UpcomingEp] On-demand slot fetched: airTime=${target.airTime ?? 'undefined'} airTimeVersion=${target.airTimeVersion ?? 'undefined'}`,
+                )
+              }
+            } catch (err) {
+              console.warn(
+                `[UpcomingEp] On-demand slot fetch failed: ${err instanceof Error ? err.message : String(err)}`,
+              )
+            }
+          } else {
+            console.log(
+              `[UpcomingEp] Episode already has airTime=${target.airTime} — skipping slot application`,
+            )
+          }
+
+          // Determine source: AnimeSchedule if weeklyAirSlot was applied,
+          // otherwise the primary provider.
+          if (
+            storedShow?.weeklyAirSlot &&
+            target.airTimeVersion === AIR_TIME_ENRICHMENT_VERSION
+          ) {
+            airTimeSource = 'AnimeSchedule'
+          } else {
+            airTimeSource = sourceMatch?.[1] ?? provider.constructor.name.replace(/Provider$/, '')
+          }
+          console.log(
+            `[UpcomingEp] airTimeSource=${airTimeSource} airTimeVersion=${target.airTimeVersion ?? 'undefined'}`,
+          )
+
+          // Also try the fresh provider for timezone if stored is missing.
+          if (!showTimezone) {
+            try {
+              const freshShow = await provider.getShow(externalId)
+              showTimezone = freshShow?.timezone ?? undefined
+            } catch { /* non-fatal */ }
+          }
+        } catch (err) {
+          console.error(
+            `[UpcomingEp] Error loading stored show: ${err instanceof Error ? err.message : String(err)}`,
+          )
+        }
+
         const data = {
           episodeNumber: target.episodeNumber,
           title: target.title,
           airDate: target.airDate,
           airTime: target.airTime ?? undefined,
           isAired: target.isAired,
+          airDateTimeUtc: target.airDateTimeUtc ?? undefined,
+          showTimezone,
+          airTimeSource,
         }
         writeJson(200, {success: true, data}, rspMsg)
         return
@@ -350,8 +450,12 @@ export async function handleGetTrackedEpisodes(
     // surface only the most recently created record's status.
     const latestPostByEpisode = indexLatestPosts(posts)
 
-    const data: EpisodeWithStatus[] = episodes
-      .filter(ep => ep.seasonNumber === tracked.season)
+    // Filter by tracked season, with fallback to all episodes when the
+    // provider numbers seasons differently (e.g. SIMKL lists sequel shows
+    // as standalone season 1, but the user tracks as franchise season 2).
+    let filtered = episodes.filter(ep => ep.seasonNumber === tracked.season)
+    if (filtered.length === 0 && episodes.length > 0) filtered = episodes
+    const data: EpisodeWithStatus[] = filtered
       .sort((a, b) => a.episodeNumber - b.episodeNumber)
       .map(ep => {
         const post = latestPostByEpisode.get(ep.id)
@@ -359,9 +463,10 @@ export async function handleGetTrackedEpisodes(
           episodeId: ep.id,
           episodeNumber: ep.episodeNumber,
           seasonNumber: ep.seasonNumber,
-          title: ep.title,
+          title: decodeHtmlEntities(ep.title),
           airDate: ep.airDate,
           airTime: ep.airTime,
+          airDateTimeUtc: ep.airDateTimeUtc ?? undefined,
           isAired: ep.isAired,
           postStatus: (post?.status ?? null) as ScheduledPostStatusForUI | null,
           redditPostId: post?.redditPostId,
@@ -452,13 +557,37 @@ export async function handleTrackShow(
       return
     }
 
+    // Duplicate check: prevent tracking the same show twice in the same
+    // subreddit.  Match by show.id (provider-specific ID like simkl-2333760).
+    const existingTracked = await storage.hkeys('tracked:all')
+    for (const trackedId of existingTracked) {
+      const raw = await storage.get(`tracked:${trackedId}`)
+      if (raw) {
+        const existing = JSON.parse(raw) as TrackedShow
+        if (
+          existing.show.id === body.show.id &&
+          existing.subreddit === body.subreddit
+        ) {
+          console.log(
+            `[shows] Duplicate track blocked: "${body.show.title}" (${body.show.id}) already tracked as ${trackedId}`,
+          )
+          const rsp: TrackShowRsp = {
+            error: `This show is already being tracked (season ${existing.season}). Untrack it first to re-track.`,
+            status: 409,
+          }
+          writeJson(409, rsp, rspMsg)
+          return
+        }
+      }
+    }
+
     const id = storage.generateId()
     const now = new Date()
     const trackedShow: TrackedShow = {
       id,
       show: {
         id: body.show.id,
-        title: body.show.title,
+        title: decodeHtmlEntities(body.show.title),
         year: body.show.year,
         imageUrl: body.show.imageUrl,
         summary: body.show.summary,
@@ -481,6 +610,7 @@ export async function handleTrackShow(
       isActive: true,
       postLeadTimeMinutes: body.postLeadTimeMinutes ?? 60,
       titleTemplate: body.titleTemplate,
+      bodyTemplateOverride: body.bodyTemplateOverride || undefined,
       flairTemplateId: body.flairTemplateId,
       flairText: body.flairText,
       backfillAiredEpisodes: body.backfillAiredEpisodes ?? false,
@@ -494,102 +624,95 @@ export async function handleTrackShow(
     await storage.hset(`tracked:subreddit:${body.subreddit}`, id, '1')
     await storage.set(`show:${body.show.id}`, JSON.stringify(trackedShow.show))
 
-    // Enrich the tracked show with the provider's full detail right away.
-    // Search results omit the synopsis (and often network/genres/studios) —
-    // the episode-discussion body falls back to show.summary whenever an
-    // episode has no synopsis, so without this the very first posts would
-    // show no synopsis at all until the next 2-hour sync refreshed the show.
-    // Best-effort: failure is non-fatal (the periodic sync will catch up).
-    try {
-      const showExternalId =
-        trackedShow.show.externalId ??
-        trackedShow.show.id.replace(
-          /^(tvmaze|animeschedule|simkl|anilist)-/,
-          '',
-        )
-      const sourceProvider = trackedShow.show.source
-        ? providerRegistry.getProvider(trackedShow.show.source)
-        : null
-      const providers = sourceProvider
-        ? [sourceProvider]
-        : providerRegistry.getAllProviders()
-      for (const provider of providers) {
-        const freshShow = await provider.getShow(showExternalId)
-        if (!freshShow) continue
-        if (!freshShow.externalId) freshShow.externalId = showExternalId
-        // Guard: never replace a valid show with a corrupted one.
-        const idOk = freshShow.id && !freshShow.id.endsWith('undefined')
-        if (!idOk || !freshShow.title) {
-          console.warn(
-            `[shows] Track enrichment returned an invalid show ` +
-              `(id="${freshShow.id}", title="${freshShow.title}") — keeping search result data`,
+    const rsp: TrackShowRsp = {success: true, id, episodesFound: 0}
+    writeJson(200, rsp, rspMsg)
+
+    // ── Background: enrich, discover episodes, and schedule ──
+    // These operations involve slow provider API calls. Running them in the
+    // background lets the UI return immediately (< 300 ms) while the server
+    // populates the dashboard data asynchronously.
+    void (async () => {
+      try {
+        // Clean up any stale episodes from a previous tracking of the same
+        // show (e.g. if the user untracked and re-tracked without the
+        // CleanupWorker running in between).
+        await new EpisodeRepository(storage)
+          .deleteByShowId(trackedShow.show.id)
+          .catch(() => {})
+
+        const showExternalId =
+          trackedShow.show.externalId ??
+          trackedShow.show.id.replace(
+            /^(tvmaze|animeschedule|simkl|anilist)-/,
+            '',
+          )
+        const sourceProvider = trackedShow.show.source
+          ? providerRegistry.getProvider(trackedShow.show.source)
+          : null
+        const providers = sourceProvider
+          ? [sourceProvider]
+          : providerRegistry.getAllProviders()
+        for (const provider of providers) {
+          const freshShow = await provider.getShow(showExternalId)
+          if (!freshShow) continue
+          if (!freshShow.externalId) freshShow.externalId = showExternalId
+          const idOk = freshShow.id && !freshShow.id.endsWith('undefined')
+          if (!idOk || !freshShow.title) {
+            console.warn(
+              `[shows] Track enrichment returned an invalid show ` +
+                `(id="${freshShow.id}", title="${freshShow.title}") — keeping search result data`,
+            )
+            break
+          }
+          freshShow.createdAt = trackedShow.show.createdAt
+          freshShow.updatedAt = new Date()
+          if (!freshShow.timezone) freshShow.timezone = trackedShow.show.timezone
+          if (!freshShow.externalLinks?.length)
+            freshShow.externalLinks = trackedShow.show.externalLinks
+          if (!freshShow.streamingLinks?.length)
+            freshShow.streamingLinks = trackedShow.show.streamingLinks
+          if (!freshShow.writers?.length)
+            freshShow.writers = trackedShow.show.writers
+          if (!freshShow.directors?.length)
+            freshShow.directors = trackedShow.show.directors
+          freshShow.title = decodeHtmlEntities(freshShow.title)
+          trackedShow.show = freshShow
+          await storage.set(`tracked:${id}`, JSON.stringify(trackedShow))
+          await storage.set(
+            `show:${trackedShow.show.id}`,
+            JSON.stringify(trackedShow.show),
+          )
+          console.log(
+            `[shows] Enriched tracked show "${trackedShow.show.title}" with provider detail ` +
+              `(summary ${freshShow.summary ? '✓' : '✗'})`,
           )
           break
         }
-        freshShow.createdAt = trackedShow.show.createdAt
-        freshShow.updatedAt = new Date()
-        // Preserve a previously-backfilled broadcast timezone and the AniList
-        // external/streaming links when the fresh detail doesn't carry them
-        // (e.g. SIMKL has no country and no link data for this show).
-        if (!freshShow.timezone) freshShow.timezone = trackedShow.show.timezone
-        if (!freshShow.externalLinks?.length)
-          freshShow.externalLinks = trackedShow.show.externalLinks
-        if (!freshShow.streamingLinks?.length)
-          freshShow.streamingLinks = trackedShow.show.streamingLinks
-        if (!freshShow.writers?.length)
-          freshShow.writers = trackedShow.show.writers
-        if (!freshShow.directors?.length)
-          freshShow.directors = trackedShow.show.directors
-        trackedShow.show = freshShow
-        await storage.set(`tracked:${id}`, JSON.stringify(trackedShow))
-        await storage.set(
-          `show:${trackedShow.show.id}`,
-          JSON.stringify(trackedShow.show),
+      } catch (err) {
+        console.warn(
+          '[shows] Track-time show enrichment failed (2-hour sync will retry): ' +
+            (err instanceof Error ? err.message : String(err)),
         )
+      }
+
+      const episodeWorker = new EpisodeWorker(storage)
+      try {
+        const posts = await episodeWorker.discoverNewEpisodesForShow(trackedShow)
         console.log(
-          `[shows] Enriched tracked show "${trackedShow.show.title}" with provider detail ` +
-            `(summary ${freshShow.summary ? '✓' : '✗'})`,
+          `[shows] Tracked "${trackedShow.show.title}": ${posts.length} episodes scheduled`,
         )
-        break
+        if (posts.length > 0) {
+          const scheduleService = new ScheduleService(storage)
+          scheduleService.setRedditPostService(new RedditPostService())
+          await scheduleService.processScheduleTick([trackedShow])
+        }
+      } catch (err) {
+        console.error(
+          '[shows] Background episode discovery failed (scheduler will retry):',
+          err,
+        )
       }
-    } catch (err) {
-      console.warn(
-        '[shows] Track-time show enrichment failed (2-hour sync will retry): ' +
-          (err instanceof Error ? err.message : String(err)),
-      )
-    }
-
-    // Immediately discover episodes for the tracked season so the dashboard
-    // and schedule populate right away instead of waiting for the next
-    // 15-minute scheduler tick. Failure here is non-fatal — the background
-    // scheduler will catch up on the next tick.
-    let episodesFound = 0
-    const episodeWorker = new EpisodeWorker(storage)
-    try {
-      const posts = await episodeWorker.discoverNewEpisodesForShow(trackedShow)
-      episodesFound = posts.length
-      console.log(
-        `[shows] Tracked ${trackedShow.show.title}: ${episodesFound} episodes scheduled`,
-      )
-
-      // Immediately process the scheduling for this show — transition pending
-      // posts to scheduled (or cancelled for already-aired episodes) so the
-      // dashboard shows correct statuses instantly instead of waiting for
-      // the 15-minute tick.
-      if (posts.length > 0) {
-        const scheduleService = new ScheduleService(storage)
-        scheduleService.setRedditPostService(new RedditPostService())
-        await scheduleService.processScheduleTick([trackedShow])
-      }
-    } catch (err) {
-      console.error(
-        '[shows] Immediate episode discovery failed (scheduler will retry):',
-        err,
-      )
-    }
-
-    const rsp: TrackShowRsp = {success: true, id, episodesFound}
-    writeJson(200, rsp, rspMsg)
+    })()
   } catch (err) {
     const msg = `Track failed: ${err instanceof Error ? err.message : String(err)}`
     console.error(msg)
@@ -631,11 +754,12 @@ export async function handleListTracked(
       data.push({
         id: t.id,
         showId: t.show.id,
-        title: t.show.title,
+        title: decodeHtmlEntities(t.show.title),
         year: t.show.year,
         imageUrl: await imageUploader.uploadIfExternal(t.show.imageUrl),
         network: t.show.network,
         isActive: t.isActive,
+        isComplete: t.isComplete ?? false,
       })
     }
 
@@ -661,6 +785,11 @@ export async function handleUntrackShow(
       return
     }
 
+    // Look up the tracked show before deleting it so we can clean up
+    // episodes, posts, and the show record itself.
+    const raw = await storage.get(`tracked:${body.id}`)
+    const tracked = raw ? (JSON.parse(raw) as TrackedShow) : null
+
     // Cancel all pending/scheduled posts for this show so they don't
     // persist as orphans and inflate the "Upcoming" dashboard count.
     // This must happen BEFORE deleting the tracked show record, since
@@ -670,6 +799,21 @@ export async function handleUntrackShow(
     console.log(
       `[shows] Untracked ${body.id}: cancelled ${cancelled} pending/scheduled posts`,
     )
+
+    // Audit log
+    void logAudit(body.subreddit || 'unknown', {
+      action: 'untrack_show',
+      detail: `Untracked "${tracked?.show?.title ?? body.id}" (cancelled ${cancelled} posts)`,
+      targetIds: [body.id],
+    })
+
+    // Clean up episodes so they don't persist as orphans and cause
+    // confusion when the show is re-tracked later.
+    if (tracked?.show?.id) {
+      await new EpisodeRepository(storage)
+        .deleteByShowId(tracked.show.id)
+        .catch(() => {})
+    }
 
     await storage.del(`tracked:${body.id}`)
     await storage.hdel('tracked:all', [body.id])
@@ -755,6 +899,11 @@ export async function handleDeleteShow(
       `[shows] Deleted ${body.id}: cancelled ${cancelled} pending/scheduled, ` +
         `deleted ${deleted} Reddit posts, ${failed} failed`,
     )
+    void logAudit(body.subreddit || 'unknown', {
+      action: 'delete_show',
+      detail: `Deleted "${tracked.show.title}" (deleted ${deleted} Reddit posts, cancelled ${cancelled} pending)`,
+      targetIds: [body.id],
+    })
     writeJson(200, {success: true, cancelled, deleted, failed}, rspMsg)
   } catch (err) {
     const msg = `Delete show failed: ${err instanceof Error ? err.message : String(err)}`
@@ -791,7 +940,7 @@ export async function handleGetShowSettings(
         data: {
           show: {
             id: t.show.id,
-            title: t.show.title,
+            title: decodeHtmlEntities(t.show.title),
             year: t.show.year,
             imageUrl: t.show.imageUrl,
             network: t.show.network,
@@ -805,7 +954,9 @@ export async function handleGetShowSettings(
           flairText: t.flairText ?? null,
           backfillAiredEpisodes: t.backfillAiredEpisodes ?? false,
           spoilerSynopsis: t.spoilerSynopsis ?? false,
+          isComplete: t.isComplete ?? false,
           hubPostId: t.hubPostId ?? null,
+          bodyTemplateOverride: t.bodyTemplateOverride ?? '',
         },
       },
       rspMsg,
@@ -826,12 +977,14 @@ export async function handleUpdateShowSettings(
     const body = await readJson<{
       trackedId: string
       titleTemplate?: string
+      bodyTemplateOverride?: string
       postLeadTimeMinutes?: number
       flairTemplateId?: string
       flairText?: string
       backfillAiredEpisodes?: boolean
       spoilerSynopsis?: boolean
       titleSeason?: number | null
+      isComplete?: boolean
     }>(reqMsg)
     if (!body.trackedId) {
       writeJson(400, {error: 'Missing trackedId', status: 400}, rspMsg)
@@ -844,6 +997,9 @@ export async function handleUpdateShowSettings(
     }
     const t = JSON.parse(raw) as TrackedShow
     if (body.titleTemplate !== undefined) t.titleTemplate = body.titleTemplate
+    // null/empty string clears the body template override (revert to global default).
+    if (body.bodyTemplateOverride !== undefined)
+      t.bodyTemplateOverride = body.bodyTemplateOverride || undefined
     if (body.postLeadTimeMinutes !== undefined)
       t.postLeadTimeMinutes = body.postLeadTimeMinutes
     // null/undefined clears the flair (revert to subreddit default).
@@ -857,14 +1013,80 @@ export async function handleUpdateShowSettings(
     // null clears the override (revert to the episode's real season).
     if (body.titleSeason !== undefined)
       t.titleSeason = body.titleSeason ?? undefined
+    if (body.isComplete !== undefined) t.isComplete = body.isComplete
     t.updatedAt = new Date()
     await storage.set(`tracked:${body.trackedId}`, JSON.stringify(t))
+
+    // If the post offset changed, move already-scheduled posts to the new time
+    // so the countdown (derived from the current offset) matches the actual
+    // stored post time — otherwise the UI can say "Post is live" before the
+    // thread exists. Pending posts pick up the new offset on transition, so
+    // only 'scheduled' posts need touching. Best-effort.
+    if (body.postLeadTimeMinutes !== undefined) {
+      try {
+        await rescheduleScheduledPostsForOffset(
+          body.trackedId,
+          body.postLeadTimeMinutes,
+        )
+      } catch (err) {
+        console.error(
+          `[shows] Reschedule after offset change failed: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        )
+      }
+    }
+
     writeJson(200, {success: true as const}, rspMsg)
   } catch (err) {
     const msg = `Update show settings failed: ${err instanceof Error ? err.message : String(err)}`
     console.error(msg)
     writeJson(500, {error: msg, status: 500}, rspMsg)
   }
+}
+
+/** Recompute scheduledAt for a show's 'scheduled' posts after its post offset
+ *  changed, keeping the stored post time in sync with the countdown forecast.
+ *  Only touches 'scheduled' posts without a redditPostId (pending posts carry
+ *  the air date and apply the new offset when they transition). */
+async function rescheduleScheduledPostsForOffset(
+  trackedShowId: string,
+  offsetMinutes: number,
+): Promise<number> {
+  const postRepo = new PostRepository(storage)
+  const episodeRepo = new EpisodeRepository(storage)
+  const posts = await postRepo.getByTrackedShowId(trackedShowId)
+  let updated = 0
+  for (const post of posts) {
+    if (post.status !== 'scheduled' || post.redditPostId) continue
+    const episode = await episodeRepo.getById(post.episodeId)
+    if (!episode) continue
+    let airMs: number | null = null
+    if (episode.airDateTimeUtc) {
+      airMs = Date.parse(episode.airDateTimeUtc)
+    } else if (episode.airDate) {
+      const ms = Date.parse(
+        episode.airTime
+          ? `${episode.airDate}T${episode.airTime}`
+          : episode.airDate,
+      )
+      if (Number.isFinite(ms)) airMs = ms
+    }
+    if (airMs === null) continue
+    const newScheduledAt = new Date(
+      airMs - offsetMinutes * 60_000,
+    ).toISOString()
+    if (post.scheduledAt === newScheduledAt) continue
+    post.scheduledAt = newScheduledAt
+    post.updatedAt = new Date()
+    await postRepo.save(post)
+    updated++
+    console.log(
+      `[shows] RESCHEDULED (offset change): id="${post.id}" ` +
+        `postAt="${newScheduledAt}" offsetMin=${offsetMinutes}`,
+    )
+  }
+  return updated
 }
 
 /** GET /api/v1/shows/hub-content?trackedId=... — fetch the live Discussion Hub
@@ -1019,23 +1241,75 @@ export async function handleDeleteHubPost(
   }
 }
 
-async function readJson<T>(reqMsg: IncomingMessage): Promise<T> {
-  const chunks: Uint8Array[] = []
-  for await (const chunk of reqMsg) {
-    chunks.push(chunk as Uint8Array)
+/** POST /api/v1/shows/set-complete — mark a tracked show as complete or active. */
+export async function handleSetComplete(
+  reqMsg: IncomingMessage,
+  rspMsg: ServerResponse,
+): Promise<void> {
+  try {
+    const body = await readJson<{trackedId: string; isComplete: boolean}>(
+      reqMsg,
+    )
+    if (!body.trackedId) {
+      writeJson(400, {error: 'Missing trackedId', status: 400}, rspMsg)
+      return
+    }
+    const raw = await storage.get(`tracked:${body.trackedId}`)
+    if (!raw) {
+      writeJson(404, {error: 'Tracked show not found', status: 404}, rspMsg)
+      return
+    }
+    const t = JSON.parse(raw) as TrackedShow
+    t.isComplete = body.isComplete
+    t.updatedAt = new Date()
+    await storage.set(`tracked:${body.trackedId}`, JSON.stringify(t))
+    console.log(
+      `[shows] Show "${t.show.title}" marked as ${body.isComplete ? 'complete' : 'active'}`,
+    )
+    writeJson(200, {success: true as const}, rspMsg)
+  } catch (err) {
+    const msg = `Set complete failed: ${err instanceof Error ? err.message : String(err)}`
+    console.error(msg)
+    writeJson(500, {error: msg, status: 500}, rspMsg)
   }
-  return JSON.parse(`${Buffer.concat(chunks)}`)
 }
 
-function writeJson<T extends PartialJsonValue>(
-  status: number,
-  json: Readonly<T>,
-  rsp: ServerResponse,
-): void {
-  const body = JSON.stringify(json)
-  rsp.writeHead(status, {
-    'Content-Length': Buffer.byteLength(body),
-    'Content-Type': 'application/json',
-  })
-  rsp.end(body)
+// ─── Data Export / Import ─────────────────────────────────────────────
+
+import {exportData, importData, type ExportData} from '../../utils/dataExportImport.ts'
+
+/** GET /api/v1/shows/export — export all tracked shows + settings as JSON. */
+export async function handleExportData(
+  _reqMsg: IncomingMessage,
+  rspMsg: ServerResponse,
+): Promise<void> {
+  try {
+    const sub = await getCurrentSubredditName()
+    const data = await exportData(storage, sub)
+    writeJson(200, {success: true, data}, rspMsg)
+  } catch (err) {
+    const msg = `Export failed: ${err instanceof Error ? err.message : String(err)}`
+    console.error(msg)
+    writeJson(500, {error: msg, status: 500}, rspMsg)
+  }
+}
+
+/** POST /api/v1/shows/import — import data from a previous export. */
+export async function handleImportData(
+  reqMsg: IncomingMessage,
+  rspMsg: ServerResponse,
+): Promise<void> {
+  try {
+    const body = await readJson<{data: ExportData; targetSubreddit?: string}>(reqMsg)
+    if (!body.data) {
+      writeJson(400, {error: 'Missing import data', status: 400}, rspMsg)
+      return
+    }
+    const result = await importData(storage, body.data, body.targetSubreddit)
+    writeJson(200, {success: true, ...result}, rspMsg)
+  } catch (err) {
+    const msg = `Import failed: ${err instanceof Error ? err.message : String(err)}`
+    console.error(msg)
+    writeJson(500, {error: msg, status: 500}, rspMsg)
+  }
 }
