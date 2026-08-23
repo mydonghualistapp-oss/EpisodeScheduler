@@ -146,10 +146,25 @@ export class SchedulerJob {
   /** Start the periodic scheduling loop. */
   async start(): Promise<void> {
     // ── Schedule tick (every 15 min) ────────────────────────
+    // Also runs lightweight dedup (episode posts + mod-removed cleanup)
+    // every tick so duplicates are caught within minutes, not hours.
     const tickIntervalMs = 15 * 60 * 1000
     this.tickInterval = setInterval(async () => {
       try {
         await this.runScheduleTick()
+        // Lightweight dedup on every tick — catches duplicates fast.
+        // Only runs the cheap checks (DB-level grouping + Reddit post
+        // existence), not the heavy archive/orphan/cleanup tasks.
+        try {
+          const dedupResult = await this.cleanupWorker.runDedup()
+          if (dedupResult.dedupedPosts > 0 || dedupResult.removedPosts > 0) {
+            console.log(
+              `[Scheduler] Dedup: ${dedupResult.dedupedPosts} duplicate posts cleaned, ${dedupResult.removedPosts} mod-removed posts cleaned`,
+            )
+          }
+        } catch (err) {
+          console.error('[Scheduler] Dedup failed:', err)
+        }
       } catch (err) {
         console.error('[Scheduler] Tick failed:', err)
       }
@@ -162,12 +177,14 @@ export class SchedulerJob {
     }, syncIntervalMs)
 
     // ── Cleanup tick (every 2 hours) ──────────────────────
+    // Heavy maintenance: archive old posts, remove orphans, expire stale
+    // scheduled posts, verify hub references. Runs less frequently.
     const cleanupIntervalMs = 2 * 60 * 60 * 1000
     this.cleanupInterval = setInterval(async () => {
       try {
         const result = await this.cleanupWorker.runAll()
         console.log(
-          `[Scheduler] Cleanup: ${result.archived} archived, ${result.cleaned} cleaned, ${result.orphanedPosts} orphaned posts cancelled, ${result.orphanedEpisodes} orphaned episodes removed, ${result.expired} stale posts expired`,
+          `[Scheduler] Cleanup: ${result.archived} archived, ${result.cleaned} cleaned, ${result.orphanedPosts} orphaned posts cancelled, ${result.orphanedEpisodes} orphaned episodes removed, ${result.expired} stale posts expired, ${result.dedupedPosts} duplicate posts cancelled, ${result.hubsCleared} stale hubs cleared, ${result.removedPosts} mod-removed posts cleaned`,
         )
       } catch (err) {
         console.error('[Scheduler] Cleanup failed:', err)

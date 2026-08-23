@@ -155,6 +155,213 @@ export class CleanupWorker {
     return expired
   }
 
+  /**
+   * Deduplicate episode posts: for each tracked show, find posts sharing
+   * the same episodeId that are in a non-cancelled status. Keep only the
+   * most recently created record; cancel older duplicates AND delete their
+   * Reddit threads so users aren't confused by 5 identical discussion
+   * threads for the same episode.
+   *
+   * This catches any duplicates that slipped past the per-show lock and
+   * throttle guards (e.g. a race between the track handler background
+   * block and the scheduler cron tick).
+   */
+  /** Max Reddit API deletes per tick to avoid rate limiting. */
+  private static DEDUP_RATE_LIMIT = 20
+
+  async deduplicateEpisodePosts(): Promise<number> {
+    const {reddit} = await import('@devvit/web/server')
+    const allStatuses: ScheduledPostStatus[] = [
+      'pending', 'scheduled', 'posting', 'posted', 'retrying', 'failed',
+    ]
+    let removed = 0
+
+    // Collect all duplicate groups across all statuses first, then process
+    // them in a single pass (most recently created dupes first).
+    const allDuplicates: {dup: ScheduledPost; keeper: ScheduledPost}[] = []
+    for (const status of allStatuses) {
+      const posts = await this.postRepo.getByStatus(status)
+      const byEpisode = new Map<string, ScheduledPost[]>()
+      for (const post of posts) {
+        const key = `${post.trackedShowId}::${post.episodeId}`
+        const group = byEpisode.get(key)
+        if (group) {
+          group.push(post)
+        } else {
+          byEpisode.set(key, [post])
+        }
+      }
+      for (const [, group] of byEpisode) {
+        if (group.length <= 1) continue
+        group.sort(
+          (a, b) =>
+            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+        )
+        const [keeper, ...dups] = group
+        for (const dup of dups) {
+          allDuplicates.push({dup, keeper})
+        }
+      }
+    }
+
+    if (allDuplicates.length === 0) return 0
+
+    console.log(
+      `[CleanupWorker] Dedup: found ${allDuplicates.length} duplicate posts across all shows`,
+    )
+
+    // Process up to RATE_LIMIT per tick to avoid Reddit API rate limiting.
+    // Remaining duplicates will be caught on the next tick (15 min).
+    const batch = allDuplicates.slice(0, CleanupWorker.DEDUP_RATE_LIMIT)
+    for (const {dup, keeper} of batch) {
+      if (dup.redditPostId) {
+        try {
+          const post = await reddit.getPostById(
+            dup.redditPostId as `t3_${string}`,
+          )
+          if (post) {
+            await post.delete()
+            console.log(
+              `[CleanupWorker] Dedup: deleted Reddit thread ${dup.redditPostId} ` +
+                `for episode ${dup.episodeId} (kept ${keeper.redditPostId ?? keeper.id})`,
+            )
+          }
+        } catch (err) {
+          console.warn(
+            `[CleanupWorker] Dedup: failed to delete Reddit ${dup.redditPostId}: ` +
+              (err instanceof Error ? err.message : String(err)),
+          )
+        }
+      }
+      await this.postRepo.updateStatus(dup.id, 'cancelled')
+      removed++
+      console.log(
+        `[CleanupWorker] Dedup: cancelled duplicate post "${dup.id}" ` +
+          `(episodeId=${dup.episodeId}, status=${dup.status}) ` +
+          `— kept "${keeper.id}" (created ${keeper.createdAt})`,
+      )
+    }
+
+    if (allDuplicates.length > CleanupWorker.DEDUP_RATE_LIMIT) {
+      console.log(
+        `[CleanupWorker] Dedup: ${allDuplicates.length - removed} duplicates remaining — will continue on next tick`,
+      )
+    }
+
+    return removed
+  }
+
+  /**
+   * Verify that each tracked show's hubPostId still exists on Reddit.
+   * If the hub was deleted externally or the record is stale, clear it
+   * so the scheduler recreates it on the next tick.
+   *
+   * For detecting ACTUAL duplicate Reddit hub posts (same title, same
+   * subreddit), the syncHubPost lock and post-creation dedup in
+   * ScheduleService handle that at creation time. This method is a
+   * safety net that ensures the tracked record points to a valid post.
+   */
+  async verifyHubPostIds(): Promise<number> {
+    const {reddit} = await import('@devvit/web/server')
+    const trackedIds = await this.storage.hkeys('tracked:all')
+    let cleared = 0
+
+    for (const trackedId of trackedIds) {
+      const raw = await this.storage.get(`tracked:${trackedId}`)
+      if (!raw) continue
+      const tracked = JSON.parse(raw) as {
+        hubPostId?: string
+        show: {title: string; id: string}
+        subreddit: string
+      }
+      if (!tracked.hubPostId) continue
+
+      try {
+        const post = await reddit.getPostById(
+          tracked.hubPostId as `t3_${string}`,
+        )
+        if (!post) {
+          // Post no longer exists — clear the reference so hub is recreated
+          tracked.hubPostId = undefined
+          tracked.hubBodyHash = undefined
+          await this.storage.set(`tracked:${trackedId}`, JSON.stringify(tracked))
+          cleared++
+          console.log(
+            `[CleanupWorker] Hub stale: cleared hubPostId for "${tracked.show.title}" ` +
+              `(${tracked.hubPostId} no longer exists on Reddit)`,
+          )
+        }
+      } catch {
+        // Post fetch failed (deleted, auth issue) — clear the reference
+        tracked.hubPostId = undefined
+        tracked.hubBodyHash = undefined
+        await this.storage.set(`tracked:${trackedId}`, JSON.stringify(tracked))
+        cleared++
+        console.log(
+          `[CleanupWorker] Hub stale: cleared hubPostId for "${tracked.show.title}" ` +
+            `(fetch failed for ${tracked.hubPostId})`,
+        )
+      }
+    }
+    return cleared
+  }
+
+  /**
+   * Clean up DB records for Reddit posts that were removed by moderators.
+   * When a mod removes a duplicate thread from the subreddit, the DB record
+   * still thinks it's 'posted'. This method checks each 'posted' record's
+   * redditPostId — if the Reddit post no longer exists, cancel the DB record
+   * so the dashboard and hub don't show stale links to dead threads.
+   *
+   * Also cleans up 'scheduled' posts whose Reddit post was removed before
+   * it was even posted (e.g. a mod cleaned up the queue manually).
+   */
+  async cleanRemovedRedditPosts(): Promise<number> {
+    const {reddit} = await import('@devvit/web/server')
+    let cleaned = 0
+
+    // Check 'posted' records — these have a redditPostId to verify
+    const posted = await this.postRepo.getByStatus('posted')
+    for (const post of posted) {
+      if (!post.redditPostId) continue
+      try {
+        const redditPost = await reddit.getPostById(
+          post.redditPostId as `t3_${string}`,
+        )
+        if (!redditPost) {
+          // Post was deleted/removed on Reddit — cancel the DB record
+          await this.postRepo.updateStatus(post.id, 'cancelled')
+          cleaned++
+          console.log(
+            `[CleanupWorker] Removed post: cancelled "${post.id}" ` +
+              `(redditPostId=${post.redditPostId} no longer exists on Reddit)`,
+          )
+        }
+      } catch {
+        // Post fetch failed (deleted, auth issue) — treat as removed
+        await this.postRepo.updateStatus(post.id, 'cancelled')
+        cleaned++
+        console.log(
+          `[CleanupWorker] Removed post: cancelled "${post.id}" ` +
+            `(redditPostId=${post.redditPostId} fetch failed)`,
+        )
+      }
+    }
+
+    return cleaned
+  }
+
+  /**
+   * Run only the lightweight dedup tasks — designed to run every 15 minutes
+   * on the schedule tick. Catches duplicate episode posts and mod-removed
+   * posts quickly without the overhead of archiving/orphan cleanup.
+   */
+  async runDedup(): Promise<{dedupedPosts: number; removedPosts: number}> {
+    const dedupedPosts = await this.deduplicateEpisodePosts()
+    const removedPosts = await this.cleanRemovedRedditPosts()
+    return {dedupedPosts, removedPosts}
+  }
+
   /** Run all cleanup tasks. Returns summary of actions taken. */
   async runAll(): Promise<{
     archived: number
@@ -162,12 +369,18 @@ export class CleanupWorker {
     orphanedPosts: number
     orphanedEpisodes: number
     expired: number
+    dedupedPosts: number
+    hubsCleared: number
+    removedPosts: number
   }> {
     const archived = await this.archiveOldPosts()
     const cleaned = await this.cleanFailedPosts()
     const orphanedPosts = await this.removeOrphanedPosts()
     const orphanedEpisodes = await this.removeOrphanedEpisodes()
     const expired = await this.expireScheduledPosts()
-    return {archived, cleaned, orphanedPosts, orphanedEpisodes, expired}
+    const dedupedPosts = await this.deduplicateEpisodePosts()
+    const hubsCleared = await this.verifyHubPostIds()
+    const removedPosts = await this.cleanRemovedRedditPosts()
+    return {archived, cleaned, orphanedPosts, orphanedEpisodes, expired, dedupedPosts, hubsCleared, removedPosts}
   }
 }

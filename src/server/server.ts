@@ -57,6 +57,7 @@ import {
 } from './repositories/PostRepository.ts'
 import {RedditPostService} from './services/reddit/RedditPostService.ts'
 import {StorageService} from './services/storage/StorageService.ts'
+import {LogService, patchConsole} from './services/LogService.ts'
 import {devTelemetry} from './services/telemetry/DevTelemetry.ts'
 import {generateRequestId, writeJson as writeJsonUtil} from './utils/httpUtils.ts'
 import {rateLimitMiddleware} from './utils/rateLimit.ts'
@@ -72,6 +73,9 @@ const scheduler = new SchedulerJob(storage)
 async function startSchedulerOnce(): Promise<void> {
   if (schedulerStarted) return
   schedulerStarted = true
+
+  // Patch console to persist important log lines to Redis.
+  patchConsole(storage)
 
   // Route scheduler events (post failures, schedule changes, provider
   // outages) to moderator notifications via modmail. Idempotent.
@@ -350,6 +354,18 @@ async function route(
   // deliberately limited to publicly-known schedule info.
   if (pathOnly === '/api/public/countdowns') {
     await handleCountdowns(rspMsg)
+    return
+  }
+
+  // GET /api/v1/logs — persistent log viewer (mod-only)
+  if (pathOnly === '/api/v1/logs') {
+    await handleGetLogs(reqMsg, rspMsg)
+    return
+  }
+
+  // POST /api/v1/logs/clear — clear all logs (mod-only)
+  if (reqMsg.method === 'POST' && pathOnly === '/api/v1/logs/clear') {
+    await handleClearLogs(rspMsg)
     return
   }
 
@@ -663,6 +679,63 @@ async function handleCountdowns(rspMsg: ServerResponse): Promise<void> {
   } catch (err) {
     console.error('[countdowns] Error:', err)
     writeJson(500, {error: 'Failed to get countdowns', status: 500}, rspMsg)
+  }
+}
+
+/** GET /api/v1/logs — persistent log viewer.
+ *  Query params: level=info|warn|error|debug, component=string, limit=number, since=ISO
+ */
+async function handleGetLogs(
+  reqMsg: IncomingMessage,
+  rspMsg: ServerResponse,
+): Promise<void> {
+  try {
+    const auth = await requireModerator(rspMsg)
+    if (!auth.ok) return
+
+    const url = new URL(
+      reqMsg.url ?? '',
+      `http://${reqMsg.headers.host ?? 'localhost'}`,
+    )
+    const level = url.searchParams.get('level') as
+      | 'info'
+      | 'warn'
+      | 'error'
+      | 'debug'
+      | null
+    const component = url.searchParams.get('component')
+    const limit = Number(url.searchParams.get('limit')) || 200
+    const since = url.searchParams.get('since')
+
+    const logService = new LogService(storage)
+    const entries = await logService.getRecent({
+      level: level ?? undefined,
+      component: component ?? undefined,
+      limit: Math.min(limit, 500),
+      since: since ?? undefined,
+    })
+
+    writeJson(200, {success: true, data: entries}, rspMsg)
+  } catch (err) {
+    const msg = `Log fetch failed: ${err instanceof Error ? err.message : String(err)}`
+    console.error(msg)
+    writeJson(500, {error: msg, status: 500}, rspMsg)
+  }
+}
+
+/** POST /api/v1/logs/clear — clear all log entries. */
+async function handleClearLogs(rspMsg: ServerResponse): Promise<void> {
+  try {
+    const auth = await requireModerator(rspMsg)
+    if (!auth.ok) return
+
+    const logService = new LogService(storage)
+    await logService.clear()
+    writeJson(200, {success: true}, rspMsg)
+  } catch (err) {
+    const msg = `Log clear failed: ${err instanceof Error ? err.message : String(err)}`
+    console.error(msg)
+    writeJson(500, {error: msg, status: 500}, rspMsg)
   }
 }
 

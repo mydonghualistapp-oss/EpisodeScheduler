@@ -213,7 +213,7 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
       return []
     }
     if (!response.ok) {
-      console.error(`AnimeSchedule search failed: ${response.status}`)
+      console.debug(`AnimeSchedule search: endpoint returned ${response.status} (non-fatal, falling back to timetable)`)
       return []
     }
 

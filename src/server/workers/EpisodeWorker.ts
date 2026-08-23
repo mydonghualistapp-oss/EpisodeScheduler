@@ -390,6 +390,28 @@ export class EpisodeWorker {
             updatedAt: new Date(),
           }
           await this.postRepo.save(post)
+
+          // Inline dedup: re-check if a concurrent caller already created
+          // a post for this episode. If so, cancel ours immediately — no
+          // waiting for the 15-min cleanup cycle.
+          const postCheck = await this.postRepo.getByTrackedShowId(trackedShow.id)
+          const dupes = postCheck.filter(
+            p =>
+              p.episodeId === saved.id &&
+              p.id !== post.id &&
+              p.status !== 'cancelled' &&
+              p.status !== 'archived',
+          )
+          if (dupes.length > 0) {
+            // Another post already exists for this episode — cancel ours
+            await this.postRepo.updateStatus(post.id, 'cancelled')
+            console.log(
+              `[EpisodeWorker] Dedup: cancelled inline duplicate post "${post.id}" ` +
+                `(episodeId=${saved.id}) — existing post "${dupes[0].id}" kept`,
+            )
+            continue
+          }
+
           created.push(post)
         }
 

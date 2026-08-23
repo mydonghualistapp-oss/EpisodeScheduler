@@ -5,7 +5,7 @@
 ![Build](https://img.shields.io/badge/build-esbuild-FFCF00?style=flat&logo=esbuild&logoColor=black)
 ![Runtime](https://img.shields.io/badge/runtime-Node.js-339933?style=flat&logo=node.js&logoColor=white)
 ![Storage](https://img.shields.io/badge/storage-Devvit%20KV-35c9e0?style=flat)
-![License](https://img.shields.io/badge/license-MIT-green?style=flat)
+
 
 
 A **Devvit** app for Reddit that automatically schedules and posts episode discussion threads for TV shows, anime, donghua, and any serialized content. It pulls episode data from multiple sources, creates a **Discussion Hub** for every tracked show, and posts formatted discussion threads to your subreddit at the right time.
@@ -103,6 +103,30 @@ The **Countdowns** page shows the next episode for every tracked show, counting 
 
 The **Templates** page lets you customize the post title template (`{title} | S{season}E{episode}{episodeTitle} | Episode Discussion`) and previews both the episode post body and the Discussion Hub body with live Markdown rendering.
 
+**Available template variables:**
+
+| Variable | Example |
+|----------|---------|
+| `{title}` | Swallowed Star 4th Season |
+| `{season}` | 4 |
+| `{episode}` | 153 |
+| `{episodeTitle}` | Episode 153 |
+| `{year}` | 2023 |
+| `{network}` | Tencent Video |
+| `{airdate}` | Monday, Aug 24, 2026 |
+| `{airtime}` | 6:00 PM |
+| `{heading}` | Episode 153 Discussion |
+| `{studios}` | — |
+| `{producers}` | — |
+| `{writers}` | — |
+| `{directors}` | — |
+| `{runtime}` | — |
+| `{watchLinks}` | — |
+| `{synopsis}` | — |
+| `{hubLink}` | — |
+| `{previousLink}` | — |
+| `{discussionPrompt}` | — |
+
 ### Settings
 
 The **Settings** page lets you configure global defaults:
@@ -120,12 +144,38 @@ Per-show settings (lead time, flair, season override) are configured when you tr
 
 ![Settings](https://raw.githubusercontent.com/mydonghualistapp-oss/EpisodeScheduler/main/screenshots/EpisodeSchedulerSettings.PNG)
 
+### Logs
+
+The **Logs** page provides a persistent log viewer backed by Redis. Unlike console logs that disappear on restart, these logs survive server restarts and are queryable from the UI.
+
+**Features:**
+- Filter by level (Info, Warning, Error, Debug)
+- Filter by component (Scheduler, EpisodeWorker, SyncWorker, etc.)
+- Auto-refresh every 10 seconds
+- Clear logs button
+
+**Use case:** If something breaks, open Logs → filter by **Error** → copy the entries → send them to the developer for debugging.
+
+![Logs](https://raw.githubusercontent.com/mydonghualistapp-oss/EpisodeScheduler/main/screenshots/EpisodeSchedulerLogs.PNG)
+
 ## Data Sources
 
-- [TVMaze](https://www.tvmaze.com/) — Western TV shows, writers/directors/runtime
-- [AnimeSchedule](https://animeschedule.net/) — Anime, donghua, and airing schedule data
-- [SIMKL](https://simkl.com/) — Anime, donghua, synopses, studios, producers
-- [AniList](https://anilist.co/) — Anime, donghua, external & streaming links
+| Provider | Content | Cross-linking |
+|----------|---------|---------------|
+| [TVMaze](https://www.tvmaze.com/) | Western TV shows, writers/directors/runtime | — |
+| [AnimeSchedule](https://animeschedule.net/) | Anime, donghua, airing schedule, weekly time slots | MAL/AniList IDs from `websites` |
+| [SIMKL](https://simkl.com/) | Anime, donghua, synopses, studios, producers, full episode catalogs | — |
+| [AniList](https://anilist.co/) | Anime, donghua, external & streaming links | AniList IDs for link enrichment |
+
+### Cross-Provider Linking
+
+When tracking an anime/donghua show, the app automatically links across providers to get the best data:
+
+1. **SIMKL** provides the full episode catalog (150+ episodes for long-running donghua)
+2. **AnimeSchedule** provides the weekly air time slot (e.g. "Mondays at 6:00 PM Asia/Shanghai")
+3. **AniList** provides external links (streaming, social media)
+
+The app extracts MAL/AniList IDs from AnimeSchedule's detail endpoint and caches them, enabling exact timetable matching instead of fuzzy title search.
 
 ## Support & Bug Reports
 

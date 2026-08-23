@@ -240,13 +240,33 @@ export class EpisodeRepository {
 
   /**
    * Get upcoming (not yet aired) episodes for a show, ordered by air date.
+   * 
+   * An episode is considered "upcoming" when:
+   *   1. isAired is false, AND
+   *   2. its enriched airDateTimeUtc (if available) hasn't passed yet,
+   *      OR its raw airDate hasn't passed yet.
+   *
+   * Without check 2, episodes whose SIMKL isAired is still false but whose
+   * AnimeSchedule-enriched air time has already passed would pollute the
+   * "next episode" slot, making the countdown stuck at 00:00:00.
    */
   async getUpcomingByShowId(showId: string): Promise<Episode[]> {
     const all = await this.getByShowId(showId)
-    const now = new Date()
-    return all.filter(
-      e => !e.isAired || (e.airDate && new Date(e.airDate) > now),
-    )
+    const now = Date.now()
+    return all.filter(e => {
+      // Already marked as aired by the provider — never upcoming.
+      if (e.isAired) return false
+      // Enriched UTC instant available — use it as the authoritative check.
+      if (e.airDateTimeUtc) {
+        return new Date(e.airDateTimeUtc).getTime() > now
+      }
+      // No enriched time — fall back to the raw airDate.
+      if (e.airDate) {
+        return new Date(e.airDate).getTime() > now
+      }
+      // No date info at all — include it (best-effort).
+      return true
+    })
   }
 
   /**

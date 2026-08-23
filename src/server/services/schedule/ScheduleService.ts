@@ -70,6 +70,11 @@ export class ScheduleService {
   private discussionFormatter = new DiscussionFormatter()
   private redditPostService: RedditPostService | null = null
 
+  // Per-show lock for hub creation/editing — prevents two concurrent
+  // processScheduleTick calls (track handler background + scheduler cron)
+  // from both creating a Reddit hub for the same tracked show.
+  private static hubLocks = new Map<string, Promise<void>>()
+
   constructor(storage: StorageService, settingsService?: SettingsService) {
     this.storage = storage
     this.postRepo = new PostRepository(storage)
@@ -897,6 +902,23 @@ export class ScheduleService {
    * against redundant edits on ticks with no changes.
    */
   private async syncHubPost(trackedShow: TrackedShow): Promise<void> {
+    // Per-show lock: prevents two concurrent processScheduleTick calls
+    // (track handler background + scheduler cron) from racing on hub creation.
+    const existingLock = ScheduleService.hubLocks.get(trackedShow.id)
+    if (existingLock) {
+      console.log(
+        `[Schedule] Hub sync already in progress for "${trackedShow.show.title}" — waiting for lock`,
+      )
+      await existingLock
+      return
+    }
+    const promise = this._syncHubPostInner(trackedShow)
+    ScheduleService.hubLocks.set(trackedShow.id, promise)
+    promise.finally(() => ScheduleService.hubLocks.delete(trackedShow.id))
+    return promise
+  }
+
+  private async _syncHubPostInner(trackedShow: TrackedShow): Promise<void> {
     if (!this.redditPostService) return
 
     // Re-read the tracked show from storage before creating: post creation and

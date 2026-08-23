@@ -15,6 +15,7 @@ import {
   CountdownPage,
   DashboardPage,
   GeneralSettingsPage,
+  LogsPage,
   PostSettingsPage,
   SearchPage,
   TemplatesPage,
@@ -426,6 +427,18 @@ function init(): void {
   new CountdownPage(countdownEl)
   new TemplatesPage(templatesEl)
   new GeneralSettingsPage(settingsEl)
+
+  // Logs page — mounted lazily on first visit to avoid unnecessary API calls
+  const logsEl = document.getElementById('page-logs')!
+  let logsPage: LogsPage | null = null
+  document.querySelectorAll('.sidebar-item').forEach(item => {
+    item.addEventListener('click', () => {
+      const page = (item as HTMLElement).dataset.page!
+      if (page === 'logs' && !logsPage) {
+        logsPage = new LogsPage(logsEl)
+      }
+    })
+  })
 
   // Sidebar navigation
   document.querySelectorAll('.sidebar-item').forEach(item => {
