@@ -32,6 +32,7 @@ import {AnimeScheduleProvider} from '../../providers/animeschedule/AnimeSchedule
 import {providerRegistry} from '../../providers/ProviderRegistry.ts'
 import {SIMKLProvider} from '../../providers/simkl/SIMKLProvider.ts'
 import {TVMazeProvider} from '../../providers/tvmaze/TVMazeProvider.ts'
+import {TVDBProvider} from '../../providers/tvdb/TVDBProvider.ts'
 import {EpisodeRepository} from '../../repositories/EpisodeRepository.ts'
 import {
   indexLatestPosts,
@@ -161,6 +162,31 @@ export async function ensureProvidersInitialized(): Promise<void> {
       console.error('[shows] Failed to register AniListProvider:', err)
     }
   }
+
+  // ── TVDB (requires API key) ───────────────────────────────
+  if (!providerRegistry.getProvider('TVDB')) {
+    let tvdbApiKey: string | undefined
+    try {
+      tvdbApiKey = (await settings.get('tvdbApiKey')) as
+        | string
+        | undefined
+    } catch {}
+    if (!tvdbApiKey) {
+      tvdbApiKey = process.env.TVDB_API_KEY ?? process.env.THE_TVDB_API_KEY
+    }
+    if (tvdbApiKey) {
+      try {
+        providerRegistry.register(new TVDBProvider(tvdbApiKey))
+        console.log('[shows] TVDBProvider registered')
+      } catch (err) {
+        console.error('[shows] Failed to register TVDBProvider:', err)
+      }
+    } else {
+      console.warn(
+        '[shows] TVDB_API_KEY not available — TVDB provider not registered.',
+      )
+    }
+  }
 }
 
 const searchService = new SearchService(providerRegistry)
@@ -254,6 +280,7 @@ export async function handleGetUpcomingEpisode(
               const slotChanged = await refreshWeeklyAirSlotIfNeeded(
                 {show: storedShow, id: showId, subreddit: '', season: 1, isActive: true} as TrackedShow,
                 6 * 3600_000, // 6h default interval
+                storage,
               )
               if (slotChanged) {
                 await new ShowRepository(storage).save(storedShow)
@@ -267,6 +294,10 @@ export async function handleGetUpcomingEpisode(
                 `[UpcomingEp] On-demand slot fetch failed: ${err instanceof Error ? err.message : String(err)}`,
               )
             }
+          } else if (!storedShow) {
+            // No stored show yet (first-time tracking). For Western TV shows,
+            // TVMaze/TVDB often lack real air times — try SIMKL.
+            // (Also handled below as fallback when AnimeSchedule can't help.)
           } else {
             console.log(
               `[UpcomingEp] Episode already has airTime=${target.airTime} — skipping slot application`,
@@ -275,7 +306,9 @@ export async function handleGetUpcomingEpisode(
 
           // Determine source: AnimeSchedule if weeklyAirSlot was applied,
           // otherwise the primary provider.
-          if (
+          if (airTimeSource) {
+            // already set by enrichment above
+          } else if (
             storedShow?.weeklyAirSlot &&
             target.airTimeVersion === AIR_TIME_ENRICHMENT_VERSION
           ) {
@@ -293,6 +326,67 @@ export async function handleGetUpcomingEpisode(
               const freshShow = await provider.getShow(externalId)
               showTimezone = freshShow?.timezone ?? undefined
             } catch { /* non-fatal */ }
+          }
+
+          // SIMKL fallback: when AnimeSchedule can't help (Western TV shows
+          // on TVMaze/TVDB) and we still have no real air time, try SIMKL.
+          if (!target.airTime || airTimeSource === 'tvmaze' || airTimeSource === 'tvdb') {
+            const src = (sourceMatch?.[1] ?? '').toLowerCase()
+            if ((src === 'tvmaze' || src === 'tvdb') && !target.airTime) {
+              try {
+                let showTitle = storedShow?.title ?? ''
+                if (!showTitle) {
+                  try {
+                    const freshShow = await provider.getShow(externalId)
+                    showTitle = freshShow?.title ?? ''
+                  } catch { /* use empty */ }
+                }
+
+                // The registry types providers through IEpisodeProvider, which
+                // doesn't expose provider-specific fields — SIMKL carries its id.
+                const simkl = providerRegistry.getProvider('SIMKL') as unknown as {clientId: string} | undefined
+                if (simkl?.clientId && showTitle) {
+                  console.log(`[UpcomingEp] Trying SIMKL enrichment for "${showTitle}"`)
+                  const searchUrl = `https://api.simkl.com/search/tv?client_id=${encodeURIComponent(simkl.clientId)}&q=${encodeURIComponent(showTitle)}`
+                  const searchRsp = await fetch(searchUrl, {signal: AbortSignal.timeout(10_000)})
+                  if (searchRsp.ok) {
+                    const results = await searchRsp.json() as Array<{title: string; year: number; ids: {simkl_id: number}}>
+                    const match = results.find(r => r.title?.toLowerCase() === showTitle.toLowerCase()) ?? results[0]
+                    if (match?.ids?.simkl_id) {
+                      const detailRsp = await fetch(
+                        `https://api.simkl.com/tv/${match.ids.simkl_id}?client_id=${encodeURIComponent(simkl.clientId)}`,
+                        {signal: AbortSignal.timeout(10_000)},
+                      )
+                      if (detailRsp.ok) {
+                        const detail = await detailRsp.json() as {airs?: {day?: string; time?: string; timezone?: string}; network?: string}
+                        if (detail.airs?.time && detail.airs?.timezone) {
+                          const DAYS: Record<string, number> = {sunday:0,monday:1,tuesday:2,wednesday:3,thursday:4,friday:5,saturday:6}
+                          const m = detail.airs.time.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i)
+                          if (m) {
+                            let h = parseInt(m[1]!, 10)
+                            if (m[3]!.toUpperCase() === 'AM' && h === 12) h = 0
+                            else if (m[3]!.toUpperCase() === 'PM' && h !== 12) h += 12
+                            const time24 = `${String(h).padStart(2,'0')}:${m[2]!}`
+                            const tmpShow = {
+                              weeklyAirSlot: {
+                                weekday: DAYS[detail.airs.day?.toLowerCase() ?? ''] ?? 0,
+                                time: time24,
+                                timezone: detail.airs.timezone,
+                                lastValidatedAt: new Date().toISOString(),
+                              },
+                            }
+                            applyWeeklySlotToEpisodes(tmpShow, [target])
+                            showTimezone = detail.airs.timezone
+                            airTimeSource = 'SIMKL'
+                            console.log(`[UpcomingEp] SIMKL enrichment: airTime=${target.airTime} tz=${detail.airs.timezone}`)
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              } catch { /* non-fatal */ }
+            }
           }
         } catch (err) {
           console.error(
@@ -449,6 +543,24 @@ export async function handleGetTrackedEpisodes(
     // Multiple records can exist per episode (legacy duplicate-creation bug) —
     // surface only the most recently created record's status.
     const latestPostByEpisode = indexLatestPosts(posts)
+    // Count posted records per episode to detect duplicates
+    const postedCountByEpisode = new Map<string, number>()
+    for (const p of posts) {
+      if (p.status === 'posted') {
+        postedCountByEpisode.set(
+          p.episodeId,
+          (postedCountByEpisode.get(p.episodeId) ?? 0) + 1,
+        )
+      }
+    }
+    // Log all posts with duplicates for debugging
+    for (const [epId, count] of postedCountByEpisode) {
+      if (count > 1) {
+        const dupes = posts.filter(p => p.episodeId === epId && p.status === 'posted')
+        console.log(`[Shows] DUPLICATE: episodeId=${epId} count=${count} records: ${dupes.map(p => `{id=${p.id} redditPostId=${p.redditPostId} createdAt=${p.createdAt}}`).join(', ')}`)
+      }
+    }
+    console.log(`[Shows] All ${posts.length} posts for trackedShow ${trackedId}: ${posts.map(p => `{id=${p.id} ep=${p.episodeId} status=${p.status} redditPostId=${p.redditPostId}}`).join(', ')}`)
 
     // Filter by tracked season, with fallback to all episodes when the
     // provider numbers seasons differently (e.g. SIMKL lists sequel shows
@@ -474,6 +586,7 @@ export async function handleGetTrackedEpisodes(
           errorMessage: post?.errorMessage,
           trackedShowId: trackedId,
           postId: post?.id,
+          duplicateCount: postedCountByEpisode.get(ep.id) ?? 0,
         }
       })
 
@@ -601,12 +714,13 @@ export async function handleTrackShow(
       },
       subreddit: body.subreddit,
       season: body.season,
-      // Auto-detect the franchise season from the title when the client didn't
-      // explicitly provide one (e.g. "Slay The Gods 2" → 2). null = no override.
+      // Auto-detect the franchise season from the title when the client
+      // didn't explicitly provide one (e.g. "Slay The Gods 2" → 2).
+      // Fallback: use the selected season number from the dialog.
       titleSeason:
-        body.titleSeason === undefined
-          ? detectSeasonFromTitle(body.show.title)
-          : (body.titleSeason ?? undefined),
+        body.titleSeason != null
+          ? body.titleSeason
+          : detectSeasonFromTitle(body.show.title) ?? (body.season > 1 ? body.season : undefined),
       isActive: true,
       postLeadTimeMinutes: body.postLeadTimeMinutes ?? 60,
       titleTemplate: body.titleTemplate,
@@ -760,6 +874,7 @@ export async function handleListTracked(
         network: t.show.network,
         isActive: t.isActive,
         isComplete: t.isComplete ?? false,
+        season: t.season ?? 1,
       })
     }
 
@@ -790,14 +905,20 @@ export async function handleUntrackShow(
     const raw = await storage.get(`tracked:${body.id}`)
     const tracked = raw ? (JSON.parse(raw) as TrackedShow) : null
 
-    // Cancel all pending/scheduled posts for this show so they don't
-    // persist as orphans and inflate the "Upcoming" dashboard count.
-    // This must happen BEFORE deleting the tracked show record, since
-    // cancelPendingPosts needs the show to still exist to look up posts.
+    // Cancel all pending/scheduled posts AND delete posted post records
+    // for this show. Posted records must also be removed — otherwise
+    // re-tracking the same show creates duplicate storage entries.
     const scheduleService = new ScheduleService(storage)
     const cancelled = await scheduleService.cancelPendingPosts(body.id)
+    const postRepo = new PostRepository(storage)
+    const allPosts = await postRepo.getByTrackedShowId(body.id)
+    let deletedPosts = 0
+    for (const p of allPosts) {
+      await postRepo.delete(p.id).catch(() => {})
+      deletedPosts++
+    }
     console.log(
-      `[shows] Untracked ${body.id}: cancelled ${cancelled} pending/scheduled posts`,
+      `[shows] Untracked ${body.id}: cancelled ${cancelled} pending/scheduled, deleted ${deletedPosts} total post records`,
     )
 
     // Audit log
@@ -957,6 +1078,8 @@ export async function handleGetShowSettings(
           isComplete: t.isComplete ?? false,
           hubPostId: t.hubPostId ?? null,
           bodyTemplateOverride: t.bodyTemplateOverride ?? '',
+          subreddit: t.subreddit,
+          timezone: t.show.timezone ?? null,
         },
       },
       rspMsg,
@@ -1284,9 +1407,9 @@ export async function handleExportData(
   rspMsg: ServerResponse,
 ): Promise<void> {
   try {
-    const sub = await getCurrentSubredditName()
+    const sub = (await reddit.getCurrentSubreddit()).name
     const data = await exportData(storage, sub)
-    writeJson(200, {success: true, data}, rspMsg)
+    writeJson(200, {success: true, data: data as unknown as PartialJsonValue}, rspMsg)
   } catch (err) {
     const msg = `Export failed: ${err instanceof Error ? err.message : String(err)}`
     console.error(msg)
