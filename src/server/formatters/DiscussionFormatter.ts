@@ -36,6 +36,10 @@ export class DiscussionFormatter {
       spoilerSynopsis?: boolean
       /** Franchise season override for the heading (e.g. "Season 2, Episode 2"). */
       seasonOverride?: number
+      /** Episode artwork URL (e.g. from TVmaze or TVDB). */
+      episodeArtworkUrl?: string
+      /** Show artwork URL (e.g. from TVmaze or TVDB). */
+      showArtworkUrl?: string
     },
   ): string {
     const sections: string[] = []
@@ -45,8 +49,9 @@ export class DiscussionFormatter {
     const timeZone = opts?.timezone ?? 'UTC'
     const displayTimeZone = show.timezone ?? timeZone
 
-    // Heading — skip the episode title when it's just the default "Episode N"
-    // pattern (e.g. "Episode 167") since it adds nothing beyond the number.
+    // Heading — skip the default "Episode N" pattern since it adds nothing.
+    // Placeholder titles (TBA, etc.) are always included in the body but
+    // excluded from the title (TitleFormatter handles title exclusion separately).
     const headingParts = [
       `Season ${opts?.seasonOverride ?? episode.seasonNumber}, Episode ${episode.episodeNumber}`,
     ]
@@ -54,6 +59,12 @@ export class DiscussionFormatter {
     const isDefaultTitle = epTitle && /^\s*Episode\s+\d+\s*$/i.test(epTitle)
     if (epTitle && !isDefaultTitle) headingParts.push(`: ${decodeHtmlEntities(epTitle)}`)
     sections.push(`# ${headingParts.join('')}`, '')
+
+    // Episode artwork — render as a Reddit markdown image
+    const artworkUrl = opts?.episodeArtworkUrl ?? opts?.showArtworkUrl
+    if (artworkUrl) {
+      sections.push(`![Episode Artwork](${artworkUrl})`, '')
+    }
 
     // Airdate — timezone-aware using the show's broadcast timezone when known.
     // Prefer the precise UTC instant for BOTH date and time so they stay
@@ -141,7 +152,7 @@ export class DiscussionFormatter {
         .trim()
       sections.push(
         opts?.spoilerSynopsis
-          ? `>!**Synopsis:** ${summaryText}!<`
+          ? `**Synopsis:** >!${summaryText}!<`
           : `**Synopsis:** ${summaryText}`,
         '',
       )
@@ -160,9 +171,15 @@ export class DiscussionFormatter {
     sections.push('---', '')
 
     // Discussion thread copy
-    sections.push(      `Hello everyone, this is the discussion thread for episode ${episode.episodeNumber} of ${decodeHtmlEntities(show.title)}. Please do not post any spoilers for future episodes.`,
+    const showTitleSeason = opts?.seasonOverride ? `${decodeHtmlEntities(show.title)} Season ${opts.seasonOverride}` : decodeHtmlEntities(show.title)
+    sections.push(`Hello everyone, this is the discussion thread for episode ${episode.episodeNumber} of ${showTitleSeason}. Please do not post any spoilers for future episodes.`,
       '',
     )
+
+    // SIMKL attribution link (required by SIMKL API terms).
+    if (show.simklId) {
+      sections.push(`*[Data source](https://simkl.com/tv/${show.simklId})*`, '')
+    }
 
     return sections.join('\n')
   }
@@ -173,6 +190,8 @@ export class DiscussionFormatter {
    */
   static readonly DEFAULT_BODY_TEMPLATE = [
     '# Season {season}, Episode {episode}{episodeTitle}',
+    '',
+    '{episodeArtwork}',
     '',
     '**Airdate:** {airdate} at {airtime}',
     '',
@@ -264,7 +283,7 @@ export class DiscussionFormatter {
         .replace(/<[^>]+>/g, '')
         .trim()
       synopsis = opts?.spoilerSynopsis
-        ? `>!**Synopsis:** ${summaryText}!<`
+        ? `**Synopsis:** >!${summaryText}!<`
         : `**Synopsis:** ${summaryText}`
     }
 
@@ -273,7 +292,8 @@ export class DiscussionFormatter {
     const previousLink = opts?.previousPostUrl ? `**[Previous Episode](${opts.previousPostUrl})**` : ''
 
     // Discussion prompt
-    const discussionPrompt = `Hello everyone, this is the discussion thread for episode ${episode.episodeNumber} of ${decodeHtmlEntities(show.title)}. Please do not post any spoilers for future episodes.`
+    const showTitleSeason = opts?.seasonOverride ? `${decodeHtmlEntities(show.title)} Season ${opts.seasonOverride}` : decodeHtmlEntities(show.title)
+    const discussionPrompt = `Hello everyone, this is the discussion thread for episode ${episode.episodeNumber} of ${showTitleSeason}. Please do not post any spoilers for future episodes.`
 
     return {
       title: decodeHtmlEntities((show.title ?? '').trim()) || 'Show',
@@ -295,6 +315,9 @@ export class DiscussionFormatter {
       hubLink,
       previousLink,
       discussionPrompt,
+      // Artwork variables - set to empty string by default, populated later
+      episodeArtwork: '',
+      showArtwork: '',
     }
   }
 
@@ -333,12 +356,24 @@ export class DiscussionFormatter {
       timezone?: string
       spoilerSynopsis?: boolean
       seasonOverride?: number
+      /** Episode artwork URL (e.g. from TVmaze or TVDB). */
+      episodeArtworkUrl?: string
+      /** Show artwork URL (e.g. from TVmaze or TVDB). */
+      showArtworkUrl?: string
     },
   ): string {
     if (!template?.trim()) {
       return this.formatDiscussionBody(episode, show, opts)
     }
     const vars = this.buildBodyVars(episode, show, opts)
+    // Add artwork variables
+    if (opts?.episodeArtworkUrl) {
+      vars.episodeArtwork = `![Episode Artwork](${opts.episodeArtworkUrl})`
+    } else if (opts?.showArtworkUrl) {
+      vars.episodeArtwork = `![Show Artwork](${opts.showArtworkUrl})`
+    } else {
+      vars.episodeArtwork = ''
+    }
     return template.replace(
       /\{(\w+)\}/g,
       (_match: string, key: string): string => {
@@ -369,7 +404,7 @@ export class DiscussionFormatter {
   formatHubBody(
     episodes: EpisodeWithStatus[],
     show: Show,
-    opts: {timezone?: string; spoilerSynopsis?: boolean; isComplete?: boolean},
+    opts: {timezone?: string; spoilerSynopsis?: boolean; isComplete?: boolean; titleSeason?: number | null},
   ): string {
     // Show's broadcast timezone wins; subreddit timezone is the fallback.
     const timeZone = opts.timezone ?? 'UTC'
@@ -438,7 +473,7 @@ export class DiscussionFormatter {
       ...(opts.isComplete
         ? ['> ✅ **Show Complete** — all episodes have aired and this show is no longer actively tracked.', '']
         : []),
-      `All episode discussion threads for **${decodeHtmlEntities(show.title)}** in one place. Click an episode to jump to its thread.`,
+      `All episode discussion threads for **${decodeHtmlEntities(show.title)}${opts.titleSeason ? ' Season ' + opts.titleSeason : ''}** in one place. Click an episode to jump to its thread.`,
       '',
       'This hub updates automatically as new episodes air. Bookmark this post for easy navigation all season.',
       '',
@@ -460,6 +495,7 @@ export class DiscussionFormatter {
       'Missing an episode or see an error above? Message the mods.',
       '',
       `*Powered and automatically maintained by [Episode Scheduler](https://developers.reddit.com/apps/episodescheduler)*`,
-    ].join('\n')
+      show.simklId ? `*[Data source](https://simkl.com/tv/${show.simklId})*` : '',
+    ].filter(Boolean).join('\n')
   }
 }
