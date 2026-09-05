@@ -64,6 +64,8 @@ export async function handleGetSettings(
       stickyCommentEnabled: settings.stickyCommentEnabled,
       postFlairText: settings.postFlairText,
       postFlairTemplateId: settings.postFlairTemplateId,
+      megathreadFlairTemplateId: settings.megathreadFlairTemplateId,
+      eventFlairTemplateId: settings.eventFlairTemplateId,
     }
 
     const rsp: GetSettingsRsp = {success: true, data}
@@ -107,6 +109,8 @@ export async function handleUpdateSettings(
       stickyCommentEnabled: updated.stickyCommentEnabled,
       postFlairText: updated.postFlairText,
       postFlairTemplateId: updated.postFlairTemplateId,
+      megathreadFlairTemplateId: updated.megathreadFlairTemplateId,
+      eventFlairTemplateId: updated.eventFlairTemplateId,
     }
 
     const rsp: UpdateSettingsRsp = {success: true, data}
