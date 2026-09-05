@@ -37,6 +37,8 @@ export interface EpisodeActionsSheetOptions {
   onEdit?: () => void
   /** Immediately publish the thread, bypassing the scheduled time. */
   onPostNow?: () => void
+  /** Re-post an episode whose Reddit post was deleted. */
+  onRepost?: () => void
   onDelete?: () => void
 }
 
@@ -44,6 +46,7 @@ const ICONS = {
   view: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2 2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`,
   edit: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4Z"/></svg>`,
   postNow: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>`,
+  repost: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>`,
   delete: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>`,
 }
 
@@ -80,7 +83,12 @@ export function openEpisodeActionsSheet(
     items.push(
       `<button class="ep-actions-item" data-action="edit">${ICONS.edit}<span>Edit</span></button>`,
     )
-  }
+  }  // Only show Re-post when the Reddit post was deleted or failed — not on healthy posted threads
+    if (opts.onRepost && ['cancelled', 'failed'].includes(opts.postStatus ?? '')) {
+      items.push(
+        `<button class="ep-actions-item" data-action="repost">${ICONS.repost}<span>Re-post</span></button>`,
+      )
+    }
   if (opts.hasPost && opts.onDelete) {
     items.push(
       `<button class="ep-actions-item ep-actions-delete" data-action="delete">${ICONS.delete}<span>Delete</span></button>`,
@@ -144,6 +152,7 @@ export function openEpisodeActionsSheet(
           if (action === 'view') opts.onView?.()
           else if (action === 'edit') opts.onEdit?.()
           else if (action === 'postnow') opts.onPostNow?.()
+          else if (action === 'repost') opts.onRepost?.()
           else if (action === 'delete') opts.onDelete?.()
         }, 180)
       })

@@ -12,6 +12,7 @@ export class EpisodeDashboard {
   private listEl: HTMLElement | null = null
   private apiClient: ApiClient
   private trackedShows: TrackedShowItem[] = []
+  private loaded = false
   private onNavigate: (trackedId: string, title: string) => void
 
   constructor(
@@ -23,25 +24,18 @@ export class EpisodeDashboard {
     this.apiClient = apiClient
     this.onNavigate = onNavigate
     this.render()
+    this.renderLoading()
     void this.load()
   }
 
   async load(): Promise<void> {
-    this.trackedShows = await this.apiClient.listTrackedShows()
-    this.renderList()
-
-    // On mobile the webview can be presented (expanded mode) before the Devvit
-    // server context is ready, so the first fetch may race and return empty.
-    // If the list is empty, retry once shortly after to surface real data.
-    if (this.trackedShows.length === 0) {
-      setTimeout(async () => {
-        const retry = await this.apiClient.listTrackedShows()
-        if (retry.length > 0) {
-          this.trackedShows = retry
-          this.renderList()
-        }
-      }, 1000)
+    try {
+      this.trackedShows = await this.apiClient.listTrackedShows()
+    } catch {
+      // Server not ready yet — show empty state
     }
+    this.loaded = true
+    this.renderList()
   }
 
   private selectShow(trackedId: string): void {
@@ -78,8 +72,18 @@ export class EpisodeDashboard {
     this.listEl = this.container.querySelector('.ep-dash-list')
   }
 
+  private renderLoading(): void {
+    if (!this.listEl) return
+    this.listEl.innerHTML =
+      '<div class="empty-state" style="opacity:0.5;">Loading…</div>'
+  }
+
   private renderList(): void {
     if (!this.listEl) return
+    if (!this.loaded) {
+      this.renderLoading()
+      return
+    }
     if (this.trackedShows.length === 0) {
       this.listEl.innerHTML =
         '<div class="empty-state">No shows tracked yet — search and track one first!</div>'

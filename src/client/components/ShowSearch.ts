@@ -56,6 +56,7 @@ export class ShowSearch {
   private debounceTimer: ReturnType<typeof setTimeout> | null = null
   private onShowSelect: ((show: SearchShowsResult) => void) | null = null
   private trackedIds: Set<string> = new Set()
+  private trackedTitles: Set<string> = new Set()
   private logs: SearchLog[] = []
 
   constructor(container: HTMLElement, apiClient: ApiClient) {
@@ -68,8 +69,10 @@ export class ShowSearch {
     this.onShowSelect = callback
   }
 
-  setTrackedIds(ids: string[]): void {
+  setTrackedIds(ids: string[], titles?: string[]): void {
     this.trackedIds = new Set(ids)
+    // Also store normalized titles for cross-provider matching
+    this.trackedTitles = new Set((titles ?? []).map(t => t.toLowerCase().trim()))
     this.renderResults()
   }
 
@@ -235,7 +238,7 @@ export class ShowSearch {
               entry.season,
               config,
             )
-            this.trackedIds.add(entry.show.id)
+            this.trackedIds.add(entry.id) // expanded ID like tvmaze-61315-s2
             this.onShowSelect?.(entry.show)
             this.debug('success', `Successfully tracked "${entry.title}"`)
             // Tell the dashboard to refresh so the new show appears immediately
@@ -334,7 +337,7 @@ export class ShowSearch {
           providerStatusHtml +
           data
             .map(entry => {
-              const isTracked = this.trackedIds.has(entry.show.id)
+              const isTracked = this.trackedIds.has(entry.id) || this.trackedTitles.has(entry.title.toLowerCase().trim())
               const show = entry.show
               return `
           <div class="search-result${isTracked ? ' tracked' : ''}" data-id="${entry.id}">

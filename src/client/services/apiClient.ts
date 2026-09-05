@@ -290,6 +290,69 @@ export class ApiClient {
     }
   }
 
+  /** Search Reddit for all bot posts and return with storage status. */
+  async managePosts(): Promise<{
+    posts: Array<{
+      redditPostId: string; title: string; subreddit: string;
+      author: string; score: number; numComments: number;
+      created: number; removedByModerator: boolean; removedByReddit: boolean;
+      storageStatus: 'linked' | 'orphan'; showTitle: string; isHub: boolean
+    }>
+    stats: { total: number; linked: number; orphaned: number }
+  } | null> {
+    try {
+      const rsp = await this.request<{
+        success: boolean
+        posts: Array<{
+          redditPostId: string; title: string; subreddit: string;
+          author: string; score: number; numComments: number;
+          created: number; removedByModerator: boolean; removedByReddit: boolean;
+          storageStatus: 'linked' | 'orphan'; showTitle: string; isHub: boolean
+        }>
+        stats: { total: number; linked: number; orphaned: number }
+      }>('api/v1/schedule/manage-posts', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      })
+      if (rsp.success) return rsp
+      return null
+    } catch {
+      return null
+    }
+  }
+
+  /** Delete a Reddit post by its Reddit ID (no storage record needed). */
+  async deleteRedditPost(redditPostId: string): Promise<boolean> {
+    try {
+      const rsp = await this.request<{success: boolean}>(
+        'api/v1/schedule/delete-reddit-post',
+        {
+          method: 'POST',
+          body: JSON.stringify({redditPostId}),
+        },
+      )
+      return rsp.success
+    } catch {
+      return false
+    }
+  }
+
+  /** Remove duplicate posted records for an episode (keeps the most recent). */
+  async cleanDuplicates(episodeId: string, trackedShowId: string): Promise<number> {
+    try {
+      const rsp = await this.request<{success: boolean; deleted: number}>(
+        'api/v1/schedule/clean-duplicates',
+        {
+          method: 'POST',
+          body: JSON.stringify({episodeId, trackedShowId}),
+        },
+      )
+      return rsp.deleted ?? 0
+    } catch {
+      return 0
+    }
+  }
+
   /** Fetch the current title/body of a posted Reddit thread (source of truth for the editor). */
   async getPostContent(
     postId: string,
@@ -465,6 +528,8 @@ export class ApiClient {
     spoilerSynopsis: boolean
     isComplete: boolean
     hubPostId: string | null
+    subreddit: string
+    timezone?: string | null
   } | null> {
     try {
       const rsp = await this.request<{success: boolean; data: any}>(
@@ -629,6 +694,59 @@ export class ApiClient {
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Request failed'
       return {success: false, message}
+    }
+  }
+
+  /** Re-post an episode whose Reddit post was deleted. */
+  async repostPost(postId: string): Promise<{success: boolean; message?: string}> {
+    try {
+      const rsp = await this.request<{success: boolean}>(
+        'api/v1/schedule/repost',
+        {
+          method: 'POST',
+          body: JSON.stringify({postId}),
+        },
+      )
+      return {success: rsp.success}
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Request failed'
+      return {success: false, message}
+    }
+  }
+
+  /** Reconcile storage with Reddit reality — fixes cancelled posts that are actually live. */
+  async reconcileShow(trackedShowId: string, dryRun = false): Promise<{success: boolean; data?: {fixed: number; cleaned: number; errors: string[]; issues: string[]}; error?: string}> {
+    try {
+      const rsp = await this.request<{success: boolean; data: {fixed: number; cleaned: number; errors: string[]; issues: string[]}}>(
+        'api/v1/schedule/reconcile',
+        {
+          method: 'POST',
+          body: JSON.stringify({trackedShowId, dryRun}),
+        },
+      )
+      return rsp
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Request failed'
+      return {success: false, error: message}
+    }
+  }
+
+  /** Fetch engagement statistics for a tracked show's posted episodes. */
+  async getEpisodeStats(
+    trackedId: string,
+    season?: number,
+  ): Promise<import('../../shared/api.ts').SeasonStats | null> {
+    try {
+      const params = new URLSearchParams({trackedId})
+      if (season !== undefined) params.set('season', String(season))
+      const rsp = await this.request<{
+        success: boolean
+        data: import('../../shared/api.ts').SeasonStats
+      }>(`api/v1/stats/episode-stats?${params}`)
+      if (rsp.success) return rsp.data
+      return null
+    } catch {
+      return null
     }
   }
 }
