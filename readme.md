@@ -15,7 +15,7 @@ A **Devvit** app for Reddit that automatically schedules and posts episode discu
 1. **Search** — find a show across TVMaze, AnimeSchedule, SIMKL, and AniList
 2. **Track** — pick the season, set the lead time, choose a post flair, and optionally backfill already-aired episodes
 3. **Schedule** — the app checks air times and auto-posts discussion threads at air time ± a signed offset (positive = before airing, negative = after airing, 0 = at air time)
-4. **Manage** — view episode statuses, retry failed posts, and edit or delete threads from the show detail page
+4. **Manage** — view episode statuses, retry failed posts, edit or delete threads, and clean up duplicates from the show detail page
 
 ## Installing on a Subreddit
 
@@ -43,9 +43,12 @@ Search results come from multiple providers:
 | Provider | Content |
 |----------|---------|
 | TVMaze | Western TV shows |
-| AnimeSchedule | Anime, donghua |
-| SIMKL | Anime, donghua |
+| TVDB | Western TV shows (fallback when TVMaze has no results) |
+| AnimeSchedule | Anime, donghua (enrichment: weekly air slot, episode overrides) |
+| SIMKL | Anime, donghua (primary: episode catalogs, metadata) |
 | AniList | Anime, donghua (adds external & streaming links) |
+
+Already-tracked shows display a **"Tracked"** badge in search results (matched by both provider ID and normalized title, so shows tracked via one provider are recognized even when search returns results from another).
 
 ![Searching for shows](https://raw.githubusercontent.com/mydonghualistapp-oss/EpisodeScheduler/main/screenshots/EpisodeSchedulerSearch.PNG)
 
@@ -68,18 +71,34 @@ Once tracked, the show appears in your dashboard and the scheduler picks it up o
 Click a tracked show to see its episode grid. Each episode shows:
 
 - **Episode number** and **title**
-- **Air date and time**
+- **Air date and time** — displayed in the show's broadcast timezone (e.g. `12:00 PM EDT` for HBO, `6:00 PM GMT+8` for donghua)
 - **Post status** — Pending, Scheduled, Posted, Aired (no post), Failed, or Archived
 - A **⋮ menu** — View (open the thread), Edit (edit the post body), or Delete (remove the thread)
+- A **red duplicate badge** (if multiple posts exist for the same episode) — click to clean up
 
-The page also shows the show's **Discussion Hub** card (view/edit/delete), and lets you **Edit Settings**, **Sync Now**, clear failed posts, or reset & re-sync the show.
+The page also shows the show's **Discussion Hub** card with a **🧹 cleanup button** to remove orphaned hub posts, and lets you **Edit Settings**, **Sync Now**, clear failed posts, or reset & re-sync the show.
 
 ![Show detail & episode grid](https://raw.githubusercontent.com/mydonghualistapp-oss/EpisodeScheduler/main/screenshots/EpisodeSchedulerShowDetail.PNG)
+
+### Posts
+
+The **Posts** page lists all discussion threads created by the bot, grouped by subreddit and then by show. Each post is displayed as a horizontal card with:
+
+- **Title** — clickable link to the Reddit post
+- **Status badge** — Tracked, Hub, or Orphaned
+- **Relative time** — e.g. "3d ago", "1mo ago"
+- **Upvote and comment counts**
+- **⋮ menu** — View Post (opens Reddit) or Delete (with confirmation)
+
+Posts are discovered via both Reddit search (for accessible posts) and direct storage-based fetch (for mod-removed posts that Reddit search won't return). Only posts authored by the bot are shown.
+
+This page replaces the old auto-clean system — moderators can manually review and delete posts as needed.
 
 ### Episode Discussion Posts
 
 Every episode gets a formatted discussion thread containing:
 
+- **Episode artwork** — the episode's still image, uploaded to Reddit's CDN and embedded via RichText
 - **Season / episode heading** (uses the franchise season when configured)
 - **Airdate** — shown in the show's broadcast timezone (e.g. `6:00 PM GMT+8`)
 - **Network, Studios, Producers**
@@ -89,7 +108,20 @@ Every episode gets a formatted discussion thread containing:
 - **Synopsis** — the episode summary, or the show's description as a fallback
 - **Episode Discussion Hub** and **Previous Episode** links
 
-The Discussion Hub is **stickied and locked** (no comments) and acts as the season's index — every episode thread links back to it, and it updates automatically as episodes air.
+### Sticky Post Lifecycle
+
+Discussion threads and hubs use Reddit's Community Highlights with an automatic sticky/flair lifecycle:
+
+- **Discussion Hub** — always stickied with "Megathread" flair, serves as the season index
+- **Upcoming episodes** — stickied with "Event" flair while the episode airs
+- **After airing** — flair switches to the show's regular post flair and the post is unstickied so only currently-live episodes stay in highlights
+- **Backfill (past) episodes** — never sticky, use the regular flair from the start
+
+The app auto-creates "Megathread" and "Event" flair templates on install. If they already exist, they're reused.
+
+### Duplicate Cleanup
+
+If duplicate posts slip through (e.g. a race condition), the episode grid shows a red **"N× Duplicate"** badge. Click it to remove extras — the most recent post is kept, the rest are deleted from Reddit. The Discussion Hub panel also has a **🧹** button to find and remove orphaned hub posts.
 
 ![Episode posts & Discussion Hub](https://raw.githubusercontent.com/mydonghualistapp-oss/EpisodeScheduler/main/screenshots/EpisodeSchedulerPostsandHub.PNG)
 
@@ -123,6 +155,7 @@ The **Templates** page lets you customize the post title template (`{title} | S{
 | `{runtime}` | — |
 | `{watchLinks}` | — |
 | `{synopsis}` | — |
+| `{episodeArtwork}` | Episode artwork image (auto-uploaded to Reddit CDN) |
 | `{hubLink}` | — |
 | `{previousLink}` | — |
 | `{discussionPrompt}` | — |
@@ -138,6 +171,8 @@ The **Settings** page lets you configure global defaults:
 | **Default Time Zone** | Time zone for displaying air times in discussion posts |
 | **Default Post Lead Time** | How early to create posts before air time |
 | **Default Post Flair** | Flair template applied to all discussion posts |
+| **Megathread Flair** | Flair template for Discussion Hub posts (auto-created if missing) |
+| **Event Flair** | Flair template for currently-airing episode posts (auto-created if missing) |
 | **Notifications** | Modmail alerts for failed posts, schedule changes, and provider outages |
 
 Per-show settings (lead time, flair, season override) are configured when you track a show or via the show detail page.
@@ -150,7 +185,7 @@ The **Logs** page provides a persistent log viewer backed by Redis. Unlike conso
 
 **Features:**
 - Filter by level (Info, Warning, Error, Debug)
-- Filter by component (Scheduler, EpisodeWorker, SyncWorker, etc.)
+- Filter by component (Scheduler, EpisodeWorker, SyncWorker, Calendar, SearchCache, SimklTv, SIMKL, SearchService, etc.)
 - Auto-refresh every 10 seconds
 - Clear logs button
 
@@ -163,7 +198,8 @@ The **Logs** page provides a persistent log viewer backed by Redis. Unlike conso
 | Provider | Content | Cross-linking |
 |----------|---------|---------------|
 | [TVMaze](https://www.tvmaze.com/) | Western TV shows, writers/directors/runtime | — |
-| [AnimeSchedule](https://animeschedule.net/) | Anime, donghua, airing schedule, weekly time slots | MAL/AniList IDs from `websites` |
+| [TVDB](https://thetvdb.com/) | Western TV shows (fallback for TVMaze) | — |
+| [AnimeSchedule](https://animeschedule.net/) | Anime, donghua, airing schedule, weekly time slots, episode overrides | MAL/AniList IDs from `websites` |
 | [SIMKL](https://simkl.com/) | Anime, donghua, synopses, studios, producers, full episode catalogs | — |
 | [AniList](https://anilist.co/) | Anime, donghua, external & streaming links | AniList IDs for link enrichment |
 
@@ -172,11 +208,19 @@ The **Logs** page provides a persistent log viewer backed by Redis. Unlike conso
 When tracking an anime/donghua show, the app automatically links across providers to get the best data:
 
 1. **SIMKL** provides the full episode catalog (150+ episodes for long-running donghua)
-2. **AnimeSchedule** provides the weekly air time slot (e.g. "Mondays at 6:00 PM Asia/Shanghai")
+2. **AnimeSchedule** provides the weekly air time slot (e.g. "Mondays at 6:00 PM Asia/Shanghai") and episode override data (batch drops, schedule deviations)
 3. **AniList** provides external links (streaming, social media)
 
 The app extracts MAL/AniList IDs from AnimeSchedule's detail endpoint and caches them, enabling exact timetable matching instead of fuzzy title search.
 
+### Episode Override Detection
+
+AnimeSchedule reports when episodes aired on non-standard dates (e.g. a batch drop of 6 episodes on a single date). The app detects these via `subtractedEpisodeNumber` on the timetable and `episodeOverride` on the anime detail endpoint, expanding batch drops into individual episode records so each gets its own discussion thread.
+
 ## Support & Bug Reports
 
 Found a bug or something not working as expected? Message [u/MyDonghuaList](https://www.reddit.com/user/MyDonghuaList) on Reddit.
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for a list of all notable changes.

@@ -6,6 +6,175 @@ episode discussion threads on Reddit) are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.0.70] - 2026-08-31
+
+This release adds episode override support from AnimeSchedule, fixes the
+tracked-button identity crisis, shows broadcast timezone in episode grids,
+and disables auto-clean in favor of manual post management.
+
+### Changed
+
+- **Completed-show calendar TTL** — completed shows now get a 7-day calendar
+  cache TTL instead of 6 hours. Once a show is marked complete, its calendar
+  won't be refreshed for a full week, since there are no new episodes to
+  discover.
+- **Auto-complete when all tracked-season episodes have aired** — the app now
+  auto-marks a show as complete when every episode in the tracked season has
+  aired, regardless of what TVMaze says about the show status. This fixes the
+  case where TVMaze reports "Running" but the tracked season is already done
+  (e.g. a show that hasn't been renewed but still shows as running). When all
+  episodes air, the show gets a completion banner, gets excluded from public
+  countdowns, and stops hitting providers for calendar refreshes.
+- **`isComplete` now used everywhere** — `SyncWorker` skips completed shows
+  entirely, `EpisodeWorker` skips discovery for completed shows, SIMKL
+  enrichment skips completed shows, and the calendar resolver gives completed
+  shows a 7-day TTL. All paths were already present but weren't being triggered
+  because `isComplete` was never set automatically.
+- **Per-show enrichment cooldown** — show enrichment (SIMKL TV matching,
+  AnimeSchedule weekly air-slot refresh, and AniList link enrichment) is now
+  guarded by a per-show cooldown: 6 hours for active shows and 24 hours for
+  completed shows. The cooldown is only set on a *successful* enrichment, so a
+  failed or rate-limited attempt never blocks a later retry. A normal scheduler
+  tick can no longer trigger provider enrichment on every cycle when the
+  underlying data hasn't changed.
+- **In-flight enrichment deduplication** — concurrent enrichment requests for
+  the same show (e.g. hub sync and a sync tick arriving together) now share a
+  single in-flight operation instead of firing independent provider requests;
+  callers wait on the same promise and reuse its result. Manual/force refresh
+  bypasses both the cooldown and the dedup. The guard is an additional safety
+  net layered beneath the existing CalendarResolver cache and fingerprint
+  logic, and SIMKL requests still pass through the existing global SIMKL rate
+  limiter, so a 429 backs off exactly as before.
+
+### Added
+
+- **Episode override support from AnimeSchedule** — the app now fetches
+  `episodeOverride` and `subtractedEpisodeNumber` from AnimeSchedule's API.
+  When a batch drop occurs (e.g. episodes 7–12 on the same date), the
+  scheduler expands them into individual episode records so each gets its
+  own discussion thread. Override data is persisted on the Show record
+  (`episodeOverride` field) and logged when detected.
+- **Posts page** — a new sidebar section listing all bot-created Reddit
+  posts grouped by subreddit, then by show. Each post is shown as a
+  horizontal card with title, status badge (Tracked/Hub/Orphaned),
+  relative time, upvote/comment counts, and a ⋮ menu with View Post
+  and Delete options. Posts are discovered via both Reddit search (for
+  accessible posts) and direct storage-based fetch (for mod-removed
+  posts that Reddit search won't return).
+- **Bot author filtering on Posts page** — the Posts endpoint now
+  hardcodes the bot username (`episodescheduler`) to only show posts
+  authored by the app itself, not by other users.
+- **Broadcast timezone in episode grid** — the show detail episode grid
+  now shows air times in the show's broadcast timezone (e.g. `12:00 PM
+  EDT` for HBO, `6:00 PM GMT+8` for donghua) instead of raw 24h time
+  or local time.
+- **TVDB animation/donghua filter** — TVDB search now filters out
+  animation shows airing on Chinese/Japanese/Korean networks, preventing
+  donghua from appearing as TVDB-sourced results when TVMaze correctly
+  blocks them (the TVDB fallback was bypassing TVMaze's type filter).
+
+### Fixed
+
+- **"Tracked" button always showing "+ Track"** — `DashboardPage` and
+  `SearchPage` were passing tracked record IDs (`ts:subreddit:simkl-123`)
+  to `ShowSearch.setTrackedIds()` instead of provider show IDs
+  (`simkl-123`). Since `ShowSearch` compared against `entry.show.id`
+  (the provider ID), they never matched. Fixed both files to use
+  `showId`. Additionally added title-based fallback matching so shows
+  tracked via one provider are recognized even when search returns
+  results from a different provider.
+- **SearchPage `show.source` type error** — `TrackedShowItem` doesn't
+  have a `source` property; the mapping was using it incorrectly.
+- **Missing imports after page split** — the file split from the monolithic
+  `index.ts` into separate page files dropped several shared imports:
+  `generateTimezoneOptions`, `showAppToast`, `confirmDialog`, `ApiClient`,
+  `TEST_SUBREDDIT`, `renderRedditMarkdown`, `navigateToUrl`,
+  `TimezoneSelectorUtils`. All restored.
+- **Wrong import path in ShowDetailPage** — `../../../shared/api.ts`
+  corrected to `../../shared/api.ts` after the page files moved into
+  `src/client/pages/`.
+
+### Changed
+
+- **Auto-clean disabled** — the automatic Reddit duplicate cleanup
+  (`autoCleanRedditDuplicates`) is now commented out in the scheduler
+  tick. Duplication guards on new posts remain active, but existing
+  duplicates are left for moderators to manage manually via the Posts
+  page. This prevents the auto-clean from accidentally removing
+  legitimate posts.
+
+## [0.0.18] - 2026-08-27
+
+This release adds episode artwork in discussion posts, RichText formatting,
+a sticky/flair lifecycle for live episodes, automatic flair creation,
+duplicate post detection and cleanup, and several UX improvements.
+
+### Added
+
+- **Episode artwork in discussion posts** — each episode thread now includes
+  the episode's still image rendered via Reddit RichText (uploaded to Reddit
+  CDN via `i.redd.it`). Falls back to show poster → TVDB when episode art is
+  missing. Re-fetches from TVmaze on-the-fly if artwork appears after initial
+  sync.
+- **RichText post formatting** — markdown post bodies are converted to native
+  Reddit RichText with proper bold (`**...**`), headings (`#`), spoiler bars
+  (`>!...!<`), clickable links (`[text](url)`), horizontal rules (`---`), and
+  blockquotes. Links render as actual clickable rich-text links instead of raw
+  markdown.
+- **Sticky post lifecycle** — upcoming episode posts are automatically stickied
+  to Community Highlights when created. After the episode's runtime expires
+  (+15 min buffer for schedule variance), the post is unstickied so only
+  currently-airing episodes stay in highlights.
+- **"Event" flair for live episodes** — upcoming episode posts receive an
+  "Event" flair when created. After the episode duration expires, the flair
+  switches to the show's regular post flair (or is removed if none configured).
+  Backfill (past) episodes are never sticky and use the regular flair from the
+  start.
+- **"Megathread" flair for Discussion Hubs** — hub posts now use a dedicated
+  "Megathread" flair template instead of the show's regular flair.
+- **Auto-create flair templates** — the app automatically creates
+  "Megathread" (blue `#0079D3`) and "Event" (orange `#FF4500`) flair
+  templates on app install and on the first scheduler tick. If flairs with
+  those names already exist, they are reused.
+- **New settings** — `megathreadFlairTemplateId` and `eventFlairTemplateId`
+  for configuring the flair templates used by the sticky lifecycle.
+- **Duplicate episode detection** — episodes with multiple posted records
+  display a red "N× Duplicate" badge. Click the badge to clean up: keeps
+  the most recent post and deletes extras from Reddit.
+- **Hub duplicate cleanup** — 🧹 button on the Discussion Hub panel searches
+  for orphaned hub posts (stickied "Episode Discussion Hub" posts not linked
+  to any tracked show) and deletes them.
+- **Search page tracked shows** — the search page now loads existing tracked
+  shows from the API on mount, showing "Loading…" instead of "No shows
+  tracked yet" while fetching.
+- **`originalImageUrl`** on Episode and Show models — stores the
+  full-resolution TVmaze image URL (separate from the `medium` thumbnail used
+  in the UI) for higher-quality post artwork.
+
+### Fixed
+
+- **Artwork not rendering** — Reddit's new Reddit doesn't render markdown
+  `![alt](url)` images in self-posts. Switched to Reddit's RichText API
+  (`RichTextBuilder` with `p.image()`) for proper image embedding.
+- **Dashboard flash of "no shows"** — dashboard now shows a loading state
+  instead of briefly displaying "No shows tracked yet" before data loads.
+- **Bold wrappers around links** — `**[text](url)**` no longer produces
+  orphaned asterisks; the converter now detects bold-wrapped links and
+  emits them as bold clickable links.
+- **Link rendering** — markdown `[text](url)` links in post bodies now
+  render as actual clickable rich-text links via `ctx.link()`.
+- **Type errors** — fixed `show.source` null safety, stray `)` in
+  ScheduleService, `TrackedShowItem` mapping in SearchPage, and test
+  strictness for array indexing.
+
+### Changed
+
+- **TVMaze image preference** — `imageUrl` uses `medium` (~640px) for UI;
+  `originalImageUrl` uses `original` (~800-1200px) only for post artwork.
+- Hub posts now get "Megathread" flair priority over show/subreddit flair.
+- Episode post creation differentiates backfill (no sticky, regular flair)
+  from upcoming (sticky + Event flair).
+
 ## [0.0.13] - 2026-08-22
 
 This release fixes critical persistence and scheduling bugs, adds
@@ -26,7 +195,7 @@ cross-provider ID linking, and hardens the episode discovery pipeline.
   duplicate episode discussion hubs. Fixed with a per-show in-memory lock
   and early throttle recording.
 - **Wrong timetable match for donghua** — Chinese-only names (e.g.
-  `\u541e\u566c\u661f\u7a7a`) normalized to empty strings after stripping
+  `吞噬星空`) normalized to empty strings after stripping
   non-ASCII characters, and `target.includes('')` is always `true` in
   JavaScript, causing every Chinese show to match the first timetable
   entry. Added `.filter(c => c.length > 2)` to skip empty/short strings.
