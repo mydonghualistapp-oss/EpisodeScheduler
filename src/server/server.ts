@@ -14,17 +14,23 @@ import {
 } from '../shared/api.ts'
 import {decodeHtmlEntities} from '../shared/utils/decodeHtmlEntities.ts'
 import {
+  handleCleanDuplicates,
   handleClearAllFailedPosts,
   handleClearFailedPosts,
   handleDeletePost,
+  handleDeleteRedditPost,
   handleEditPost,
   handleGetPostContent,
   handleGetSchedule,
+  handleManagePosts,
   handlePostNow,
+  handleReconcile,
+  handleRepostPost,
   handleRetryPost,
   handleTriggerSchedule,
   requireModerator,
 } from './api/v1/schedule.ts'
+import {handleGetEpisodeStats} from './api/v1/stats.ts'
 import {
   handleGetFlairs,
   handleGetSettings,
@@ -281,6 +287,17 @@ async function route(
     return
   }
 
+  // POST /api/v1/schedule/repost — re-post an episode whose Reddit post was deleted
+  if (pathOnly === '/api/v1/schedule/repost') {
+    await handleRepostPost(reqMsg, rspMsg)
+    return
+  }
+  // POST /api/v1/schedule/reconcile — fix storage to match Reddit reality
+  if (pathOnly === '/api/v1/schedule/reconcile') {
+    await handleReconcile(reqMsg, rspMsg)
+    return
+  }
+
   // POST /api/v1/schedule/clear-failed — clear stuck failed posts (and
   // optionally wipe + re-sync the show's episode data)
   if (pathOnly === '/api/v1/schedule/clear-failed') {
@@ -301,6 +318,24 @@ async function route(
     return
   }
 
+  // POST /api/v1/schedule/manage-posts — search Reddit for orphaned bot posts
+  if (pathOnly === '/api/v1/schedule/manage-posts') {
+    await handleManagePosts(reqMsg, rspMsg)
+    return
+  }
+
+  // POST /api/v1/schedule/delete-reddit-post — delete a Reddit post by Reddit ID
+  if (pathOnly === '/api/v1/schedule/delete-reddit-post') {
+    await handleDeleteRedditPost(reqMsg, rspMsg)
+    return
+  }
+
+  // POST /api/v1/schedule/clean-duplicates — remove duplicate posts for an episode
+  if (pathOnly === '/api/v1/schedule/clean-duplicates') {
+    await handleCleanDuplicates(reqMsg, rspMsg)
+    return
+  }
+
   // POST /api/v1/schedule/edit — edit a Reddit post body/title
   if (pathOnly === '/api/v1/schedule/edit') {
     await handleEditPost(reqMsg, rspMsg)
@@ -311,6 +346,12 @@ async function route(
   // title/body for the edit dialog
   if (pathOnly === '/api/v1/schedule/post-content') {
     await handleGetPostContent(reqMsg, rspMsg)
+    return
+  }
+
+  // GET /api/v1/stats/episode-stats?trackedId=...&season=... — engagement stats
+  if (pathOnly === '/api/v1/stats/episode-stats') {
+    await handleGetEpisodeStats(reqMsg, rspMsg)
     return
   }
 
@@ -715,7 +756,8 @@ async function handleGetLogs(
       since: since ?? undefined,
     })
 
-    writeJson(200, {success: true, data: entries}, rspMsg)
+    const payload = {success: true as const, data: entries} as unknown as Parameters<typeof writeJson>[1]
+    writeJson(200, payload, rspMsg)
   } catch (err) {
     const msg = `Log fetch failed: ${err instanceof Error ? err.message : String(err)}`
     console.error(msg)
@@ -843,6 +885,24 @@ async function routeMenuNewPost(): Promise<UiResponse> {
 
 async function routeAppInstall(): Promise<TriggerResponse> {
   await reddit.submitCustomPost({title: context.appSlug})
+  // Auto-create "Megathread" and "Event" flair templates if they don't exist
+  try {
+    const {RedditPostService} = await import('./services/reddit/RedditPostService.ts')
+    const rss = new RedditPostService(reddit as any)
+    const flairs = await rss.ensureRequiredFlairs(context.subredditName)
+    // Persist the IDs into settings so the scheduler can use them
+    const {SettingsService} = await import('./services/SettingsService.ts')
+    const {StorageService} = await import('./services/storage/StorageService.ts')
+    const ss = new SettingsService(new StorageService())
+    const update: Record<string, string> = {}
+    if (flairs.megathreadId) update.megathreadFlairTemplateId = flairs.megathreadId
+    if (flairs.eventId) update.eventFlairTemplateId = flairs.eventId
+    if (Object.keys(update).length > 0) {
+      await ss.updateSettings(context.subredditName, update)
+    }
+  } catch (err) {
+    console.warn('[Install] Flair auto-create failed:', err)
+  }
   return {}
 }
 

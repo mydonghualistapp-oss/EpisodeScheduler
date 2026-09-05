@@ -73,6 +73,16 @@ const CAPTURED_PREFIXES = [
   '[UpcomingEp]',
   '[Sync]',
   '[Dedup]',
+  '[AutoClean]',
+  '[AutoClean-Ep]',
+  '[AutoClean-Hub]',
+  '[Repost]',
+  '[Shows]',
+  '[Calendar]',
+  '[SimklTv]',
+  '[SIMKL]',
+  '[SearchService]',
+  '[SearchCache]',
 ]
 
 export function patchConsole(storage: StorageService): void {
@@ -100,7 +110,7 @@ export function patchConsole(storage: StorageService): void {
 
   function extractComponent(msg: string): string {
     const match = msg.match(/^\[([^\]]+)\]/)
-    return match ? match[1] : 'app'
+    return match && match[1] ? match[1] : 'app'
   }
 
   console.log = (...args: unknown[]) => {

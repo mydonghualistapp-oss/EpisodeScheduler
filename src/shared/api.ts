@@ -80,6 +80,7 @@ export type TrackedShowItem = {
   network?: string
   isActive: boolean
   isComplete?: boolean
+  season: number
 }
 
 export type ListTrackedShowsRsp =
@@ -132,6 +133,8 @@ export type EpisodeWithStatus = {
   trackedShowId: string
   /** ScheduledPost ID (used for retry/edit/delete actions) */
   postId?: string
+  /** Number of posted records for this episode (1 = normal, >1 = duplicate) */
+  duplicateCount?: number
 }
 
 export type ScheduledPostStatusForUI =
@@ -143,6 +146,44 @@ export type ScheduledPostStatusForUI =
   | 'failed'
   | 'cancelled'
   | 'archived'
+
+/** Engagement stats for a single episode's Reddit post. */
+export type EpisodeStats = {
+  episodeId: string
+  seasonNumber: number
+  episodeNumber: number
+  title: string
+  /** Net score (upvotes − downvotes). */
+  score: number
+  /** Number of comments on the Reddit post. */
+  numberOfComments: number
+  /** When we last fetched these stats (ISO). */
+  fetchedAt: string
+  /** Reddit post ID that was queried. */
+  redditPostId: string
+}
+
+/** Season-level aggregated statistics. */
+export type SeasonStats = {
+  seasonNumber: number
+  episodesAired: number
+  totalEpisodes: number
+  totalScore: number
+  totalComments: number
+  averageScore: number
+  averageComments: number
+  /** Episode with highest score. */
+  mostEngagingEpisode?: {episodeNumber: number; title: string; score: number}
+  /** Episode with most comments. */
+  mostDiscussedEpisode?: {episodeNumber: number; title: string; numberOfComments: number}
+  /** Per-episode breakdown. */
+  episodes: EpisodeStats[]
+}
+
+/** Response from the episode stats endpoint. */
+export type EpisodeStatsRsp =
+  | {success: true; data: SeasonStats}
+  | ErrorRsp
 
 /** Upcoming schedule item. */
 export type ScheduleItem = {
@@ -229,6 +270,8 @@ export type AppSettingsPayload = {
   stickyCommentEnabled: boolean
   postFlairText?: string
   postFlairTemplateId?: string
+  megathreadFlairTemplateId?: string
+  eventFlairTemplateId?: string
 }
 
 /** Get settings response. */

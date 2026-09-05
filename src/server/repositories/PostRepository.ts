@@ -95,9 +95,15 @@ export class PostRepository {
       'cancelled',
     ]
     const results: ScheduledPost[] = []
+    const seen = new Set<string>()
     for (const status of allStatuses) {
       const posts = await this.getByStatus(status)
-      results.push(...posts.filter(p => p.trackedShowId === trackedShowId))
+      for (const p of posts) {
+        if (p.trackedShowId === trackedShowId && !seen.has(p.id)) {
+          seen.add(p.id)
+          results.push(p)
+        }
+      }
     }
     return results
   }
@@ -145,6 +151,8 @@ export class PostRepository {
    * run concurrently (e.g. dev watch + playtest against the same storage).
    */
   async claimForPosting(id: string): Promise<ScheduledPost | null> {
+    // Re-read immediately before the conditional transition to minimize
+    // the window between check and claim (TOCTOU protection).
     const post = await this.getById(id)
     if (!post) return null
     if (post.redditPostId) {
@@ -163,7 +171,9 @@ export class PostRepository {
     // If a concurrent instance already claimed it, updateStatus returns null.
     const claimed = await this.updateStatus(id, 'posting', undefined, 'scheduled')
     if (!claimed) return null
-    return post
+    // Return the fresh record (with status='posting') so callers see the
+    // latest state rather than stale data from before the transition.
+    return (await this.getById(id)) ?? claimed
   }
 
   /** Update the status of a post (state machine transition).

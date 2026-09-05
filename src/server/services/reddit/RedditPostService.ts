@@ -7,6 +7,7 @@
  * can handle recovery.
  */
 import {reddit as devvitReddit} from '@devvit/web/server'
+import {RichTextBuilder} from '@devvit/reddit'
 
 /**
  * Custom error type so ScheduleService can distinguish Reddit API failures
@@ -60,15 +61,34 @@ export class RedditPostService {
     subreddit: string,
     title: string,
     body: string,
+    artworkUrl?: string,
   ): Promise<string> {
     try {
       const {recordSuccess, recordFailure} = await import('../reddit/RedditHealth.ts')
-      const post = await this.redditApiClient.submitPost({
-        subredditName: subreddit,
-        title,
-        text: body,
-        sendreplies: false,
-      })
+
+      let post
+      if (artworkUrl) {
+        // Use RichTextBuilder to embed the artwork image at the top of the post.
+        // Reddit's new Reddit does not render markdown ![alt](url) in self-posts.
+        const richtext = new RichTextBuilder()
+        richtext.paragraph(p => {
+          p.image({mediaUrl: artworkUrl, caption: 'Episode Artwork'})
+        })
+        this.appendMarkdownToRichtext(richtext, body)
+        post = await this.redditApiClient.submitPost({
+          subredditName: subreddit,
+          title,
+          richtext,
+          sendreplies: false,
+        })
+      } else {
+        post = await this.redditApiClient.submitPost({
+          subredditName: subreddit,
+          title,
+          text: body,
+          sendreplies: false,
+        })
+      }
       void recordSuccess()
       return post.id
     } catch (err) {
@@ -82,6 +102,191 @@ export class RedditPostService {
         'createDiscussionPost',
         code,
       )
+    }
+  }
+
+  /**
+   * Append markdown-formatted body text to a RichTextBuilder, converting
+   * markdown syntax to native Reddit rich text formatting.
+   */
+  private appendMarkdownToRichtext(richtext: RichTextBuilder, body: string): void {
+    const lines = body.split('\n')
+    let i = 0
+    while (i < lines.length) {
+      const line = lines[i]!
+
+      // Blank line = paragraph break (skip)
+      if (line.trim() === '') { i++; continue }
+
+      // Horizontal rule: --- or *** or ___
+      if (/^\s*[-*_]{3,}\s*$/.test(line)) {
+        richtext.horizontalRule()
+        i++
+        continue
+      }
+
+      // Heading: # through ######
+      const headingMatch = line.match(/^(#{1,6})\s+(.*)/)
+      if (headingMatch) {
+        const level = Math.min((headingMatch[1] ?? '').length, 6) as 1|2|3|4|5|6
+        const headingText = headingMatch[2] ?? ''
+        richtext.heading({level}, (h) => {
+          h.rawText(this.stripMarkdownInline(headingText))
+        })
+        i++
+        continue
+      }
+
+      // Blockquote: > line
+      if (line.startsWith('>')) {
+        const bqText = line.replace(/^>\s?/, '')
+        richtext.blockQuote({}, (bq) => {
+          bq.paragraph((p) => {
+            this.appendInlineFormatting(p, bqText)
+          })
+        })
+        i++
+        continue
+      }
+
+      // Regular paragraph: collect consecutive non-blank, non-special lines
+      const paraLines: string[] = []
+      while (i < lines.length) {
+        const li = lines[i]!
+        if (li.trim() === '' ||
+            /^\s*[-*_]{3,}\s*$/.test(li) ||
+            li.startsWith('>') ||
+            /^#{1,6}\s/.test(li)) {
+          break
+        }
+        paraLines.push(li)
+        i++
+      }
+      if (paraLines.length > 0) {
+        const text = paraLines.join('\n')
+        richtext.paragraph((p) => {
+          this.appendInlineFormatting(p, text)
+        })
+      }
+    }
+  }
+
+  /**
+   * Strip markdown inline formatting from text (for headings where
+   * we just want plain text).
+   */
+  private stripMarkdownInline(text: string): string {
+    return text
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/\*\*(.+?)\*\*/g, '$1')
+      .replace(/\*(.+?)\*/g, '$1')
+      .replace(/~~(.+?)~~/g, '$1')
+      .replace(/`(.+?)`/g, '$1')
+  }
+
+  /**
+   * Append text with inline markdown formatting to a RichTextBuilder context.
+   * Handles **bold**, *italic*, ~~strikethrough~~, `code`, >!spoiler!<,
+   * and [text](url) links.
+   */
+  private appendInlineFormatting(
+    ctx: {text: (opts: {text: string; formatting?: any[]}) => void; link: (opts: {url: string; text: string; formatting?: any[]}) => void},
+    text: string,
+  ): void {
+    // Handle **[text](url)** — bold wrapping a link (may have whitespace)
+    let work = text.replace(/\*\*\s*\[([^\]]+)\]\(([^)]+)\)\s*\*\*/g,
+      (_m, linkText: string, url: string) => {
+        ctx.link({url, text: linkText, formatting: [[1, 0, linkText.length]]})
+        return '\x00LINK\x00'
+      })
+    // Handle *[text](url)* — italic wrapping a link
+    work = work.replace(/\*\s*\[([^\]]+)\]\(([^)]+)\)\s*\*/g,
+      (_m, linkText: string, url: string) => {
+        ctx.link({url, text: linkText, formatting: [[2, 0, linkText.length]]})
+        return '\x00LINK\x00'
+      })
+
+    // Split remaining text on [text](url) markdown links
+    const linkRe = /\[([^\]]+)\]\(([^)]+)\)/g
+    let lastIdx = 0
+    let m: RegExpExecArray | null
+    while ((m = linkRe.exec(work)) !== null) {
+      if (m.index > lastIdx) {
+        this.emitFormattedText(ctx, work.slice(lastIdx, m.index))
+      }
+      ctx.link({url: m[2]!, text: m[1]!})
+      lastIdx = m.index + m[0].length
+    }
+    if (lastIdx < work.length) {
+      const remaining = work.slice(lastIdx)
+      const cleaned = remaining.replace(/\x00LINK\x00/g, '')
+      if (cleaned.trim()) this.emitFormattedText(ctx, cleaned)
+    }
+  }
+
+  private emitFormattedText(
+    ctx: {text: (opts: {text: string; formatting?: any[]}) => void},
+    raw: string,
+  ): void {
+    const text = raw.replace(/\x00LINK\x00/g, '').trim()
+    if (!text) return
+    const formatting: [number, number, number][] = []
+    let cleaned = ''
+    let i = 0
+    while (i < text.length) {
+      if (text[i] === '>' && text[i + 1] === '!') {
+        const end = text.indexOf('!<', i + 2)
+        if (end !== -1) {
+          formatting.push([8, cleaned.length, end - i - 2])
+          cleaned += text.slice(i + 2, end)
+          i = end + 2
+          continue
+        }
+      }
+      if (text[i] === '*' && text[i + 1] === '*') {
+        const end = text.indexOf('**', i + 2)
+        if (end !== -1) {
+          formatting.push([1, cleaned.length, end - i - 2])
+          cleaned += text.slice(i + 2, end)
+          i = end + 2
+          continue
+        }
+      }
+      if (text[i] === '*' && text[i + 1] !== '*') {
+        const end = text.indexOf('*', i + 1)
+        if (end !== -1 && text[end - 1] !== '*') {
+          formatting.push([2, cleaned.length, end - i - 1])
+          cleaned += text.slice(i + 1, end)
+          i = end + 1
+          continue
+        }
+      }
+      if (text[i] === '~' && text[i + 1] === '~') {
+        const end = text.indexOf('~~', i + 2)
+        if (end !== -1) {
+          formatting.push([8, cleaned.length, end - i - 2])
+          cleaned += text.slice(i + 2, end)
+          i = end + 2
+          continue
+        }
+      }
+      if (text[i] === '`') {
+        const end = text.indexOf('`', i + 1)
+        if (end !== -1) {
+          formatting.push([64, cleaned.length, end - i - 1])
+          cleaned += text.slice(i + 1, end)
+          i = end + 1
+          continue
+        }
+      }
+      cleaned += text[i]
+      i++
+    }
+    if (!cleaned.trim()) return
+    if (formatting.length > 0) {
+      ctx.text({text: cleaned, formatting})
+    } else {
+      ctx.text({text: cleaned})
     }
   }
 
@@ -223,6 +428,58 @@ export class RedditPostService {
   }
 
   /**
+   * Remove the flair from a post.
+   */
+  async removePostFlair(
+    subredditName: string,
+    postId: string,
+  ): Promise<void> {
+    const fullPostId = (
+      postId.startsWith('t3_') ? postId : `t3_${postId}`
+    ) as `t3_${string}`
+    try {
+      await this.redditApiClient.removePostFlair(subredditName, fullPostId)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      const code = this.inferErrorCode(message)
+      throw new RedditApiError(
+        `Failed to remove flair from post ${postId}: ${message}`,
+        'removePostFlair',
+        code,
+      )
+    }
+  }
+
+  /**
+   * Unsticky a post from Community Highlights.
+   */
+  async unstickyPost(postId: string): Promise<void> {
+    const fullPostId = (
+      postId.startsWith('t3_') ? postId : `t3_${postId}`
+    ) as `t3_${string}`
+    try {
+      const post = await this.redditApiClient.getPostById(fullPostId)
+      if (typeof (post as any).sticky === 'function') {
+        await (post as any).sticky(false)
+      } else {
+        await this.redditApiClient.setStickyPost({
+          postId: fullPostId,
+          subredditName: post.subredditName,
+          sticky: false,
+        })
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      const code = this.inferErrorCode(message)
+      throw new RedditApiError(
+        `Failed to unsticky post ${postId}: ${message}`,
+        'unstickyPost',
+        code,
+      )
+    }
+  }
+
+  /**
    * Fetch the current title and body of an existing Reddit post.
    *
    * This is the source of truth for the edit dialog: the ScheduledPost model
@@ -300,6 +557,25 @@ export class RedditPostService {
   }
 
   /**
+   * Fetch engagement stats (score + comment count) for a single Reddit post.
+   * Returns null if the post cannot be found or fetched.
+   */
+  async getPostEngagement(
+    postId: string,
+  ): Promise<{score: number; numberOfComments: number} | null> {
+    const fullPostId = (
+      postId.startsWith('t3_') ? postId : `t3_${postId}`
+    ) as `t3_${string}`
+
+    try {
+      const post = await this.redditApiClient.getPostById(fullPostId)
+      return {score: post.score, numberOfComments: post.numberOfComments}
+    } catch {
+      return null
+    }
+  }
+
+  /**
    * Delete a previously created post (for rollback/cleanup).
    *
    * @throws {RedditApiError} if the post cannot be found or deleted
@@ -339,5 +615,71 @@ export class RedditPostService {
     if (lower.includes('timeout') || lower.includes('timed out'))
       return 'TIMEOUT'
     return undefined
+  }
+
+  /**
+   * Ensure that "Megathread" and "Event" post-flair templates exist in the
+   * subreddit. If they already exist (matched by text), reuse them. Otherwise
+   * create new ones with distinctive colors.
+   *
+   * Returns the flair template IDs so the caller can persist them in settings.
+   */
+  async ensureRequiredFlairs(
+    subredditName: string,
+  ): Promise<{megathreadId?: string; eventId?: string}> {
+    let existing: Awaited<ReturnType<typeof this.redditApiClient.getPostFlairTemplates>> = []
+    try {
+      existing = await this.redditApiClient.getPostFlairTemplates(subredditName)
+    } catch {
+      // Flair listing may fail on private/new subs — best-effort
+    }
+
+    const findFlair = (text: string) =>
+      existing.find(
+        (f: {text?: string; id?: string}) => f.text?.toLowerCase() === text.toLowerCase(),
+      )
+
+    let megathreadId = findFlair('Megathread')?.id
+    let eventId = findFlair('Event')?.id
+
+    // Create Megathread flair if missing
+    if (!megathreadId) {
+      try {
+        const flair = await this.redditApiClient.createPostFlairTemplate({
+          subredditName,
+          text: 'Megathread',
+          backgroundColor: '#0079D3',
+          textColor: 'light',
+          allowableContent: 'text',
+        })
+        megathreadId = flair.id
+        console.log(`[Flairs] Created "Megathread" flair: ${megathreadId}`)
+      } catch (err) {
+        console.warn(
+          `[Flairs] Failed to create Megathread flair: ${err instanceof Error ? err.message : String(err)}`,
+        )
+      }
+    }
+
+    // Create Event flair if missing
+    if (!eventId) {
+      try {
+        const flair = await this.redditApiClient.createPostFlairTemplate({
+          subredditName,
+          text: 'Event',
+          backgroundColor: '#FF4500',
+          textColor: 'light',
+          allowableContent: 'text',
+        })
+        eventId = flair.id
+        console.log(`[Flairs] Created "Event" flair: ${eventId}`)
+      } catch (err) {
+        console.warn(
+          `[Flairs] Failed to create Event flair: ${err instanceof Error ? err.message : String(err)}`,
+        )
+      }
+    }
+
+    return {megathreadId, eventId}
   }
 }
