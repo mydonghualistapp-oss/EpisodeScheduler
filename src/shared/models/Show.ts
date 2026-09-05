@@ -13,20 +13,28 @@ export interface Show {
   /** Year the show first aired (e.g., 2024). */
   year: number
 
-  /** URL or path to the show's poster/cover image. */
+  /** URL or path to the show's poster/cover image (medium quality, for UI). */
   imageUrl?: string
+
+  /** Full-resolution URL to the show's poster (for post artwork fallback). */
+  originalImageUrl?: string
 
   /** A short synopsis or description of the show. */
   summary?: string
 
   /** Network or streaming platform (e.g., "Netflix", "Crunchyroll", "HBO"). */
-  network?: string
-
-  /** IANA timezone of the primary broadcast (e.g., "America/New_York",
+  network?: string  /** IANA timezone of the primary broadcast (e.g., "America/New_York",
    *  "Asia/Shanghai", "Asia/Tokyo"). Used so discussion posts show the air
    *  time in the show's own timezone with a label (e.g. "9:00 PM EDT") rather
    *  than the subreddit's. Provider-dependent; undefined when unknown. */
   timezone?: string
+
+  /** Content rating (e.g., "TV-MA", "TV-14"). Provider-dependent (SIMKL). */
+  certification?: string
+
+  /** Country of origin (e.g., "US", "GB"). Provider-dependent (SIMKL). */
+  country?: string
+
 
   /** Status of the show (e.g., "Running", "Ended", "To Be Determined"). */
   status?: string
@@ -86,6 +94,9 @@ export interface Show {
    */
   externalId?: string
 
+  /** SIMKL show ID for attribution links (e.g. "https://simkl.com/tv/{simklId}"). */
+  simklId?: number
+
   /**
    * The show's recurring weekly broadcast slot, derived once from
    * AnimeSchedule's timetable and reapplied to every episode's date
@@ -104,6 +115,22 @@ export interface Show {
     time: string
     timezone: string
     lastValidatedAt: string
+  } | null
+
+  /**
+   * Episode override data from AnimeSchedule — tells us about past
+   * schedule deviations (batch drops, early/late airings).
+   *
+   * - `overrideDate`: When the deviation occurred (ISO date).
+   * - `overrideEpisode`: The episode number that aired on that date.
+   * - `episodesAired`: Extra episodes that aired minus one (e.g. 5 = 6 episodes).
+   *
+   * Null if no override exists or AnimeSchedule doesn't track this show.
+   */
+  episodeOverride?: {
+    overrideDate?: string | null
+    overrideEpisode?: number | null
+    episodesAired?: number | null
   } | null
 
   /** When this record was first saved. */

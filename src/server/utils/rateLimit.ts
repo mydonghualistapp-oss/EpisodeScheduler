@@ -60,7 +60,7 @@ export function rateLimitMiddleware(opts: {
   windowSeconds?: number
   /** Human-readable name for logs. */
   name?: string
-}): (reqUrl: string, reqHeaders: Record<string, string | string[] | undefined>) => {blocked: boolean; retryAfterMs: number} {
+}): (reqUrl: string, reqHeaders: Record<string, string | string[] | undefined>) => {allowed: boolean; retryAfterMs: number} {
   const limit = opts.limit ?? 30
   const windowMs = (opts.windowSeconds ?? 60) * 1_000
   const name = opts.name ?? 'api'

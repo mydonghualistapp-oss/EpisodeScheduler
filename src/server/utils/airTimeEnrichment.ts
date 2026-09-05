@@ -1,5 +1,4 @@
-/**
- * Cross-provider air-time enrichment, shared by SyncWorker and EpisodeWorker.
+/** Cross-provider air-time enrichment, shared by SyncWorker and EpisodeWorker.
  *
  * **v2 — weeklyAirSlot cache** (replaces the old per-episode search model):
  *
@@ -26,8 +25,13 @@
 
 import type {Episode} from '../../shared/models/Episode.ts'
 import type {TrackedShow} from '../../shared/models/TrackedShow.ts'
-import {providerRegistry} from '../providers/ProviderRegistry.ts'
 import type {AnimeScheduleProvider} from '../providers/animeschedule/AnimeScheduleProvider.ts'
+import {providerRegistry} from '../providers/ProviderRegistry.ts'
+import {
+  ENRICHMENT_TYPE,
+  type EnrichmentStorage,
+  runOrWait,
+} from '../services/enrichment/EnrichmentGuard.ts'
 import {extractExternalIdFromShowId} from './showUtils.ts'
 
 /** Bump when the enrichment's instant computation changes. Stored episodes
@@ -54,12 +58,21 @@ const SLOT_TZ_VERSION = 2 // v2: donghua flag-based timezone (was v1 with wrong 
  * @returns true if any episode was enriched (caller should persist)
  */
 export function applyWeeklySlotToEpisodes(
-  show: {weeklyAirSlot?: {weekday: number; time: string; timezone: string; lastValidatedAt: string} | null},
+  show: {
+    weeklyAirSlot?: {
+      weekday: number
+      time: string
+      timezone: string
+      lastValidatedAt: string
+    } | null
+  },
   episodes: Episode[],
 ): boolean {
   const slot = show.weeklyAirSlot
   if (!slot) {
-    console.log(`[WeeklySlot] applyWeeklySlotToEpisodes: no slot available — skipping ${episodes.length} episodes`)
+    console.log(
+      `[WeeklySlot] applyWeeklySlotToEpisodes: no slot available — skipping ${episodes.length} episodes`,
+    )
     return false
   }
 
@@ -74,13 +87,17 @@ export function applyWeeklySlotToEpisodes(
     // Extract the date portion from SIMKL's raw.date (YYYY-MM-DDT...)
     const dateStr = ep.airDate?.slice(0, 10)
     if (!dateStr) {
-      console.log(`[WeeklySlot] applyWeeklySlotToEpisodes: no date for S${ep.seasonNumber}E${ep.episodeNumber} (airDate=${ep.airDate ?? 'null'})`)
+      console.log(
+        `[WeeklySlot] applyWeeklySlotToEpisodes: no date for S${ep.seasonNumber}E${ep.episodeNumber} (airDate=${ep.airDate ?? 'null'})`,
+      )
       continue
     }
 
     const airDateTimeUtc = zonedTimeToUtcIso(dateStr, slot.time, slot.timezone)
     if (!airDateTimeUtc) {
-      console.log(`[WeeklySlot] applyWeeklySlotToEpisodes: zonedTimeToUtcIso failed for date=${dateStr} time=${slot.time} tz=${slot.timezone}`)
+      console.log(
+        `[WeeklySlot] applyWeeklySlotToEpisodes: zonedTimeToUtcIso failed for date=${dateStr} time=${slot.time} tz=${slot.timezone}`,
+      )
       continue
     }
 
@@ -109,25 +126,31 @@ export function applyWeeklySlotToEpisodes(
  *   re-validated when `lastValidatedAt` is older than this.
  * @returns true if the show record was modified (caller should persist)
  */
-export async function refreshWeeklyAirSlotIfNeeded(
+async function _doRefreshWeeklyAirSlot(
   trackedShow: TrackedShow,
   autoSyncIntervalMs: number,
 ): Promise<boolean> {
   const show = trackedShow.show
   if (show.source !== 'SIMKL') {
-    console.log(`[WeeklySlot] Skip "${show.title}" — source=${show.source}, not SIMKL`)
+    console.log(
+      `[WeeklySlot] Skip "${show.title}" — source=${show.source}, not SIMKL`,
+    )
     return false // only SIMKL shows use AnimeSchedule enrichment
   }
 
   const route = show.externalId ?? extractExternalIdFromShowId(show.id)
   if (!route) {
-    console.log(`[WeeklySlot] Skip "${show.title}" — no externalId found (show.id=${show.id})`)
+    console.log(
+      `[WeeklySlot] Skip "${show.title}" — no externalId found (show.id=${show.id})`,
+    )
     return false
   }
 
   const asProviderRaw = providerRegistry.getProvider('AnimeSchedule')
   if (!asProviderRaw) {
-    console.log(`[WeeklySlot] Skip "${show.title}" — AnimeSchedule provider not registered`)
+    console.log(
+      `[WeeklySlot] Skip "${show.title}" — AnimeSchedule provider not registered`,
+    )
     return false
   }
   const asProvider = asProviderRaw as AnimeScheduleProvider
@@ -135,7 +158,9 @@ export async function refreshWeeklyAirSlotIfNeeded(
   // Determine whether we need to re-validate.
   const slot = show.weeklyAirSlot
   const now = Date.now()
-  const lastValidated = slot?.lastValidatedAt ? new Date(slot.lastValidatedAt).getTime() : 0
+  const lastValidated = slot?.lastValidatedAt
+    ? new Date(slot.lastValidatedAt).getTime()
+    : 0
   const intervalElapsed = now - lastValidated > autoSyncIntervalMs
 
   // If we already have a slot and the interval hasn't elapsed, skip.
@@ -162,7 +187,7 @@ export async function refreshWeeklyAirSlotIfNeeded(
   try {
     // If the show doesn't have a MAL ID yet (first track from SIMKL),
     // look it up on AnimeSchedule to enable exact timetable matching.
-    let malId = show.malId
+    const malId = show.malId
     if (!malId && show.title) {
       try {
         const resolvedRoute = await asProvider.lookupMalRoute(show.title)
@@ -171,9 +196,16 @@ export async function refreshWeeklyAirSlotIfNeeded(
             `[WeeklySlot] Resolved MAL route for "${show.title}" → "${resolvedRoute}"`,
           )
         }
-      } catch { /* non-fatal — fall back to fuzzy title match */ }
+      } catch {
+        /* non-fatal — fall back to fuzzy title match */
+      }
     }
-    const result = await asProvider.findWeeklySlot(route, show.timezone, show.title, malId)
+    const result = await asProvider.findWeeklySlot(
+      route,
+      show.timezone,
+      show.title,
+      malId,
+    )
     if (!result) {
       // No timetable entry found — show not airing this week.  Only set to
       // null if we never had a slot (first track).  Preserve an existing slot
@@ -188,7 +220,15 @@ export async function refreshWeeklyAirSlotIfNeeded(
       return false
     }
 
-    const {weekday, time, timezone, isDelayed, delayedUntil} = result
+    const {
+      weekday,
+      time,
+      timezone,
+      isDelayed,
+      delayedUntil,
+      episodeOverride,
+      subtractedEpisodeNumber,
+    } = result
 
     // Build the new slot
     const newSlot = {
@@ -213,6 +253,19 @@ export async function refreshWeeklyAirSlotIfNeeded(
       )
     }
 
+    // Store episodeOverride on the show record if present
+    if (episodeOverride) {
+      show.episodeOverride = episodeOverride
+      if (episodeOverride.overrideDate && episodeOverride.overrideEpisode) {
+        const extraEps = (episodeOverride.episodesAired ?? 0) + 1
+        console.log(
+          `[WeeklySlot] Episode override for "${show.title}": ` +
+            `${extraEps} episode(s) aired on ${episodeOverride.overrideDate} ` +
+            `(up to E${episodeOverride.overrideEpisode})`,
+        )
+      }
+    }
+
     if (slotChanged) {
       show.weeklyAirSlot = newSlot
       show.updatedAt = new Date()
@@ -222,7 +275,12 @@ export async function refreshWeeklyAirSlotIfNeeded(
       }
       console.log(
         `[WeeklySlot] Set for "${show.title}": weekday=${weekday} time=${time} tz=${timezone}` +
-          (isDelayed ? ` [delayed${delayedUntil ? ` until ${delayedUntil}` : ''}]` : ''),
+          (isDelayed
+            ? ` [delayed${delayedUntil ? ` until ${delayedUntil}` : ''}]`
+            : '') +
+          (subtractedEpisodeNumber
+            ? ` [batch drop from E${subtractedEpisodeNumber}]`
+            : ''),
       )
       return true
     }
@@ -240,6 +298,18 @@ export async function refreshWeeklyAirSlotIfNeeded(
     )
     return false
   }
+}
+
+export async function refreshWeeklyAirSlotIfNeeded(
+  trackedShow: TrackedShow,
+  autoSyncIntervalMs: number,
+  storage?: EnrichmentStorage,
+): Promise<boolean> {
+  return runOrWait(
+    trackedShow,
+    () => _doRefreshWeeklyAirSlot(trackedShow, autoSyncIntervalMs),
+    {type: ENRICHMENT_TYPE.WEEKLY_SLOT, storage},
+  )
 }
 
 // ── Helpers ─────────────────────────────────────────────────
@@ -267,7 +337,8 @@ function zonedTimeToUtcIso(
     const day = parts[2] ?? 1
     const hour = timeParts[0] ?? 0
     const minute = timeParts[1] ?? 0
-    if ([year, month, day, hour, minute].some(v => Number.isNaN(v))) return undefined
+    if ([year, month, day, hour, minute].some(v => Number.isNaN(v)))
+      return undefined
 
     // Express the wall clock as UTC milliseconds.  This is NOT the final
     // answer — it's the anchor point from which we measure the timezone offset.

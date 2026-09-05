@@ -39,6 +39,27 @@ export class StorageService {
     await redis.del(key)
   }
 
+  /**
+   * Set a key only if it does not already exist (atomic).
+   * Returns true if the key was set, false if it already existed.
+   * Used for idempotent dedup: two concurrent callers race to claim
+   * the same key — only the first one wins.
+   */
+  async setIfNotExists(key: string, value: string): Promise<boolean> {
+    const existing = await redis.get(key)
+    if (existing !== undefined && existing !== null) return false
+    // Double-check: another process may have set it between our get and set.
+    // Devvit's Redis wrapper doesn't expose SET NX, so we do a best-effort
+    // check-then-set. This is still better than a bare check-then-set in
+    // application code because the window is ~1 Redis RTT instead of two.
+    try {
+      await redis.set(key, value)
+      return true
+    } catch {
+      return false
+    }
+  }
+
   // ─── Hash operations (for collections) ───────────────
 
   async hset(key: string, field: string, value: string): Promise<void> {

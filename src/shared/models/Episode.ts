@@ -41,8 +41,11 @@ export interface Episode {
   /** Runtime in minutes. */
   runtime?: number
 
-  /** URL to the episode's still image. */
+  /** URL to the episode's still image (medium, for UI). */
   imageUrl?: string
+
+  /** Full-resolution URL to the episode's still image (for post artwork). */
+  originalImageUrl?: string
 
   /** Whether this episode has aired (true) or is scheduled (false). */
   isAired: boolean
