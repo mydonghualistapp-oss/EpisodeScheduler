@@ -10,6 +10,7 @@ import {EpisodeRepository} from '../repositories/EpisodeRepository.ts'
 import {PostRepository} from '../repositories/PostRepository.ts'
 import {ScheduleService} from '../services/schedule/ScheduleService.ts'
 import {RedditPostService} from '../services/reddit/RedditPostService.ts'
+import {SyncWorker} from '../workers/SyncWorker.ts'
 
 const MAX_CONCURRENT = 3
 
@@ -78,7 +79,7 @@ export async function bulkSync(
   storage: StorageService,
   trackedIds: string[],
 ): Promise<{synced: number; failed: number}> {
-  const scheduleService = new ScheduleService(storage)
+  const syncWorker = new SyncWorker(storage)
   let synced = 0
   let failed = 0
 
@@ -89,7 +90,7 @@ export async function bulkSync(
         const raw = await storage.get(`tracked:${id}`)
         if (!raw) return 'failed' as const
         const tracked = JSON.parse(raw) as TrackedShow
-        await scheduleService.syncTrackedShow(tracked)
+        await syncWorker.syncShow(tracked)
         return 'synced' as const
       } catch {
         return 'failed' as const
