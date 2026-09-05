@@ -50,10 +50,10 @@
         "graphql.anilist.co",
         "api.themoviedb.org",
         "api.trakt.tv",
+        "walter-r2.trakt.tv",
         "api4.thetvdb.com",
-        "api.jikan.moe",
-        "www.episodate.com",
-        "episodate.com"
+        "artworks.thetvdb.com",
+        "api.jikan.moe"
       ]
     }
   },
@@ -86,6 +86,11 @@
       "anilistApiToken": {
         "type": "string",
         "label": "AniList API Token (optional)",
+        "isSecret": true
+      },
+      "tvdbApiKey": {
+        "type": "string",
+        "label": "TVDB API Key",
         "isSecret": true
       }
     }

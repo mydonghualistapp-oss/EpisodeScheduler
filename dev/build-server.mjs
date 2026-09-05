@@ -83,6 +83,20 @@ if (anilistToken) {
   )
 }
 
+// ── TVDB (requires API key for artwork) ────────────────────
+const tvdbApiKey = process.env.TVDB_API_KEY || process.env.THE_TVDB_API_KEY
+if (tvdbApiKey) {
+  console.log(
+    '[build-server] TVDB_API_KEY loaded (' +
+      tvdbApiKey.length +
+      ' chars)',
+  )
+} else {
+  console.warn(
+    '[build-server] TVDB_API_KEY not set — TVDB provider unavailable.',
+  )
+}
+
 const options = {
   bundle: true,
   logLevel: 'warning',
@@ -104,6 +118,9 @@ const options = {
       : 'undefined',
     'process.env.ANILIST_API_TOKEN': anilistToken
       ? `"${anilistToken}"`
+      : 'undefined',
+    'process.env.TVDB_API_KEY': tvdbApiKey
+      ? `"${tvdbApiKey}"`
       : 'undefined',
   },
 }
