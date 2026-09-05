@@ -16,6 +16,7 @@ import {
   DashboardPage,
   GeneralSettingsPage,
   LogsPage,
+  PostsPage,
   PostSettingsPage,
   SearchPage,
   TemplatesPage,
@@ -428,14 +429,19 @@ function init(): void {
   new TemplatesPage(templatesEl)
   new GeneralSettingsPage(settingsEl)
 
-  // Logs page — mounted lazily on first visit to avoid unnecessary API calls
+  // Logs + Posts pages — mounted lazily on first visit to avoid unnecessary API calls
   const logsEl = document.getElementById('page-logs')!
+  const postsEl = document.getElementById('page-posts')!
   let logsPage: LogsPage | null = null
+  let postsPage: PostsPage | null = null
   document.querySelectorAll('.sidebar-item').forEach(item => {
     item.addEventListener('click', () => {
       const page = (item as HTMLElement).dataset.page!
       if (page === 'logs' && !logsPage) {
         logsPage = new LogsPage(logsEl)
+      }
+      if (page === 'posts' && !postsPage) {
+        postsPage = new PostsPage(postsEl)
       }
     })
   })

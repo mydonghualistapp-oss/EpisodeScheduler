@@ -1349,6 +1349,21 @@
       color: var(--danger);
       margin-top: 4px;
     }
+    .ep-grid-dup-badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 600;
+      color: #fff;
+      background: var(--danger, #e74c3c);
+      border-radius: 4px;
+      padding: 2px 6px;
+      cursor: pointer;
+      margin-top: 4px;
+      flex-shrink: 0;
+    }
+    .ep-grid-dup-badge:hover {
+      opacity: 0.85;
+    }
     .ep-grid-menu-btn {
       background: none;
       border: none;
@@ -2009,6 +2024,148 @@
         transform: rotate(360deg);
       }
     }
+    /* ── Engagement Statistics ────────────────────────────── */
+    .stats-panel {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      margin-bottom: 12px;
+    }
+    .stats-header {
+      font-size: 16px;
+      font-weight: 700;
+      margin-bottom: 10px;
+      color: var(--text);
+    }
+    .stats-summary {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px 20px;
+      font-size: 13px;
+      color: var(--text-secondary);
+      margin-bottom: 8px;
+    }
+    .stats-summary strong {
+      color: var(--text);
+    }
+    .stats-highlights {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 16px;
+      font-size: 13px;
+      margin-bottom: 10px;
+    }
+    .stats-highlight {
+      color: var(--accent);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .stats-episodes {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      max-height: 200px;
+      overflow-y: auto;
+    }
+    .stats-episode-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 4px 8px;
+      border-radius: 4px;
+      font-size: 13px;
+      font-family: var(--font-mono);
+    }
+    .stats-episode-row:hover {
+      background: rgba(255,255,255,0.04);
+    }
+    .stats-episode-row.stats-top {
+      background: rgba(255,69,0,0.08);
+    }
+    .stats-ep-label {
+      font-weight: 700;
+      min-width: 55px;
+    }
+    .stats-ep-score {
+      color: var(--accent);
+      min-width: 70px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .stats-ep-comments {
+      color: var(--text-secondary);
+      min-width: 70px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .stats-star {
+      color: #f5a623;
+    }
+    .stats-icon {
+      width: 14px;
+      height: 14px;
+      flex-shrink: 0;
+    }
+    .stats-icon-fire { color: #ff6b35; }
+    .stats-icon-upvote { color: var(--accent); }
+    .stats-icon-comment { color: var(--text-secondary); }
+    .stats-icon-star { color: #f5a623; width: 16px; height: 16px; }
+    .stats-toggle-btn {
+      margin-bottom: 8px;
+    }
+    .stats-modal-overlay {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: rgba(0,0,0,0.5);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+      padding: 16px;
+    }
+    .stats-modal {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      width: 100%;
+      max-width: 500px;
+      max-height: 80vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .stats-modal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      font-weight: 700;
+      font-size: 16px;
+    }
+    .stats-modal-close {
+      background: none;
+      border: none;
+      color: var(--text-secondary);
+      font-size: 18px;
+      cursor: pointer;
+      padding: 4px 8px;
+      border-radius: 4px;
+    }
+    .stats-modal-close:hover {
+      background: rgba(255,255,255,0.08);
+    }
+    .stats-modal-body {
+      padding: 16px;
+      overflow-y: auto;
+    }
     </style>
   </head>
   <body>
@@ -2250,6 +2407,22 @@
               </svg>
               Countdown
             </button>
+            <button type="button" class="sidebar-item" data-page="posts">
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <title>Posts</title>
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+              </svg>
+              Posts
+            </button>
             <button type="button" class="sidebar-item" data-page="templates">
               <svg
                 width="18"
@@ -2312,6 +2485,7 @@
           <div class="page" id="page-search"></div>
           <div class="page" id="page-postsettings"></div>
           <div class="page" id="page-countdown"></div>
+          <div class="page" id="page-posts"></div>
           <div class="page" id="page-templates"></div>
           <div class="page" id="page-settings"></div>
           <div class="page" id="page-logs"></div>
