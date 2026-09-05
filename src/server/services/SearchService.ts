@@ -16,6 +16,7 @@
  */
 import type {ProviderRegistry} from '../providers/ProviderRegistry.ts'
 import type {ProviderSearchResult} from '../providers/types.ts'
+import {SearchCache} from './cache/SearchCache.ts'
 
 const MIN_RELEVANCE = 0.25
 
@@ -90,9 +91,11 @@ function scoreTitleRelevance(query: string, title: string): number {
 
 export class SearchService {
   private readonly registry: ProviderRegistry
+  private readonly searchCache: SearchCache
 
   constructor(registry: ProviderRegistry) {
     this.registry = registry
+    this.searchCache = new SearchCache()
   }
 
   /**
@@ -110,46 +113,28 @@ export class SearchService {
     shows: ProviderSearchResult['show'][]
     providerStatus: {total: number; succeeded: number; failed: number}
   }> {
-    const tvmaze = this.registry.getProvider('TVMaze')
+    // Use the search cache to prevent repeated identical queries from
+    // hitting SIMKL/TVMaze. The cache normalizes queries so "Dark Matter",
+    // " dark matter ", and "DARK MATTER" all map to the same entry.
+    return this.searchCache.getOrCompute('search', query, async () => {
+      return this._searchShowsUncached(query)
+    })
+  }
+
+  /** Internal uncached search — called by the cache on miss/expiry. */
+  private async _searchShowsUncached(query: string): Promise<{
+    shows: ProviderSearchResult['show'][]
+    providerStatus: {total: number; succeeded: number; failed: number}
+  }> {
+    // TVMaze is the primary source for Western TV; TVDB is the fallback
+    // when a show isn't on TVMaze (e.g. some international or niche shows).
     const [tvmazeResult, animeResult] = await Promise.all([
-      tvmaze
-        ? tvmaze
-            .searchShows(query)
-            .then(
-              (
-                results,
-              ): {
-                results: ProviderSearchResult[]
-                succeeded: number
-                failed: number
-              } => {
-                console.log(
-                  `[SearchService] TVMaze returned ${results.length} results for "${query}"`,
-                )
-                return {results, succeeded: 1, failed: 0}
-              },
-            )
-            .catch(err => {
-              console.error(
-                `[SearchService] TVMaze search failed for "${query}":`,
-                err instanceof Error ? err.message : err,
-              )
-              return {
-                results: [] as ProviderSearchResult[],
-                succeeded: 0,
-                failed: 1,
-              }
-            })
-        : Promise.resolve({
-            results: [] as ProviderSearchResult[],
-            succeeded: 0,
-            failed: 0,
-          }),
+      this.registry.searchWithFallback('TVMaze', 'TVDB', query),
       this.registry.searchWithFallback('SIMKL', 'AnimeSchedule', query),
     ])
 
     console.log(
-      `[SearchService] TVMaze: ${tvmazeResult.results.length}, Anime path (SIMKL→AnimeSchedule): ${animeResult.results.length}`,
+      `[SearchService] TVMaze→TVDB: ${tvmazeResult.results.length}, Anime path (SIMKL→AnimeSchedule): ${animeResult.results.length}`,
     )
 
     // Score every result by text relevance to the query, not just provider confidence.
@@ -225,10 +210,13 @@ export class SearchService {
     return {
       shows: merged.map(r => r.show),
       providerStatus: {
-        total: (tvmaze ? 1 : 0) + animeResult.providerStatus.total,
+        total: tvmazeResult.providerStatus.total + animeResult.providerStatus.total,
         succeeded:
-          tvmazeResult.succeeded + animeResult.providerStatus.succeeded,
-        failed: tvmazeResult.failed + animeResult.providerStatus.failed,
+          tvmazeResult.providerStatus.succeeded +
+          animeResult.providerStatus.succeeded,
+        failed:
+          tvmazeResult.providerStatus.failed +
+          animeResult.providerStatus.failed,
       },
     }
   }
