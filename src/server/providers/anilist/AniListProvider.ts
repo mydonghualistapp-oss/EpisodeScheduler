@@ -114,7 +114,18 @@ export class AniListProvider implements IEpisodeProvider {
     this.apiToken = apiToken?.trim() ? apiToken.trim() : null
   }
 
-  /** POST a GraphQL query. Returns parsed `data` or null on any failure. */
+  /**
+   * POST a GraphQL query with retry + exponential backoff.
+   * Network/timeout errors (including gRPC transport failures like
+   * "2 UNKNOWN: failed to get 200 response after N attempts") are
+   * retried up to MAX_RETRIES times with increasing delays.
+   * HTTP 4xx errors are NOT retried (client errors won't self-resolve).
+   * HTTP 5xx / rate-limit errors ARE retried.
+   */
+  private static readonly MAX_RETRIES = 3
+  private static readonly BASE_DELAY_MS = 1_000
+  private static readonly TIMEOUT_MS = 15_000
+
   private async gql<T>(
     query: string,
     variables: Record<string, unknown>,
@@ -125,25 +136,54 @@ export class AniListProvider implements IEpisodeProvider {
     }
     if (this.apiToken) headers.Authorization = `Bearer ${this.apiToken}`
 
-    try {
-      const r = await fetch(ANILIST_URL, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({query, variables}),
-        signal: AbortSignal.timeout(10_000),
-      })
-      if (!r.ok) {
-        console.error(`[AniList] GraphQL request failed: ${r.status}`)
+    const maxRetries = AniListProvider.MAX_RETRIES
+    const baseDelay = AniListProvider.BASE_DELAY_MS
+
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      try {
+        const r = await fetch(ANILIST_URL, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({query, variables}),
+          signal: AbortSignal.timeout(AniListProvider.TIMEOUT_MS),
+        })
+
+        if (!r.ok) {
+          // Retry on 5xx and 429 (rate-limit); don't retry 4xx client errors.
+          const retryable = r.status >= 500 || r.status === 429
+          if (retryable && attempt < maxRetries) {
+            const delay = baseDelay * 2 ** attempt
+            console.warn(
+              `[AniList] HTTP ${r.status} (attempt ${attempt + 1}/${maxRetries + 1}) — retrying in ${delay}ms`,
+            )
+            await new Promise(resolve => setTimeout(resolve, delay))
+            continue
+          }
+          console.error(`[AniList] GraphQL request failed: HTTP ${r.status}`)
+          return null
+        }
+
+        const json = (await r.json()) as {data?: T}
+        return json.data ?? null
+      } catch (err) {
+        // Network / timeout / gRPC transport errors — retry with backoff.
+        if (attempt < maxRetries) {
+          const delay = baseDelay * 2 ** attempt
+          const msg = err instanceof Error ? err.message : String(err)
+          console.warn(
+            `[AniList] Network error (attempt ${attempt + 1}/${maxRetries + 1}): ${msg} — retrying in ${delay}ms`,
+          )
+          await new Promise(resolve => setTimeout(resolve, delay))
+          continue
+        }
+        console.error(
+          `[AniList] Request error after ${maxRetries + 1} attempts: ${err instanceof Error ? err.message : String(err)}`,
+        )
         return null
       }
-      const json = (await r.json()) as {data?: T}
-      return json.data ?? null
-    } catch (err) {
-      console.error(
-        `[AniList] Request error: ${err instanceof Error ? err.message : String(err)}`,
-      )
-      return null
     }
+
+    return null
   }
 
   async searchShows(query: string): Promise<ProviderSearchResult[]> {

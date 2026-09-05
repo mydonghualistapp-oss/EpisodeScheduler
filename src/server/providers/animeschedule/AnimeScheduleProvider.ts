@@ -71,6 +71,15 @@ interface AnimeScheduleCategory {
 }
 
 /** The plain "Anime" object — from /anime and /anime/{slug}. No donghua field. */
+interface AnimeScheduleEpisodeOverride {
+  /** The date when the episode override occurred. */
+  overrideDate?: string | null
+  /** The episode number that aired on the override date. */
+  overrideEpisode?: number | null
+  /** Number of episodes that aired on the override date minus one (e.g. 5 = episodes 7-12). */
+  episodesAired?: number | null
+}
+
 interface AnimeScheduleAnime {
   id: string
   title: string
@@ -86,6 +95,12 @@ interface AnimeScheduleAnime {
   delayedFrom?: string | null
   /** ISO date when the delay is expected to end (if delayed). */
   delayedUntil?: string | null
+  /** When episodes aired on dates different from the regular schedule. */
+  episodeOverride?: AnimeScheduleEpisodeOverride | null
+  /** Sub-specific episode override. */
+  subEpisodeOverride?: AnimeScheduleEpisodeOverride | null
+  /** Dub-specific episode override. */
+  dubEpisodeOverride?: AnimeScheduleEpisodeOverride | null
   createdAt?: string | null
   imageVersionRoute?: string | null
   websites?: {
@@ -109,6 +124,8 @@ interface AnimeScheduleTimetableAnime {
   status?: string | null
   episodeDate?: string | null
   episodeNumber?: number | null
+  /** Lowest episode number when multiple episodes air. Full range: subtractedEpisodeNumber → episodeNumber. */
+  subtractedEpisodeNumber?: number | null
   episodes?: number | null
   donghua: boolean
   airingStatus?: string | null // 'airing' | 'aired' | 'unaired' | 'delayed-air'
@@ -278,6 +295,10 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
     // So this returns the one currently-relevant episode (useful for
     // "next episode airing"), not full history — TVMaze remains the
     // better source for full episode-by-episode history where available.
+    //
+    // NEW: When subtractedEpisodeNumber is set, multiple episodes aired
+    // on the same date (a batch drop). We expand the range into individual
+    // episodes so the scheduler creates posts for each one.
     const timetableEntry = await this.findInTimetable(showExternalId)
     if (!timetableEntry?.episodeDate) return []
 
@@ -289,31 +310,30 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
 
     let airDateTime = new Date(timetableEntry.episodeDate)
     let episodeNumber = timetableEntry.episodeNumber as number
+    let startEpisode = timetableEntry.subtractedEpisodeNumber ?? episodeNumber
 
     // If the current timetable entry has already aired, project the NEXT
     // episode (+7 days, +1 ep). AnimeSchedule's website computes this
     // client-side as leadingAiredEpisode + 1 with air date +7 days from
     // the last aired timestamp — we replicate that heuristic here.
-    //
-    // Known limitation: delayed/irregular schedules (hiatus weeks, split
-    // cours, irregular releases) won't be corrected by +7/+1. The site
-    // uses a subtractedEpisode attribute (visible in HTML data-attrs)
-    // to adjust for this — but the /timetables API response does not
-    // appear to expose an equivalent field.
     if (timetableEntry.airingStatus === 'aired') {
       airDateTime = new Date(airDateTime.getTime() + 7 * 86_400_000)
+      // For already-aired batch drops, advance past the entire range
       episodeNumber = episodeNumber + 1
+      startEpisode = episodeNumber
     }
 
-    const extId = `${showExternalId}-${episodeNumber}`
-
-    return [
-      {
+    // Expand batch drops: if subtractedEpisodeNumber < episodeNumber,
+    // multiple episodes aired on the same date. Create an episode for each.
+    const episodes: Episode[] = []
+    for (let ep = startEpisode; ep <= episodeNumber; ep++) {
+      const extId = `${showExternalId}-${ep}`
+      episodes.push({
         id: `animeschedule-ep-${extId}`,
         showId: showExternalId,
         externalId: extId,
         seasonNumber: 1,
-        episodeNumber: episodeNumber,
+        episodeNumber: ep,
         title: timetableEntry.title,
         airDate: toISODate(airDateTime),
         airTime: toISOTime(airDateTime),
@@ -321,8 +341,9 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
         isAired: airDateTime <= new Date(),
         createdAt: new Date(),
         updatedAt: new Date(),
-      },
-    ]
+      })
+    }
+    return episodes
   }
 
   async getSchedule(date: string): Promise<Episode[]> {
@@ -478,7 +499,7 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
     if (!target) return undefined
     const matched = all.find(t => {
       const candidates = [t.title, t.english, t.romaji, t.native]
-        .filter(Boolean)
+        .filter((s): s is string => Boolean(s))
         .map(normalise)
         .filter(c => c.length > 2) // skip empty/short strings (e.g. CJK-only names normalise to empty)
       return candidates.some(
@@ -519,6 +540,14 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
     isDonghua: boolean
     isDelayed: boolean
     delayedUntil?: string | null
+    /** Episode override from AnimeSchedule (past schedule deviations / batch drops). */
+    episodeOverride?: {
+      overrideDate?: string | null
+      overrideEpisode?: number | null
+      episodesAired?: number | null
+    } | null
+    /** Subtracted episode number when multiple episodes air at once. */
+    subtractedEpisodeNumber?: number | null
   } | null> {
     try {
       const timetableEntry = await this.findInTimetable(route, showTitle, malId)
@@ -558,12 +587,12 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
       const mm = get('minute').padStart(2, '0')
       const time = `${hh}:${mm}`
 
-      // Check delay status from the /anime/{slug} detail endpoint.
-      // Only call it if the show might be delayed — this adds one extra
-      // API call per validation, but the detail endpoint is cheap (not
-      // the expensive timetable fetch).
+      // Fetch /anime/{slug} detail for delay status AND episodeOverride data.
+      // This is one extra API call per validation, but the detail endpoint
+      // is cheap (not the expensive timetable fetch) and gives us both.
       let isDelayed = false
       let delayedUntil: string | null = null
+      let episodeOverride: AnimeScheduleAnime['episodeOverride'] = null
       try {
         const url = `${this.baseUrl}/anime/${route}`
         const resp = await fetch(url, {
@@ -577,13 +606,21 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
             isDelayed = true
             delayedUntil = raw.delayedUntil ?? null
           }
+          // Grab episodeOverride — tells us about past batch drops / schedule deviations
+          episodeOverride = raw.episodeOverride ?? raw.subEpisodeOverride ?? raw.dubEpisodeOverride ?? null
         }
       } catch {
-        // Non-critical — if we can't check delay status, treat as not delayed
+        // Non-critical — if we can't check delay/override, treat as not delayed
         // and let the normal interval handle re-validation.
       }
 
-      return {weekday, time, timezone, isDonghua: timetableEntry.donghua, isDelayed, delayedUntil}
+      return {
+        weekday, time, timezone,
+        isDonghua: timetableEntry.donghua,
+        isDelayed, delayedUntil,
+        episodeOverride,
+        subtractedEpisodeNumber: timetableEntry.subtractedEpisodeNumber ?? null,
+      }
     } catch {
       return null
     }

@@ -74,6 +74,11 @@ export interface TrackedShow {
   /** Reddit post ID (t3_...) of this show's Discussion Hub post, once created. */
   hubPostId?: string
 
+  /** Previous hub post IDs that were replaced. Used by auto-clean to
+   *  delete orphaned hubs even if a moderator removed them from the sub
+   *  (searchPosts won't find removed posts, but we know the IDs). */
+  hubPostHistory?: string[]
+
   /** Hash of the last hub body written, to avoid redundant edits every tick. */
   hubBodyHash?: string
 

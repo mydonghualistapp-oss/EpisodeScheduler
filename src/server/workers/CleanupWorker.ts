@@ -2,7 +2,7 @@
  * Worker responsible for maintenance and cleanup tasks.
  * Runs on a longer interval than the scheduler tick.
  */
-import type {ScheduledPostStatus} from '../../shared/models/ScheduledPost.ts'
+import type {ScheduledPost, ScheduledPostStatus} from '../../shared/models/ScheduledPost.ts'
 import {createEvent, eventBus} from '../events/index.ts'
 import {EpisodeRepository} from '../repositories/EpisodeRepository.ts'
 import {PostRepository} from '../repositories/PostRepository.ts'
@@ -197,7 +197,9 @@ export class CleanupWorker {
           (a, b) =>
             new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
         )
-        const [keeper, ...dups] = group
+        const [keeperRaw, ...dups] = group
+        // group.length > 1 is guaranteed above, so the newest record exists.
+        const keeper = keeperRaw! as ScheduledPost
         for (const dup of dups) {
           allDuplicates.push({dup, keeper})
         }
@@ -271,6 +273,7 @@ export class CleanupWorker {
       if (!raw) continue
       const tracked = JSON.parse(raw) as {
         hubPostId?: string
+        hubBodyHash?: string
         show: {title: string; id: string}
         subreddit: string
       }

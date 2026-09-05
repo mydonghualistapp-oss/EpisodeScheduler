@@ -75,6 +75,11 @@ export interface ScheduledPost {
 
   /** When this record was last updated. */
   updatedAt: Date
+
+  /** True when this post was created with the "Event" flair (upcoming
+   *  episode currently airing). The scheduler switches it to the show's
+   *  regular flair after the episode duration expires. */
+  eventFlairActive?: boolean
 }
 
 /**

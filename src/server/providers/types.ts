@@ -37,4 +37,13 @@ export interface IEpisodeProvider {
 
   /** Whether this provider is currently available/healthy. */
   isAvailable(): Promise<boolean>
+
+  /**
+   * Get artwork/image URL for a specific episode (optional).
+   * Used for discussion thread artwork. Providers that don't support
+   * episode-level artwork can omit this method.
+   * @param episodeExternalId - The provider's external episode ID
+   * @returns Image URL or undefined if no artwork available
+   */
+  getEpisodeArtwork?(episodeExternalId: string): Promise<string | undefined>
 }

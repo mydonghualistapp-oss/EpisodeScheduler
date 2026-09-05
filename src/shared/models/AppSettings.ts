@@ -57,6 +57,20 @@ export interface AppSettings {
   /** Template for the sticky comment body. */
   stickyCommentTemplate?: string
 
+  /** Whether to automatically sticky episode discussion posts. */
+  autoStickyPosts?: boolean
+
+  /** Whether to automatically distinguish episode posts as moderator. */
+  autoDistinguishPosts?: boolean
+
+  /** Flair template ID for "Megathread" label on hub posts. */
+  megathreadFlairTemplateId?: string
+
+  /** Flair template ID for "Event" label on upcoming episode posts.
+   *  Applied when the episode is currently airing, then switched to the
+   *  show's regular flair after the episode duration expires. */
+  eventFlairTemplateId?: string
+
   /** When settings were first saved. */
   createdAt: Date
 

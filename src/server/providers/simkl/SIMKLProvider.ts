@@ -18,6 +18,26 @@ import type {Show} from '../../../shared/models/Show.ts'
 import {serverConfig} from '../../config/index.ts'
 import type {IEpisodeProvider, ProviderSearchResult} from '../types.ts'
 
+/** Daily request counter for SIMKL API. The free tier allows 1,000 req/day.
+ * Track requests and stop before hitting the limit. */
+let dailyRequestCount = 0
+let dailyRequestDate = ''
+const DAILY_REQUEST_LIMIT = 900 // leave 100 buffer for 1,000 limit
+
+export function trackSimklRequest(): boolean {
+  const today = new Date().toISOString().slice(0, 10)
+  if (dailyRequestDate !== today) {
+    dailyRequestDate = today
+    dailyRequestCount = 0
+  }
+  dailyRequestCount++
+  if (dailyRequestCount > DAILY_REQUEST_LIMIT) {
+    console.warn(`[SIMKL] Daily request limit reached (${dailyRequestCount}/${DAILY_REQUEST_LIMIT}) — skipping`) 
+    return false
+  }
+  return true
+}
+
 const DEBUG = serverConfig.simklDebug
 function debugLog(...args: unknown[]): void {
   if (DEBUG) console.log('[SIMKL DEBUG]', ...args)
@@ -111,7 +131,7 @@ interface SimklEpisode {
 
 export class SIMKLProvider implements IEpisodeProvider {
   readonly name = 'SIMKL'
-  private readonly clientId: string
+  readonly clientId: string
   private apiToken: string | null
 
   constructor(clientId: string) {
@@ -136,6 +156,7 @@ export class SIMKLProvider implements IEpisodeProvider {
   }
 
   async searchShows(query: string): Promise<ProviderSearchResult[]> {
+    if (!trackSimklRequest()) return []
     debugLog('Search query:', query)
     // extended=full adds `status` (and more) to each search hit so the
     // SearchService can filter out ended/cancelled shows.
@@ -147,7 +168,8 @@ export class SIMKLProvider implements IEpisodeProvider {
       signal: AbortSignal.timeout(10_000),
     })
     if (r.status === 429) {
-      console.error('SIMKL rate limited')
+      console.warn('[SIMKL] Rate limited (429) — daily counter set to limit')
+      dailyRequestCount = DAILY_REQUEST_LIMIT + 1
       return []
     }
     if (!r.ok) {
@@ -190,11 +212,17 @@ export class SIMKLProvider implements IEpisodeProvider {
   }
 
   async getShow(externalId: string): Promise<Show | null> {
+    if (!trackSimklRequest()) return null
     const url = this.buildUrl(`/anime/${externalId}?extended=full`)
     const r = await fetch(url, {
       headers: this.authHeaders(),
       signal: AbortSignal.timeout(10_000),
     })
+    if (r.status === 429) {
+      console.warn('[SIMKL] Rate limited on getShow (429) — daily counter set to limit')
+      dailyRequestCount = DAILY_REQUEST_LIMIT + 1
+      return null
+    }
     if (!r.ok) return null
     const detail = (await r.json()) as SimklAnimeDetail
     // SIMKL returns HTTP 200 with a generic trending/related listing when the
@@ -214,12 +242,18 @@ export class SIMKLProvider implements IEpisodeProvider {
   }
 
   async getEpisodes(showExternalId: string): Promise<Episode[]> {
+    if (!trackSimklRequest()) return []
     debugLog('Fetching episodes for show ID:', showExternalId)
     const url = this.buildUrl(`/anime/episodes/${showExternalId}`)
     const r = await fetch(url, {
       headers: this.authHeaders(),
       signal: AbortSignal.timeout(15_000),
     })
+    if (r.status === 429) {
+      console.warn(`[SIMKL] Rate limited on getEpisodes (429) for ${showExternalId} — daily counter set to limit`)
+      dailyRequestCount = DAILY_REQUEST_LIMIT + 1
+      return []
+    }
     if (!r.ok) {
       console.error(`SIMKL episodes failed (${r.status}) for ${showExternalId}`)
       return []
@@ -340,6 +374,7 @@ export class SIMKLProvider implements IEpisodeProvider {
       timezone: countryToTimezone(item.country),
       status: item.status ?? undefined,
       type: (item.type ?? item.anime_type)?.toLowerCase(),
+      simklId,
       source: 'SIMKL',
       createdAt: new Date(),
       updatedAt: new Date(),
@@ -366,6 +401,7 @@ export class SIMKLProvider implements IEpisodeProvider {
       producers: d.producers?.length ? d.producers.map(p => p.name) : undefined,
       language: d.country?.toLowerCase(),
       type: d.anime_type?.toLowerCase(),
+      simklId,
       source: 'SIMKL',
       createdAt: new Date(),
       updatedAt: new Date(),
