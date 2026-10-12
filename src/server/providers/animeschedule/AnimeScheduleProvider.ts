@@ -50,7 +50,10 @@ const TIMETABLE_CACHE_TTL_MS = 15 * 60 * 1000 // 15 min — matches the app's ow
 
 /** Extract a numeric ID from a URL using a regex with a capture group.
  *  Returns undefined if the URL is missing or the regex doesn't match. */
-function extractIdFromUrl(url: string | undefined, pattern: RegExp): number | undefined {
+function extractIdFromUrl(
+  url: string | undefined,
+  pattern: RegExp,
+): number | undefined {
   if (!url) return undefined
   const match = url.match(pattern)
   return match?.[1] ? Number(match[1]) : undefined
@@ -230,7 +233,9 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
       return []
     }
     if (!response.ok) {
-      console.debug(`AnimeSchedule search: endpoint returned ${response.status} (non-fatal, falling back to timetable)`)
+      console.debug(
+        `AnimeSchedule search: endpoint returned ${response.status} (non-fatal, falling back to timetable)`,
+      )
       return []
     }
 
@@ -284,7 +289,9 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
           `[AnimeSchedule] Cached MAL ${detail.malId} → route "${route}" for "${showTitle}"`,
         )
       }
-    } catch { /* non-fatal — timetable match still works without MAL cache */ }
+    } catch {
+      /* non-fatal — timetable match still works without MAL cache */
+    }
     return route
   }
 
@@ -494,7 +501,10 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
     // route is a SIMKL ID, not an AnimeSchedule slug).
     if (!showTitle) return undefined
     const normalise = (s: string) =>
-      s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+      s
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim()
     const target = normalise(showTitle)
     if (!target) return undefined
     const matched = all.find(t => {
@@ -562,7 +572,7 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
       // a Chinese show), so prefer the authoritative AnimeSchedule flag.
       const timezone = timetableEntry.donghua
         ? 'Asia/Shanghai'
-        : showTimezone ?? 'Asia/Tokyo'
+        : (showTimezone ?? 'Asia/Tokyo')
 
       // AnimeSchedule timetable dates are UTC ("Z" suffix), but we need
       // the weekday + time in the SHOW's local timezone so that e.g.
@@ -607,7 +617,11 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
             delayedUntil = raw.delayedUntil ?? null
           }
           // Grab episodeOverride — tells us about past batch drops / schedule deviations
-          episodeOverride = raw.episodeOverride ?? raw.subEpisodeOverride ?? raw.dubEpisodeOverride ?? null
+          episodeOverride =
+            raw.episodeOverride ??
+            raw.subEpisodeOverride ??
+            raw.dubEpisodeOverride ??
+            null
         }
       } catch {
         // Non-critical — if we can't check delay/override, treat as not delayed
@@ -615,9 +629,12 @@ export class AnimeScheduleProvider implements IEpisodeProvider {
       }
 
       return {
-        weekday, time, timezone,
+        weekday,
+        time,
+        timezone,
         isDonghua: timetableEntry.donghua,
-        isDelayed, delayedUntil,
+        isDelayed,
+        delayedUntil,
         episodeOverride,
         subtractedEpisodeNumber: timetableEntry.subtractedEpisodeNumber ?? null,
       }

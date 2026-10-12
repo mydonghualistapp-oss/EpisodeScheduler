@@ -125,7 +125,7 @@ export class SchedulerJob {
     }
   }
 
-    /**
+  /**
    * Run a single schedule tick: load tracked shows, discover new episodes,
    * schedule due posts, and post anything that's ready.
    *
@@ -134,8 +134,7 @@ export class SchedulerJob {
    */
   async runScheduleTick(): Promise<string> {
     const trackedShows = await this.loadTrackedShows()
-    const result =
-      await this.scheduleService.processScheduleTick(trackedShows)
+    const result = await this.scheduleService.processScheduleTick(trackedShows)
     const msg =
       `[Scheduler] Tick: ${result.discovered} discovered, ` +
       `${result.scheduled} scheduled, ${result.posted} posted (pid=${process.pid})`

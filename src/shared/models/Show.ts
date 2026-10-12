@@ -23,7 +23,7 @@ export interface Show {
   summary?: string
 
   /** Network or streaming platform (e.g., "Netflix", "Crunchyroll", "HBO"). */
-  network?: string  /** IANA timezone of the primary broadcast (e.g., "America/New_York",
+  network?: string /** IANA timezone of the primary broadcast (e.g., "America/New_York",
    *  "Asia/Shanghai", "Asia/Tokyo"). Used so discussion posts show the air
    *  time in the show's own timezone with a label (e.g. "9:00 PM EDT") rather
    *  than the subreddit's. Provider-dependent; undefined when unknown. */
@@ -34,7 +34,6 @@ export interface Show {
 
   /** Country of origin (e.g., "US", "GB"). Provider-dependent (SIMKL). */
   country?: string
-
 
   /** Status of the show (e.g., "Running", "Ended", "To Be Determined"). */
   status?: string

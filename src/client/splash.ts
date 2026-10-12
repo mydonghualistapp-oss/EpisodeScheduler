@@ -16,8 +16,8 @@ import {
   DashboardPage,
   GeneralSettingsPage,
   LogsPage,
-  PostsPage,
   PostSettingsPage,
+  PostsPage,
   SearchPage,
   TemplatesPage,
 } from './pages/index.ts'
@@ -461,9 +461,10 @@ function init(): void {
   // stay hidden until it resolves so they never flash the wrong state.
   const api = useApiClient()
   void (async () => {
-    const [session, countdowns] = await Promise.all([
+    const [session, countdowns, appInfo] = await Promise.all([
       api.getSession(),
       api.getPublicCountdowns(),
+      api.getAppInfo(),
     ])
     isModerator = session.isModerator
     subredditName = session.subreddit
@@ -472,6 +473,22 @@ function init(): void {
     renderLandingButton()
     applyAccessState()
     applyPresentation()
+
+    // Version badge in the sidebar footer — visible on every page, so
+    // moderators can always see what their community is running. Hidden in
+    // dev, where the platform reports no version.
+    if (appInfo.version) {
+      const footer = document.getElementById('app-version-line')
+      if (footer) {
+        const version = appInfo.version.replace(/^v/, '')
+        footer.textContent = `v${version}${
+          appInfo.subreddit ? ` \u00b7 r/${appInfo.subreddit}` : ''
+        }`
+        footer.title =
+          'Episode Scheduler version installed in this community. If a newer release exists, a moderator can apply it from the Apps settings.'
+        footer.style.display = ''
+      }
+    }
   })()
 }
 

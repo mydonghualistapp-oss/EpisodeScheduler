@@ -23,6 +23,12 @@ const DEFAULTS: Omit<
   defaultTitleTemplate: '[Episode Discussion] {title} S{season}E{episode}',
   defaultBodyTemplate: '',
   stickyCommentEnabled: false,
+  // Pin new live episode threads and each show's Discussion Hub by default;
+  // moderators can turn either off from the General Settings page.
+  autoStickyPosts: true,
+  autoStickyHub: true,
+  // Posts are only labelled as spoilers when a moderator opts in.
+  markPostsAsSpoiler: false,
   timezone: 'UTC',
   autoSyncIntervalHours: DEFAULT_AUTO_SYNC_INTERVAL_HOURS,
   notifyFailedPosts: true,

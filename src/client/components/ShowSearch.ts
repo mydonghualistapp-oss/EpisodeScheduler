@@ -72,7 +72,9 @@ export class ShowSearch {
   setTrackedIds(ids: string[], titles?: string[]): void {
     this.trackedIds = new Set(ids)
     // Also store normalized titles for cross-provider matching
-    this.trackedTitles = new Set((titles ?? []).map(t => t.toLowerCase().trim()))
+    this.trackedTitles = new Set(
+      (titles ?? []).map(t => t.toLowerCase().trim()),
+    )
     this.renderResults()
   }
 
@@ -337,7 +339,9 @@ export class ShowSearch {
           providerStatusHtml +
           data
             .map(entry => {
-              const isTracked = this.trackedIds.has(entry.id) || this.trackedTitles.has(entry.title.toLowerCase().trim())
+              const isTracked =
+                this.trackedIds.has(entry.id) ||
+                this.trackedTitles.has(entry.title.toLowerCase().trim())
               const show = entry.show
               return `
           <div class="search-result${isTracked ? ' tracked' : ''}" data-id="${entry.id}">

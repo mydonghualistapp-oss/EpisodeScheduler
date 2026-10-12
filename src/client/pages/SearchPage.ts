@@ -1,12 +1,7 @@
-import {confirmDialog, showAppToast} from '../components/ConfirmDialog.ts'
-import {useApiClient} from '../hooks/useApiClient.ts'
-import type {ApiClient} from '../services/apiClient.ts'
 import type {SearchShowsResult} from '../../shared/api.ts'
-import {TEST_SUBREDDIT} from '../../shared/api.ts'
-import {detectSeasonFromTitle} from '../../shared/utils/seasonDetection.ts'
 import {Icons} from '../components/Icons.ts'
 import {ShowSearch} from '../components/ShowSearch.ts'
-import {TrackConfigDialog} from '../components/TrackConfigDialog.ts'
+import {useApiClient} from '../hooks/useApiClient.ts'
 
 export class SearchPage {
   private container: HTMLElement

@@ -1,6 +1,6 @@
 import {showAppToast} from '../components/ConfirmDialog.ts'
-import {useApiClient} from '../hooks/useApiClient.ts'
 import {renderRedditMarkdown} from '../components/EditPostDialog.ts'
+import {useApiClient} from '../hooks/useApiClient.ts'
 import {navigateToUrl} from '../utils/navigation.ts'
 
 export class TemplatesPage {
@@ -16,6 +16,7 @@ export class TemplatesPage {
   private realShowTitle = ''
   private realShowYear = 0
   private realShowNetwork = ''
+  // biome-ignore lint/correctness/noUnusedPrivateClassMembers: write-only preview state reset alongside the other realShow* fields
   private realShowType = ''
   private realSeason = 1
   private realEpisodeIndex = 0
@@ -64,7 +65,10 @@ export class TemplatesPage {
     {var: '{title}', desc: 'Show title (e.g. "Dark Matter")'},
     {var: '{season}', desc: 'Season number (e.g. "2")'},
     {var: '{episode}', desc: 'Episode number (e.g. "1")'},
-    {var: '{episodeTitle}', desc: 'Episode title with quotes (e.g. \u201cA Quiet Life\u201d)'},
+    {
+      var: '{episodeTitle}',
+      desc: 'Episode title with quotes (e.g. \u201cA Quiet Life\u201d)',
+    },
     {var: '{year}', desc: 'Show premiere year (e.g. "2024")'},
     {var: '{network}', desc: 'Network/platform (e.g. "Apple TV")'},
   ]
@@ -73,22 +77,46 @@ export class TemplatesPage {
     {var: '{title}', desc: 'Show title'},
     {var: '{season}', desc: 'Season number'},
     {var: '{episode}', desc: 'Episode number'},
-    {var: '{episodeTitle}', desc: 'Episode title (": Title" or empty if default)'},
+    {
+      var: '{episodeTitle}',
+      desc: 'Episode title (": Title" or empty if default)',
+    },
     {var: '{year}', desc: 'Show premiere year'},
     {var: '{network}', desc: 'Network/platform name'},
-    {var: '{airdate}', desc: 'Formatted air date (e.g. "Friday, August 28, 2026")'},
+    {
+      var: '{airdate}',
+      desc: 'Formatted air date (e.g. "Friday, August 28, 2026")',
+    },
     {var: '{airtime}', desc: 'Formatted air time (e.g. "12:00 PM EDT")'},
-    {var: '{heading}', desc: 'Full heading ("Season 2, Episode 1: A Quiet Life")'},
+    {
+      var: '{heading}',
+      desc: 'Full heading ("Season 2, Episode 1: A Quiet Life")',
+    },
     {var: '{studios}', desc: 'Studio names (markdown bold label, or empty)'},
-    {var: '{producers}', desc: 'Producer names (markdown bold label, or empty)'},
+    {
+      var: '{producers}',
+      desc: 'Producer names (markdown bold label, or empty)',
+    },
     {var: '{writers}', desc: 'Writer names (markdown bold label, or empty)'},
-    {var: '{directors}', desc: 'Director names (markdown bold label, or empty)'},
-    {var: '{runtime}', desc: 'Runtime in minutes (markdown bold label, or empty)'},
+    {
+      var: '{directors}',
+      desc: 'Director names (markdown bold label, or empty)',
+    },
+    {
+      var: '{runtime}',
+      desc: 'Runtime in minutes (markdown bold label, or empty)',
+    },
     {var: '{watchLinks}', desc: 'Watch/streaming links (markdown)'},
-    {var: '{synopsis}', desc: 'Episode synopsis (with optional spoiler markup)'},
+    {
+      var: '{synopsis}',
+      desc: 'Episode synopsis (with optional spoiler markup)',
+    },
     {var: '{hubLink}', desc: 'Discussion Hub link (markdown, or empty)'},
     {var: '{previousLink}', desc: 'Previous Episode link (markdown, or empty)'},
-    {var: '{episodeArtwork}', desc: 'Episode artwork image (auto-uploaded to Reddit CDN, or empty)'},
+    {
+      var: '{episodeArtwork}',
+      desc: 'Episode artwork image (auto-uploaded to Reddit CDN, or empty)',
+    },
     {var: '{discussionPrompt}', desc: 'Discussion thread opening text'},
   ]
 
@@ -107,13 +135,17 @@ export class TemplatesPage {
       year: '2024',
       network: 'Apple TV',
     }
-    return template.replace(/\{(\w+)\}/g, (_: string, k: string) => vars[k] ?? `{${k}}`)
+    return template.replace(
+      /\{(\w+)\}/g,
+      (_: string, k: string) => vars[k] ?? `{${k}}`,
+    )
   }
 
   /** Render a title template using real show/episode data. */
   private renderRealTitle(template: string): string {
     const ep = this.realEpisodes[this.realEpisodeIndex]
-    const epTitle = ep?.title && ep.title !== 'TBA' ? ` \u201c${ep.title}\u201d` : ''
+    const epTitle =
+      ep?.title && ep.title !== 'TBA' ? ` \u201c${ep.title}\u201d` : ''
     const vars: Record<string, string> = {
       title: this.realShowTitle || 'Show',
       season: String(this.realSeason),
@@ -122,14 +154,18 @@ export class TemplatesPage {
       year: this.realShowYear > 0 ? String(this.realShowYear) : '',
       network: this.realShowNetwork || '',
     }
-    return template.replace(/\{(\w+)\}/g, (_: string, k: string) => vars[k] ?? `{${k}}`)
+    return template.replace(
+      /\{(\w+)\}/g,
+      (_: string, k: string) => vars[k] ?? `{${k}}`,
+    )
   }
 
   /** Build a preview markdown from the body template using real show/episode data. */
   private renderRealBody(template: string): string {
     const ep = this.realEpisodes[this.realEpisodeIndex]
     const epTitle = ep?.title && ep.title !== 'TBA' ? `: ${ep.title}` : ''
-    const epTitleQuoted = ep?.title && ep.title !== 'TBA' ? ` \u201c${ep.title}\u201d` : ''
+    const _epTitleQuoted =
+      ep?.title && ep.title !== 'TBA' ? ` \u201c${ep.title}\u201d` : ''
     const heading = `Season ${this.realSeason}, Episode ${ep?.episodeNumber ?? 1}${epTitle}`
 
     let airdate = ''
@@ -138,8 +174,18 @@ export class TemplatesPage {
       try {
         const d = new Date(ep.airDateTimeUtc)
         const userTz = Intl.DateTimeFormat().resolvedOptions().timeZone
-        airdate = d.toLocaleDateString('en-US', {weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', timeZone: userTz})
-        airtime = d.toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit', timeZone: userTz})
+        airdate = d.toLocaleDateString('en-US', {
+          weekday: 'long',
+          year: 'numeric',
+          month: 'long',
+          day: 'numeric',
+          timeZone: userTz,
+        })
+        airtime = d.toLocaleTimeString('en-US', {
+          hour: 'numeric',
+          minute: '2-digit',
+          timeZone: userTz,
+        })
       } catch {
         airdate = ep.airDate || ''
         airtime = ep.airTime || ''
@@ -149,8 +195,12 @@ export class TemplatesPage {
       airtime = ep?.airTime || ''
     }
 
-    const watchLinks = ep?.summary ? `**Watch:** ${this.realShowNetwork || 'Check provider'}` : ''
-    const synopsis = ep?.summary ? `**Synopsis:** ${ep.summary.replace(/<br\s*\/?>/gi, '\n\n').replace(/<[^>]+>/g, '')}` : ''
+    const watchLinks = ep?.summary
+      ? `**Watch:** ${this.realShowNetwork || 'Check provider'}`
+      : ''
+    const synopsis = ep?.summary
+      ? `**Synopsis:** ${ep.summary.replace(/<br\s*\/?>/gi, '\n\n').replace(/<[^>]+>/g, '')}`
+      : ''
 
     const vars: Record<string, string> = {
       title: this.realShowTitle || 'Show',
@@ -169,13 +219,18 @@ export class TemplatesPage {
       runtime: '',
       watchLinks,
       synopsis,
-      hubLink: '**[Episode Discussion Hub](https://reddit.com/r/yoursubreddit/)**',
-      previousLink: ep && ep.episodeNumber > 1
-        ? `**[Previous Episode](https://reddit.com/r/yoursubreddit/comments/prev)**`
-        : '',
+      hubLink:
+        '**[Episode Discussion Hub](https://reddit.com/r/yoursubreddit/)**',
+      previousLink:
+        ep && ep.episodeNumber > 1
+          ? `**[Previous Episode](https://reddit.com/r/yoursubreddit/comments/prev)**`
+          : '',
       discussionPrompt: `Hello everyone, this is the discussion thread for episode ${ep?.episodeNumber ?? 1} of ${this.realShowTitle || 'this show'}. Please do not post any spoilers for future episodes.`,
     }
-    return template.replace(/\{(\w+)\}/g, (_: string, k: string) => vars[k] ?? `{${k}}`)
+    return template.replace(
+      /\{(\w+)\}/g,
+      (_: string, k: string) => vars[k] ?? `{${k}}`,
+    )
   }
 
   /** Build a preview markdown from the body template using sample values. */
@@ -196,12 +251,18 @@ export class TemplatesPage {
       directors: '**Director:** James Hawes',
       runtime: '**Runtime:** 60 minutes',
       watchLinks: '**Watch:** [Apple TV](https://tv.apple.com/)',
-      synopsis: '**Synopsis:** Jason Dessen wakes in a world that is not his own and must find his way back to the family he loves.',
+      synopsis:
+        '**Synopsis:** Jason Dessen wakes in a world that is not his own and must find his way back to the family he loves.',
       hubLink: '**[Episode Discussion Hub](https://reddit.com/r/example/)**',
-      previousLink: '**[Previous Episode](https://reddit.com/r/example/comments/abc)**',
-      discussionPrompt: 'Hello everyone, this is the discussion thread for episode 1 of Dark Matter. Please do not post any spoilers for future episodes.',
+      previousLink:
+        '**[Previous Episode](https://reddit.com/r/example/comments/abc)**',
+      discussionPrompt:
+        'Hello everyone, this is the discussion thread for episode 1 of Dark Matter. Please do not post any spoilers for future episodes.',
     }
-    return template.replace(/\{(\w+)\}/g, (_: string, k: string) => vars[k] ?? `{${k}}`)
+    return template.replace(
+      /\{(\w+)\}/g,
+      (_: string, k: string) => vars[k] ?? `{${k}}`,
+    )
   }
 
   /** Validate templates: check for unclosed {variables} and unknown vars. */
@@ -212,9 +273,11 @@ export class TemplatesPage {
 
     // Check for unclosed braces
     const unclosedTitle = titleVal.match(/\{[^}]*$/)
-    if (unclosedTitle) errors.push(`Title: unclosed variable "${unclosedTitle[0]}"`)
+    if (unclosedTitle)
+      errors.push(`Title: unclosed variable "${unclosedTitle[0]}"`)
     const unclosedBody = bodyVal.match(/\{[^}]*$/)
-    if (unclosedBody) errors.push(`Body: unclosed variable "${unclosedBody[0]}"`)
+    if (unclosedBody)
+      errors.push(`Body: unclosed variable "${unclosedBody[0]}"`)
 
     // Check for unknown variables
     const knownTitleVars = new Set(TemplatesPage.TITLE_VARS.map(v => v.var))
@@ -234,7 +297,9 @@ export class TemplatesPage {
   }
 
   private updatePreview(): void {
-    const titleTemplate = this.titleInput?.value ?? '{title} | S{season}E{episode}{episodeTitle} | Episode Discussion'
+    const titleTemplate =
+      this.titleInput?.value ??
+      '{title} | S{season}E{episode}{episodeTitle} | Episode Discussion'
     const bodyTemplate = this.bodyInput?.value ?? TemplatesPage.DEFAULT_BODY
     const useReal = this.realEpisodes.length > 0
 
@@ -257,7 +322,9 @@ export class TemplatesPage {
     const {valid, errors} = this.validate()
     if (this.validationEl) {
       if (errors.length > 0) {
-        this.validationEl.innerHTML = errors.map(e => `<div style="color:#ef4444;">\u26a0 ${this.esc(e)}</div>`).join('')
+        this.validationEl.innerHTML = errors
+          .map(e => `<div style="color:#ef4444;">\u26a0 ${this.esc(e)}</div>`)
+          .join('')
         this.validationEl.style.display = ''
       } else {
         this.validationEl.style.display = 'none'
@@ -270,11 +337,13 @@ export class TemplatesPage {
     const apiClient = useApiClient()
     const subreddit = (await apiClient.getCurrentSubreddit()) || ''
 
-    const titleVarRef = TemplatesPage.TITLE_VARS.map(v =>
-      `<code style="cursor:pointer;font-size:11px;background:var(--bg-elevated);padding:1px 4px;border-radius:3px;" title="${this.esc(v.desc)}">${this.esc(v.var)}</code>`
+    const titleVarRef = TemplatesPage.TITLE_VARS.map(
+      v =>
+        `<code style="cursor:pointer;font-size:11px;background:var(--bg-elevated);padding:1px 4px;border-radius:3px;" title="${this.esc(v.desc)}">${this.esc(v.var)}</code>`,
     ).join(' ')
-    const bodyVarRef = TemplatesPage.BODY_VARS.map(v =>
-      `<code style="cursor:pointer;font-size:11px;background:var(--bg-elevated);padding:1px 4px;border-radius:3px;" title="${this.esc(v.desc)}">${this.esc(v.var)}</code>`
+    const bodyVarRef = TemplatesPage.BODY_VARS.map(
+      v =>
+        `<code style="cursor:pointer;font-size:11px;background:var(--bg-elevated);padding:1px 4px;border-radius:3px;" title="${this.esc(v.desc)}">${this.esc(v.var)}</code>`,
     ).join(' ')
 
     this.container.innerHTML = `
@@ -373,7 +442,9 @@ export class TemplatesPage {
     this.titlePreviewEl = this.container.querySelector('#preview-title')!
     this.bodyPreviewEl = this.container.querySelector('#preview-body')!
     this.validationEl = this.container.querySelector('#template-validation')!
-    this.saveBtn = this.container.querySelector('#save-template') as HTMLButtonElement
+    this.saveBtn = this.container.querySelector(
+      '#save-template',
+    ) as HTMLButtonElement
 
     // Live preview on input
     this.titleInput.addEventListener('input', () => this.updatePreview())
@@ -381,17 +452,21 @@ export class TemplatesPage {
     this.updatePreview()
 
     // Clicking a variable code tag inserts it at cursor
-    this.container.querySelectorAll<HTMLElement>('.form-group code').forEach(tag => {
-      tag.addEventListener('click', () => {
-        const varName = tag.textContent ?? ''
-        const target = tag.closest('.form-group')?.querySelector('textarea') as HTMLTextAreaElement | null
-        if (!target || !varName) return
-        const pos = target.selectionStart ?? target.value.length
-        target.setRangeText(varName, pos, pos, 'end')
-        target.focus()
-        this.updatePreview()
+    this.container
+      .querySelectorAll<HTMLElement>('.form-group code')
+      .forEach(tag => {
+        tag.addEventListener('click', () => {
+          const varName = tag.textContent ?? ''
+          const target = tag
+            .closest('.form-group')
+            ?.querySelector('textarea') as HTMLTextAreaElement | null
+          if (!target || !varName) return
+          const pos = target.selectionStart ?? target.value.length
+          target.setRangeText(varName, pos, pos, 'end')
+          target.focus()
+          this.updatePreview()
+        })
       })
-    })
 
     // Links in the rendered preview navigate through the native container
     this.bodyPreviewEl?.addEventListener('click', e => {
@@ -404,39 +479,62 @@ export class TemplatesPage {
     })
 
     // Hub tab preview
-    const hubPreviewEl = this.container.querySelector('#hub-preview') as HTMLElement | null
-    if (hubPreviewEl) hubPreviewEl.innerHTML = renderRedditMarkdown(buildHubPreviewMarkdown())
-    const hubTitlePreviewEl = this.container.querySelector('#hub-title-preview') as HTMLElement | null
-    if (hubTitlePreviewEl) hubTitlePreviewEl.textContent = 'Dark Matter | Episode Discussion Hub'
+    const hubPreviewEl = this.container.querySelector(
+      '#hub-preview',
+    ) as HTMLElement | null
+    if (hubPreviewEl)
+      hubPreviewEl.innerHTML = renderRedditMarkdown(buildHubPreviewMarkdown())
+    const hubTitlePreviewEl = this.container.querySelector(
+      '#hub-title-preview',
+    ) as HTMLElement | null
+    if (hubTitlePreviewEl)
+      hubTitlePreviewEl.textContent = 'Dark Matter | Episode Discussion Hub'
 
     // Tab switching
-    this.container.querySelector('#template-tab-episode')?.addEventListener('click', () => this.showTemplateTab('episode'))
-    this.container.querySelector('#template-tab-hub')?.addEventListener('click', () => this.showTemplateTab('hub'))
+    this.container
+      .querySelector('#template-tab-episode')
+      ?.addEventListener('click', () => this.showTemplateTab('episode'))
+    this.container
+      .querySelector('#template-tab-hub')
+      ?.addEventListener('click', () => this.showTemplateTab('hub'))
 
     // Reset body to default
-    this.container.querySelector('#reset-body-template')?.addEventListener('click', () => {
-      if (this.bodyInput) {
-        this.bodyInput.value = TemplatesPage.DEFAULT_BODY
-        this.updatePreview()
-      }
-    })
+    this.container
+      .querySelector('#reset-body-template')
+      ?.addEventListener('click', () => {
+        if (this.bodyInput) {
+          this.bodyInput.value = TemplatesPage.DEFAULT_BODY
+          this.updatePreview()
+        }
+      })
 
     // === Test with real show ===
-    const testShowSelect = this.container.querySelector('#test-show-select') as HTMLSelectElement | null
-    const testEpisodeRow = this.container.querySelector('#test-episode-row') as HTMLElement | null
-    const testEpisodeSelect = this.container.querySelector('#test-episode-select') as HTMLSelectElement | null
-    const testInfoEl = this.container.querySelector('#test-real-info') as HTMLElement | null
+    const testShowSelect = this.container.querySelector(
+      '#test-show-select',
+    ) as HTMLSelectElement | null
+    const testEpisodeRow = this.container.querySelector(
+      '#test-episode-row',
+    ) as HTMLElement | null
+    const testEpisodeSelect = this.container.querySelector(
+      '#test-episode-select',
+    ) as HTMLSelectElement | null
+    const testInfoEl = this.container.querySelector(
+      '#test-real-info',
+    ) as HTMLElement | null
 
     // Populate the tracked-shows dropdown
-    apiClient.listTrackedShows().then(shows => {
-      if (!testShowSelect || shows.length === 0) return
-      for (const s of shows) {
-        const opt = document.createElement('option')
-        opt.value = s.id
-        opt.textContent = `${s.title}${s.year ? ` (${s.year})` : ''}`
-        testShowSelect.appendChild(opt)
-      }
-    }).catch(() => {})
+    apiClient
+      .listTrackedShows()
+      .then(shows => {
+        if (!testShowSelect || shows.length === 0) return
+        for (const s of shows) {
+          const opt = document.createElement('option')
+          opt.value = s.id
+          opt.textContent = `${s.title}${s.year ? ` (${s.year})` : ''}`
+          testShowSelect.appendChild(opt)
+        }
+      })
+      .catch(() => {})
 
     // When a show is selected, load its episodes and populate the episode picker
     testShowSelect?.addEventListener('change', async () => {
@@ -493,7 +591,8 @@ export class TemplatesPage {
           }
           // Default to the latest aired or first upcoming episode
           const nextIdx = this.realEpisodes.findIndex(ep => !ep.isAired)
-          this.realEpisodeIndex = nextIdx >= 0 ? nextIdx : Math.max(0, this.realEpisodes.length - 1)
+          this.realEpisodeIndex =
+            nextIdx >= 0 ? nextIdx : Math.max(0, this.realEpisodes.length - 1)
           testEpisodeSelect.value = String(this.realEpisodeIndex)
           if (testInfoEl) {
             const aired = this.realEpisodes.filter(ep => ep.isAired).length
@@ -514,17 +613,20 @@ export class TemplatesPage {
     })
 
     // Load saved templates from settings
-    apiClient.getSettings(subreddit).then(settings => {
-      if (settings) {
-        if (settings.defaultTitleTemplate && this.titleInput) {
-          this.titleInput.value = settings.defaultTitleTemplate
+    apiClient
+      .getSettings(subreddit)
+      .then(settings => {
+        if (settings) {
+          if (settings.defaultTitleTemplate && this.titleInput) {
+            this.titleInput.value = settings.defaultTitleTemplate
+          }
+          if (settings.defaultBodyTemplate && this.bodyInput) {
+            this.bodyInput.value = settings.defaultBodyTemplate
+          }
+          this.updatePreview()
         }
-        if (settings.defaultBodyTemplate && this.bodyInput) {
-          this.bodyInput.value = settings.defaultBodyTemplate
-        }
-        this.updatePreview()
-      }
-    }).catch(() => {})
+      })
+      .catch(() => {})
 
     // Save button
     this.saveBtn?.addEventListener('click', async () => {
@@ -535,7 +637,10 @@ export class TemplatesPage {
         const titleTemplate = this.titleInput?.value ?? ''
         const bodyTemplate = this.bodyInput?.value ?? ''
         const ok = await apiClient.saveSettings(
-          {defaultTitleTemplate: titleTemplate, defaultBodyTemplate: bodyTemplate},
+          {
+            defaultTitleTemplate: titleTemplate,
+            defaultBodyTemplate: bodyTemplate,
+          },
           subreddit,
         )
         showAppToast(ok ? 'Templates saved!' : 'Save failed')
@@ -551,10 +656,18 @@ export class TemplatesPage {
   }
 
   private showTemplateTab(tab: 'episode' | 'hub'): void {
-    this.container.querySelector('#template-tab-episode')?.classList.toggle('active', tab === 'episode')
-    this.container.querySelector('#template-tab-hub')?.classList.toggle('active', tab === 'hub')
-    const epPanel = this.container.querySelector('#template-panel-episode') as HTMLElement | null
-    const hubPanel = this.container.querySelector('#template-panel-hub') as HTMLElement | null
+    this.container
+      .querySelector('#template-tab-episode')
+      ?.classList.toggle('active', tab === 'episode')
+    this.container
+      .querySelector('#template-tab-hub')
+      ?.classList.toggle('active', tab === 'hub')
+    const epPanel = this.container.querySelector(
+      '#template-panel-episode',
+    ) as HTMLElement | null
+    const hubPanel = this.container.querySelector(
+      '#template-panel-hub',
+    ) as HTMLElement | null
     if (epPanel) epPanel.hidden = tab !== 'episode'
     if (hubPanel) hubPanel.hidden = tab !== 'hub'
   }
@@ -577,7 +690,7 @@ function buildHubPreviewMarkdown(): string {
     '',
     '| # | Episode | Air Date | Discussion |',
     '|---|---------|----------|------------|',
-    '| 1 | A Quiet Life | Friday, August 28, 2026 | ✅ [Thread](https://reddit.com/comments/1vj9bo4) |',
+    '| 1 | [A Quiet Life](https://reddit.com/comments/1vj9bo4) | Friday, August 28, 2026 | ✅ |',
     '| 2 | TBA | Friday, September 4, 2026 | 🕐 Scheduled — 12:00 |',
     '| 3 | TBA | Friday, September 11, 2026 | 🕐 Scheduled |',
     '| 4 | TBA | Friday, September 18, 2026 | 🕐 Scheduled |',
@@ -586,7 +699,7 @@ function buildHubPreviewMarkdown(): string {
     '---',
     '',
     '**Legend:**',
-    '- ✅ **[Thread]** — aired, discussion thread live',
+    '- ✅ — aired, discussion thread live (click the episode title to open it)',
     '- 🕐 **Scheduled** — upcoming, thread not yet created',
     '- 🕐 **Pending** — aired or upcoming, thread queued but not yet posted',
     '- ⚠️ **Delayed** — air date moved later after scheduling',

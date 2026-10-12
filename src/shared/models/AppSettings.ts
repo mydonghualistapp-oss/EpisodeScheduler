@@ -57,19 +57,22 @@ export interface AppSettings {
   /** Template for the sticky comment body. */
   stickyCommentTemplate?: string
 
-  /** Whether to automatically sticky episode discussion posts. */
+  /** Whether to automatically pin live/upcoming episode discussion posts to
+   *  Community Highlights (slot 1). Defaults to true. Backfill (already-aired)
+   *  episodes are never pinned regardless of this setting. */
   autoStickyPosts?: boolean
+
+  /** Whether to automatically pin each show's Discussion Hub to Community
+   *  Highlights. Defaults to true. Moderators who want to keep their own
+   *  pinned posts can turn this off, which also releases an existing hub pin. */
+  autoStickyHub?: boolean
 
   /** Whether to automatically distinguish episode posts as moderator. */
   autoDistinguishPosts?: boolean
 
-  /** Flair template ID for "Megathread" label on hub posts. */
-  megathreadFlairTemplateId?: string
-
-  /** Flair template ID for "Event" label on upcoming episode posts.
-   *  Applied when the episode is currently airing, then switched to the
-   *  show's regular flair after the episode duration expires. */
-  eventFlairTemplateId?: string
+  /** Whether to label every app-created post (episode threads and Discussion
+   *  Hubs) as a spoiler. Defaults to false. */
+  markPostsAsSpoiler?: boolean
 
   /** When settings were first saved. */
   createdAt: Date

@@ -13,17 +13,18 @@ import type {TrackedShow} from '../../shared/models/TrackedShow.ts'
 import {decodeHtmlEntities} from '../../shared/utils/decodeHtmlEntities.ts'
 import {createEvent, eventBus} from '../events/index.ts'
 import {providerRegistry} from '../providers/ProviderRegistry.ts'
+import {simklAirSlotCache} from '../providers/tvmaze/TVMazeProvider.ts'
 import {EpisodeRepository} from '../repositories/EpisodeRepository.ts'
 import {ShowRepository} from '../repositories/ShowRepository.ts'
-import type {StorageService} from '../services/storage/StorageService.ts'
 import {
-  refreshWeeklyAirSlotIfNeeded,
-} from '../utils/airTimeEnrichment.ts'
+  CalendarResolver,
+  calendarToEpisode,
+} from '../services/calendar/CalendarResolver.ts'
+import type {StorageService} from '../services/storage/StorageService.ts'
+import {refreshWeeklyAirSlotIfNeeded} from '../utils/airTimeEnrichment.ts'
 import {enrichShowLinksFromAniList} from '../utils/anilistLinkEnrichment.ts'
-import {enrichShowFromSimklTv} from '../utils/simklTvEnrichment.ts'
-import {simklAirSlotCache} from '../providers/tvmaze/TVMazeProvider.ts'
 import {extractExternalIdFromShowId} from '../utils/showUtils.ts'
-import {CalendarResolver, calendarToEpisode} from '../services/calendar/CalendarResolver.ts'
+import {enrichShowFromSimklTv} from '../utils/simklTvEnrichment.ts'
 
 export class SyncWorker {
   private storage: StorageService
@@ -191,12 +192,16 @@ export class SyncWorker {
               `settings:${trackedShow.subreddit}`,
             )
             if (settings) {
-              const parsed = JSON.parse(settings) as {autoSyncIntervalHours?: number}
+              const parsed = JSON.parse(settings) as {
+                autoSyncIntervalHours?: number
+              }
               if (parsed.autoSyncIntervalHours) {
                 autoSyncIntervalMs = parsed.autoSyncIntervalHours * 3600_000
               }
             }
-          } catch { /* use default */ }
+          } catch {
+            /* use default */
+          }
 
           const slotChanged = await refreshWeeklyAirSlotIfNeeded(
             trackedShow,
@@ -220,14 +225,19 @@ export class SyncWorker {
 
         // Resolve calendar — replaces direct provider.getEpisodes() +
         // applyWeeklySlotToEpisodes() + stored-airTime fallback.
-        const calendar = await this.calendarResolver.resolveCalendar(trackedShow)
+        const calendar =
+          await this.calendarResolver.resolveCalendar(trackedShow)
         if (calendar && calendar.entries.length > 0) {
-          const episodes = calendar.entries.map(e => calendarToEpisode(e, show.id))
+          const episodes = calendar.entries.map(e =>
+            calendarToEpisode(e, show.id),
+          )
 
           console.log(
             `[SyncWorker] ${show.title}: CalendarResolver returned ${episodes.length} episodes ` +
               `(status=${calendar.resolutionStatus}, providers=${calendar.providersConsulted.join(',')})` +
-              (calendar.warnings.length > 0 ? ` warnings=[${calendar.warnings.join('; ')}]` : ''),
+              (calendar.warnings.length > 0
+                ? ` warnings=[${calendar.warnings.join('; ')}]`
+                : ''),
           )
 
           // Detect meaningful air-time shifts before persisting so moderators

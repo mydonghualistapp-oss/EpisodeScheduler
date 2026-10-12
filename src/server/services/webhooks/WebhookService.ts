@@ -37,13 +37,15 @@ function buildDiscordEmbed(opts: {
   fields?: {name: string; value: string; inline?: boolean}[]
 }): string {
   return JSON.stringify({
-    embeds: [{
-      title: opts.title,
-      description: opts.description,
-      color: opts.color,
-      fields: opts.fields,
-      timestamp: new Date().toISOString(),
-    }],
+    embeds: [
+      {
+        title: opts.title,
+        description: opts.description,
+        color: opts.color,
+        fields: opts.fields,
+        timestamp: new Date().toISOString(),
+      },
+    ],
   })
 }
 
@@ -79,7 +81,12 @@ export async function sendWebhook(
 export async function notifyWebhooks(
   settings: AppSettings | null,
   event: WebhookEvent,
-  buildPayload: () => {title: string; description: string; color: number; fields?: {name: string; value: string; inline?: boolean}[]},
+  buildPayload: () => {
+    title: string
+    description: string
+    color: number
+    fields?: {name: string; value: string; inline?: boolean}[]
+  },
 ): Promise<void> {
   const webhooks = (settings as any)?.webhookUrls as WebhookConfig[] | undefined
   if (!webhooks || webhooks.length === 0) return
@@ -88,7 +95,5 @@ export async function notifyWebhooks(
   if (matching.length === 0) return
 
   const payload = buildDiscordEmbed(buildPayload())
-  await Promise.allSettled(
-    matching.map(w => sendWebhook(w.url, payload)),
-  )
+  await Promise.allSettled(matching.map(w => sendWebhook(w.url, payload)))
 }

@@ -57,7 +57,8 @@ export class DiscussionFormatter {
     ]
     const epTitle = episode.title?.trim()
     const isDefaultTitle = epTitle && /^\s*Episode\s+\d+\s*$/i.test(epTitle)
-    if (epTitle && !isDefaultTitle) headingParts.push(`: ${decodeHtmlEntities(epTitle)}`)
+    if (epTitle && !isDefaultTitle)
+      headingParts.push(`: ${decodeHtmlEntities(epTitle)}`)
     sections.push(`# ${headingParts.join('')}`, '')
 
     // Episode artwork — render as a Reddit markdown image
@@ -171,15 +172,13 @@ export class DiscussionFormatter {
     sections.push('---', '')
 
     // Discussion thread copy
-    const showTitleSeason = opts?.seasonOverride ? `${decodeHtmlEntities(show.title)} Season ${opts.seasonOverride}` : decodeHtmlEntities(show.title)
-    sections.push(`Hello everyone, this is the discussion thread for episode ${episode.episodeNumber} of ${showTitleSeason}. Please do not post any spoilers for future episodes.`,
+    const showTitleSeason = opts?.seasonOverride
+      ? `${decodeHtmlEntities(show.title)} Season ${opts.seasonOverride}`
+      : decodeHtmlEntities(show.title)
+    sections.push(
+      `Hello everyone, this is the discussion thread for episode ${episode.episodeNumber} of ${showTitleSeason}. Please do not post any spoilers for future episodes.`,
       '',
     )
-
-    // SIMKL attribution link (required by SIMKL API terms).
-    if (show.simklId) {
-      sections.push(`*[Data source](https://simkl.com/tv/${show.simklId})*`, '')
-    }
 
     return sections.join('\n')
   }
@@ -240,37 +239,63 @@ export class DiscussionFormatter {
     ]
     const epTitle = episode.title?.trim()
     const isDefaultTitle = epTitle && /^\s*Episode\s+\d+\s*$/i.test(epTitle)
-    if (epTitle && !isDefaultTitle) headingParts.push(`: ${decodeHtmlEntities(epTitle)}`)
+    if (epTitle && !isDefaultTitle)
+      headingParts.push(`: ${decodeHtmlEntities(epTitle)}`)
     const heading = headingParts.join('')
 
     // Airdate + time
     let airdate = ''
     let airtime = ''
     if (episode.airDate) {
-      airdate = formatDateInTimezone(episode.airDateTimeUtc ?? episode.airDate, displayTimeZone)
+      airdate = formatDateInTimezone(
+        episode.airDateTimeUtc ?? episode.airDate,
+        displayTimeZone,
+      )
       if (episode.airTime || episode.airDateTimeUtc) {
-        airtime = formatTimeInTimezone(episode.airDate, episode.airTime, displayTimeZone, episode.airDateTimeUtc)
+        airtime = formatTimeInTimezone(
+          episode.airDate,
+          episode.airTime,
+          displayTimeZone,
+          episode.airDateTimeUtc,
+        )
       }
     }
 
     // Studios
-    const studios = show.studios?.length ? `**Studios:** ${show.studios.join(', ')}` : ''
-    const producers = show.producers?.length ? `**Producers:** ${show.producers.join(', ')}` : ''
-    const writers = show.writers?.length ? `**${show.writers.length > 1 ? 'Writers' : 'Writer'}:** ${show.writers.join(', ')}` : ''
-    const directors = show.directors?.length ? `**${show.directors.length > 1 ? 'Directors' : 'Director'}:** ${show.directors.join(', ')}` : ''
-    const runtime = episode.runtime ? `**Runtime:** ${episode.runtime} minutes` : ''
+    const studios = show.studios?.length
+      ? `**Studios:** ${show.studios.join(', ')}`
+      : ''
+    const producers = show.producers?.length
+      ? `**Producers:** ${show.producers.join(', ')}`
+      : ''
+    const writers = show.writers?.length
+      ? `**${show.writers.length > 1 ? 'Writers' : 'Writer'}:** ${show.writers.join(', ')}`
+      : ''
+    const directors = show.directors?.length
+      ? `**${show.directors.length > 1 ? 'Directors' : 'Director'}:** ${show.directors.join(', ')}`
+      : ''
+    const runtime = episode.runtime
+      ? `**Runtime:** ${episode.runtime} minutes`
+      : ''
 
     // Watch links
     const watchLinks: {label: string; url: string}[] = []
     const seenUrls = new Set<string>()
-    for (const l of [...(show.streamingLinks ?? []), ...(show.externalLinks ?? [])]) {
+    for (const l of [
+      ...(show.streamingLinks ?? []),
+      ...(show.externalLinks ?? []),
+    ]) {
       if (!l?.url || seenUrls.has(l.url)) continue
       seenUrls.add(l.url)
       watchLinks.push(l)
     }
-    const watchLinksStr = watchLinks.length > 0
-      ? `**Watch:** ${watchLinks.slice(0, 6).map(l => `[${l.label}](${l.url})`).join(' · ')}`
-      : ''
+    const watchLinksStr =
+      watchLinks.length > 0
+        ? `**Watch:** ${watchLinks
+            .slice(0, 6)
+            .map(l => `[${l.label}](${l.url})`)
+            .join(' · ')}`
+        : ''
 
     // Synopsis
     let synopsis = ''
@@ -288,18 +313,25 @@ export class DiscussionFormatter {
     }
 
     // Hub + previous links
-    const hubLink = opts?.hubUrl ? `**[Episode Discussion Hub](${opts.hubUrl})**` : ''
-    const previousLink = opts?.previousPostUrl ? `**[Previous Episode](${opts.previousPostUrl})**` : ''
+    const hubLink = opts?.hubUrl
+      ? `**[Episode Discussion Hub](${opts.hubUrl})**`
+      : ''
+    const previousLink = opts?.previousPostUrl
+      ? `**[Previous Episode](${opts.previousPostUrl})**`
+      : ''
 
     // Discussion prompt
-    const showTitleSeason = opts?.seasonOverride ? `${decodeHtmlEntities(show.title)} Season ${opts.seasonOverride}` : decodeHtmlEntities(show.title)
+    const showTitleSeason = opts?.seasonOverride
+      ? `${decodeHtmlEntities(show.title)} Season ${opts.seasonOverride}`
+      : decodeHtmlEntities(show.title)
     const discussionPrompt = `Hello everyone, this is the discussion thread for episode ${episode.episodeNumber} of ${showTitleSeason}. Please do not post any spoilers for future episodes.`
 
     return {
       title: decodeHtmlEntities((show.title ?? '').trim()) || 'Show',
       season: String(opts?.seasonOverride ?? episode.seasonNumber),
       episode: String(episode.episodeNumber),
-      episodeTitle: epTitle && !isDefaultTitle ? `: ${decodeHtmlEntities(epTitle)}` : '',
+      episodeTitle:
+        epTitle && !isDefaultTitle ? `: ${decodeHtmlEntities(epTitle)}` : '',
       year: show.year > 0 ? String(show.year) : '',
       network: show.network ?? '',
       airdate,
@@ -404,7 +436,12 @@ export class DiscussionFormatter {
   formatHubBody(
     episodes: EpisodeWithStatus[],
     show: Show,
-    opts: {timezone?: string; spoilerSynopsis?: boolean; isComplete?: boolean; titleSeason?: number | null},
+    opts: {
+      timezone?: string
+      spoilerSynopsis?: boolean
+      isComplete?: boolean
+      titleSeason?: number | null
+    },
   ): string {
     // Show's broadcast timezone wins; subreddit timezone is the fallback.
     const timeZone = opts.timezone ?? 'UTC'
@@ -419,12 +456,18 @@ export class DiscussionFormatter {
             )
           : 'TBA'
         let statusCell: string
+        // The episode title itself carries the thread link when one exists:
+        // on mobile the narrow Discussion column is easy to miss, so a small
+        // "Thread" link went unnoticed. The whole title is a much bigger
+        // tap target. Brackets in titles are escaped so the link stays valid.
+        let titleCell = ep.title
 
         if (ep.redditPostId) {
           const cleanId = ep.redditPostId.startsWith('t3_')
             ? ep.redditPostId.slice(3)
             : ep.redditPostId
-          statusCell = `✅ [Thread](https://reddit.com/comments/${cleanId})`
+          titleCell = `[${ep.title.replace(/([\[\]])/g, '\\$1')}](https://reddit.com/comments/${cleanId})`
+          statusCell = '✅'
         } else if (ep.isAired) {
           // Aired but no thread — "Not covered" when nothing was ever queued
           // (backfill off / cancelled / no post record), "Pending" when a post
@@ -465,15 +508,18 @@ export class DiscussionFormatter {
             ? `>!${summaryText}!<`
             : summaryText
 
-        return `| ${ep.episodeNumber} | ${ep.title} | ${airDateStr} | ${summaryCell} | ${statusCell} |`
+        return `| ${ep.episodeNumber} | ${titleCell} | ${airDateStr} | ${summaryCell} | ${statusCell} |`
       })
       .join('\n')
 
     return [
       ...(opts.isComplete
-        ? ['> ✅ **Show Complete** — all episodes have aired and this show is no longer actively tracked.', '']
+        ? [
+            '> ✅ **Show Complete** — all episodes have aired and this show is no longer actively tracked.',
+            '',
+          ]
         : []),
-      `All episode discussion threads for **${decodeHtmlEntities(show.title)}${opts.titleSeason ? ' Season ' + opts.titleSeason : ''}** in one place. Click an episode to jump to its thread.`,
+      `All episode discussion threads for **${decodeHtmlEntities(show.title)}${opts.titleSeason ? ` Season ${opts.titleSeason}` : ''}** in one place. Click an episode to jump to its thread.`,
       '',
       'This hub updates automatically as new episodes air. Bookmark this post for easy navigation all season.',
       '',
@@ -486,7 +532,7 @@ export class DiscussionFormatter {
       '---',
       '',
       '**Legend:**',
-      '- ✅ **Thread** — aired, discussion thread live',
+      '- ✅ — aired, discussion thread live (click the episode title to open it)',
       '- 🕐 **Scheduled** — upcoming, thread not yet created',
       '- 🕐 **Pending** — aired or upcoming, thread queued but not yet posted',
       '- ⚠️ **Delayed** — air date moved later after scheduling',
@@ -495,7 +541,6 @@ export class DiscussionFormatter {
       'Missing an episode or see an error above? Message the mods.',
       '',
       `*Powered and automatically maintained by [Episode Scheduler](https://developers.reddit.com/apps/episodescheduler)*`,
-      show.simklId ? `*[Data source](https://simkl.com/tv/${show.simklId})*` : '',
-    ].filter(Boolean).join('\n')
+    ].join('\n')
   }
 }

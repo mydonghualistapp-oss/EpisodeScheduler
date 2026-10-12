@@ -20,17 +20,16 @@ import type {Episode} from '../../../shared/models/Episode.ts'
 import type {Show} from '../../../shared/models/Show.ts'
 import type {TrackedShow} from '../../../shared/models/TrackedShow.ts'
 import {providerRegistry} from '../../providers/ProviderRegistry.ts'
-import type {IEpisodeProvider} from '../../providers/types.ts'
 import {AIR_TIME_ENRICHMENT_VERSION} from '../../utils/airTimeEnrichment.ts'
 import {extractExternalIdFromShowId} from '../../utils/showUtils.ts'
 import type {StorageService} from '../storage/StorageService.ts'
 import {
   type CalendarEntry,
-  type ProviderCalendarSnapshot,
-  type ResolvedCalendar,
   computeFingerprint,
   getCacheTtlMs,
   getFallbackProvider,
+  type ProviderCalendarSnapshot,
+  type ResolvedCalendar,
 } from './types.ts'
 
 // ── Constants ──────────────────────────────────────────────
@@ -78,13 +77,15 @@ export class CalendarResolver {
     // Per-show lock: if another call is already resolving, wait for it.
     const existingLock = resolutionLocks.get(showId)
     if (existingLock) {
-      console.log(`[Calendar] Resolution already in progress for "${show.title}" — waiting`)
+      console.log(
+        `[Calendar] Resolution already in progress for "${show.title}" — waiting`,
+      )
       return existingLock
     }
 
     const promise = this._resolveInner(trackedShow, forceRefresh)
     resolutionLocks.set(showId, promise)
-    promise.finally(() => resolutionLocks.delete(showId))
+    void promise.finally(() => resolutionLocks.delete(showId))
     return promise
   }
 
@@ -129,10 +130,14 @@ export class CalendarResolver {
         const ttlMs = getCacheTtlMs(show, undefined, trackedShow.isComplete)
         const age = Date.now() - new Date(cached.resolvedAt).getTime()
         if (age < ttlMs) {
-          console.log(`[Calendar] Cache hit for "${showTitle}" — age ${Math.round(age / 60_000)}min, ttl ${Math.round(ttlMs / 60_000)}min`)
+          console.log(
+            `[Calendar] Cache hit for "${showTitle}" — age ${Math.round(age / 60_000)}min, ttl ${Math.round(ttlMs / 60_000)}min`,
+          )
           return cached
         }
-        console.log(`[Calendar] Cache stale for "${showTitle}" — age ${Math.round(age / 60_000)}min > ttl ${Math.round(ttlMs / 60_000)}min`)
+        console.log(
+          `[Calendar] Cache stale for "${showTitle}" — age ${Math.round(age / 60_000)}min > ttl ${Math.round(ttlMs / 60_000)}min`,
+        )
       }
     } else {
       console.log(`[Calendar] Force refresh for "${showTitle}"`)
@@ -143,13 +148,17 @@ export class CalendarResolver {
     const primaryName = show.source ?? 'TVMaze'
     const primaryProvider = providerRegistry.getProvider(primaryName)
     if (!primaryProvider) {
-      console.warn(`[Calendar] Primary provider "${primaryName}" not registered for "${showTitle}"`)
+      console.warn(
+        `[Calendar] Primary provider "${primaryName}" not registered for "${showTitle}"`,
+      )
       return await this._returnStaleIfAvailable(showId)
     }
 
     const externalId = show.externalId ?? extractExternalIdFromShowId(showId)
     if (!externalId || externalId === 'undefined' || externalId === 'null') {
-      console.warn(`[Calendar] Invalid externalId "${externalId}" for "${showTitle}"`)
+      console.warn(
+        `[Calendar] Invalid externalId "${externalId}" for "${showTitle}"`,
+      )
       return await this._returnStaleIfAvailable(showId)
     }
 
@@ -157,7 +166,9 @@ export class CalendarResolver {
     try {
       freshEpisodes = await primaryProvider.getEpisodes(externalId)
     } catch (err) {
-      console.warn(`[Calendar] Provider "${primaryName}" failed for "${showTitle}": ${err instanceof Error ? err.message : String(err)}`)
+      console.warn(
+        `[Calendar] Provider "${primaryName}" failed for "${showTitle}": ${err instanceof Error ? err.message : String(err)}`,
+      )
       return await this._returnStaleIfAvailable(showId)
     }
 
@@ -172,19 +183,32 @@ export class CalendarResolver {
         const fallbackProvider = providerRegistry.getProvider(fallbackName)
         if (fallbackProvider) {
           try {
-            const fallbackExternalId = show.externalId ?? extractExternalIdFromShowId(showId)
+            const fallbackExternalId =
+              show.externalId ?? extractExternalIdFromShowId(showId)
             if (fallbackExternalId) {
-              const fallbackEpisodes = await fallbackProvider.getEpisodes(fallbackExternalId)
-              const validated = this._validateFallback(freshEpisodes, fallbackEpisodes, primaryName, fallbackName, trackedShow.season)
+              const fallbackEpisodes =
+                await fallbackProvider.getEpisodes(fallbackExternalId)
+              const validated = this._validateFallback(
+                freshEpisodes,
+                fallbackEpisodes,
+                primaryName,
+                fallbackName,
+                trackedShow.season,
+              )
               if (validated) {
                 freshEpisodes = validated
                 // Rebuild snapshot with the validated list
-                const validatedSnapshot = this._buildSnapshot(freshEpisodes, primaryName)
+                const _validatedSnapshot = this._buildSnapshot(
+                  freshEpisodes,
+                  primaryName,
+                )
                 // Keep the original fingerprint for comparison — we want to know
                 // if the PRIMARY provider changed, not the fallback
               }
             }
-          } catch { /* non-fatal — keep primary's list */ }
+          } catch {
+            /* non-fatal — keep primary's list */
+          }
         }
       }
     }
@@ -192,20 +216,30 @@ export class CalendarResolver {
     // Compare against cached calendar using fingerprint
     const cached = await this._readCache(showId)
     if (cached && !forceRefresh) {
-      const identical = this._calendarIsIdentical(freshFingerprint, cached, show)
+      const identical = this._calendarIsIdentical(
+        freshFingerprint,
+        cached,
+        show,
+      )
       if (identical) {
         // Touch resolvedAt and write back
         cached.resolvedAt = new Date().toISOString()
         await this._writeCache(showId, cached)
-        console.log(`[Calendar] Cache touch for "${showTitle}" — fingerprint + enrichment unchanged`)
+        console.log(
+          `[Calendar] Cache touch for "${showTitle}" — fingerprint + enrichment unchanged`,
+        )
         return cached
       }
-      console.log(`[Calendar] Fingerprint changed for "${showTitle}" — full resolution needed`)
+      console.log(
+        `[Calendar] Fingerprint changed for "${showTitle}" — full resolution needed`,
+      )
     }
 
     // ── TIER 3: Full resolution ──────────────────────────
 
-    console.log(`[Calendar] Resolving ${freshEpisodes.length} episodes for "${showTitle}" (provider=${primaryName})`)
+    console.log(
+      `[Calendar] Resolving ${freshEpisodes.length} episodes for "${showTitle}" (provider=${primaryName})`,
+    )
 
     const entries: CalendarEntry[] = []
     const warnings: string[] = []
@@ -218,10 +252,11 @@ export class CalendarResolver {
     // Determine overall resolution status
     const allHaveTime = entries.every(e => e.timeSource !== 'none')
     const anyLowConfidence = entries.some(e => e.resolutionConfidence === 'low')
-    const resolutionStatus: ResolvedCalendar['resolutionStatus'] =
-      !allHaveTime ? 'partial'
-      : anyLowConfidence ? 'partial'
-      : 'complete'
+    const resolutionStatus: ResolvedCalendar['resolutionStatus'] = !allHaveTime
+      ? 'partial'
+      : anyLowConfidence
+        ? 'partial'
+        : 'complete'
 
     // Build source maps
     const dateSource: Record<string, string> = {}
@@ -234,7 +269,9 @@ export class CalendarResolver {
 
     if (!allHaveTime) {
       const noTimeCount = entries.filter(e => e.timeSource === 'none').length
-      warnings.push(`${noTimeCount}/${entries.length} episodes lack air time data`)
+      warnings.push(
+        `${noTimeCount}/${entries.length} episodes lack air time data`,
+      )
     }
 
     const calendar: ResolvedCalendar = {
@@ -251,7 +288,9 @@ export class CalendarResolver {
     }
 
     await this._writeCache(showId, calendar)
-    console.log(`[Calendar] Resolved ${entries.length} episodes for "${showTitle}" — status=${resolutionStatus}, timeSources=${[...new Set(entries.map(e => e.timeSource))].join(', ')}`)
+    console.log(
+      `[Calendar] Resolved ${entries.length} episodes for "${showTitle}" — status=${resolutionStatus}, timeSources=${[...new Set(entries.map(e => e.timeSource))].join(', ')}`,
+    )
 
     return calendar
   }
@@ -289,7 +328,11 @@ export class CalendarResolver {
 
     // ── Compute airDateTimeUtc ──────────────────────────
     if (entry.airTime && entry.timezone && !entry.airDateTimeUtc) {
-      const utcIso = this._zonedTimeToUtcIso(entry.airDate, entry.airTime, entry.timezone)
+      const utcIso = this._zonedTimeToUtcIso(
+        entry.airDate,
+        entry.airTime,
+        entry.timezone,
+      )
       if (utcIso) {
         entry.airDateTimeUtc = utcIso
       }
@@ -321,7 +364,7 @@ export class CalendarResolver {
    * AnimeSchedule → episodeDate < now
    * AniList → airingAt < now (UTC epoch)
    */
-  private _extractIsAired(ep: Episode, providerName: string): boolean {
+  private _extractIsAired(ep: Episode, _providerName: string): boolean {
     // The provider already computed isAired when returning the Episode.
     // TVMaze computes from airstamp, SIMKL uses raw.aired, etc.
     // We trust the provider's computation — never re-derive from airDateTimeUtc.
@@ -340,7 +383,7 @@ export class CalendarResolver {
     entry: CalendarEntry,
     show: Show,
     ep: Episode,
-    providerName: string,
+    _providerName: string,
     allProviderEpisodes: Episode[],
   ): void {
     const source = (show.source ?? '').toLowerCase()
@@ -364,7 +407,9 @@ export class CalendarResolver {
 
     if (source === 'tvmaze' || source === 'tvdb') {
       // Western TV path
-      const originalEp = allProviderEpisodes.find(e => e.externalId === ep.externalId)
+      const originalEp = allProviderEpisodes.find(
+        e => e.externalId === ep.externalId,
+      )
 
       if (source === 'tvmaze' && originalEp?.airDateTimeUtc) {
         // TVMaze airstamp is reliable UTC
@@ -461,15 +506,18 @@ export class CalendarResolver {
         // SIMKL: strip time portion from airDate — SIMKL's timestamps are
         // midnight placeholders that change frequently but carry no useful
         // scheduling info. Only the date matters for fingerprint comparison.
-        airDate: providerName === 'SIMKL'
-          ? (ep.airDate?.slice(0, 10) ?? '')
-          : ep.airDate,
+        airDate:
+          providerName === 'SIMKL'
+            ? (ep.airDate?.slice(0, 10) ?? '')
+            : ep.airDate,
         isAired: ep.isAired,
         // TVMaze-specific: preserve airstamp and airtime for comparison
-        ...(providerName === 'TVMaze' ? {
-          airstamp: ep.airDateTimeUtc,
-          airtime: ep.airTime,
-        } : {}),
+        ...(providerName === 'TVMaze'
+          ? {
+              airstamp: ep.airDateTimeUtc,
+              airtime: ep.airTime,
+            }
+          : {}),
       })),
     }
   }
@@ -502,7 +550,7 @@ export class CalendarResolver {
     if (fallbackSeasonMatch.length === 0) {
       console.log(
         `[Calendar] Fallback ${fallbackName} has ${fallbackList.length} episodes ` +
-        `but none in season ${primarySeason} — keeping ${primaryName}'s ${primaryList.length} episode(s)`,
+          `but none in season ${primarySeason} — keeping ${primaryName}'s ${primaryList.length} episode(s)`,
       )
       return null
     }
@@ -511,14 +559,14 @@ export class CalendarResolver {
     if (fallbackSeasonMatch.length > 30) {
       console.log(
         `[Calendar] Fallback ${fallbackName} has ${fallbackSeasonMatch.length} episodes ` +
-        `in season ${primarySeason} — suspiciously many, keeping ${primaryName}'s list`,
+          `in season ${primarySeason} — suspiciously many, keeping ${primaryName}'s list`,
       )
       return null
     }
 
     console.log(
       `[Calendar] Supplementing ${primaryName} (${primaryList.length} ep) ` +
-      `with ${fallbackName} (${fallbackSeasonMatch.length} ep in season ${primarySeason})`,
+        `with ${fallbackName} (${fallbackSeasonMatch.length} ep in season ${primarySeason})`,
     )
     return fallbackList
   }
@@ -535,8 +583,14 @@ export class CalendarResolver {
     }
   }
 
-  private async _writeCache(showId: string, calendar: ResolvedCalendar): Promise<void> {
-    await this.storage.set(`${CACHE_KEY_PREFIX}${showId}`, JSON.stringify(calendar))
+  private async _writeCache(
+    showId: string,
+    calendar: ResolvedCalendar,
+  ): Promise<void> {
+    await this.storage.set(
+      `${CACHE_KEY_PREFIX}${showId}`,
+      JSON.stringify(calendar),
+    )
   }
 
   /**
@@ -544,7 +598,9 @@ export class CalendarResolver {
    * returned copy only — NOT persisted back to Redis — so a temporary
    * API outage doesn't permanently degrade the cache object.
    */
-  private async _returnStaleIfAvailable(showId: string): Promise<ResolvedCalendar | null> {
+  private async _returnStaleIfAvailable(
+    showId: string,
+  ): Promise<ResolvedCalendar | null> {
     const cached = await this._readCache(showId)
     if (cached) {
       // Return a copy with stale status — don't persist this to Redis
@@ -552,7 +608,9 @@ export class CalendarResolver {
         ...cached,
         resolutionStatus: 'stale',
       }
-      console.log(`[Calendar] Returning stale cache for ${showId} (provider failed)`)
+      console.log(
+        `[Calendar] Returning stale cache for ${showId} (provider failed)`,
+      )
       return staleCopy
     }
     return null
@@ -577,7 +635,8 @@ export class CalendarResolver {
       const day = parts[2] ?? 1
       const hour = timeParts[0] ?? 0
       const minute = timeParts[1] ?? 0
-      if ([year, month, day, hour, minute].some(v => Number.isNaN(v))) return undefined
+      if ([year, month, day, hour, minute].some(v => Number.isNaN(v)))
+        return undefined
 
       const wallClockAsUtcMs = Date.UTC(year, month, day, hour, minute)
       const offsetMs = this._getTimezoneOffsetMs(wallClockAsUtcMs, timeZone)
@@ -626,7 +685,10 @@ export class CalendarResolver {
  * Thin pass-through — no field transformation, no rounding, no assumptions.
  * CalendarEntry is deliberately shaped to map 1:1 to Episode.
  */
-export function calendarToEpisode(entry: CalendarEntry, showId: string): Episode {
+export function calendarToEpisode(
+  entry: CalendarEntry,
+  showId: string,
+): Episode {
   return {
     id: `${showId}-ep-${entry.externalId}`,
     showId,

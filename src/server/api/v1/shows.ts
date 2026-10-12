@@ -9,9 +9,10 @@
  * GET  /api/v1/shows/seasons?id=tvmaze-123 — Get seasons for a TVMaze show
  */
 import type {IncomingMessage, ServerResponse} from 'node:http'
-import {reddit, settings} from '@devvit/web/server'
+import {context, reddit, settings} from '@devvit/web/server'
 import type {PartialJsonValue} from '@devvit/web/shared'
 import type {
+  AppInfoRsp,
   EpisodeWithStatus,
   ListTrackedShowsRsp,
   ScheduledPostStatusForUI,
@@ -23,7 +24,6 @@ import type {
   TrackShowRsp,
   UntrackShowRsp,
 } from '../../../shared/api.ts'
-import {readJson, writeJson} from '../../utils/httpUtils.ts'
 import type {TrackedShow} from '../../../shared/models/TrackedShow.ts'
 import {decodeHtmlEntities} from '../../../shared/utils/decodeHtmlEntities.ts'
 import {detectSeasonFromTitle} from '../../../shared/utils/seasonDetection.ts'
@@ -31,13 +31,15 @@ import {AniListProvider} from '../../providers/anilist/AniListProvider.ts'
 import {AnimeScheduleProvider} from '../../providers/animeschedule/AnimeScheduleProvider.ts'
 import {providerRegistry} from '../../providers/ProviderRegistry.ts'
 import {SIMKLProvider} from '../../providers/simkl/SIMKLProvider.ts'
-import {TVMazeProvider} from '../../providers/tvmaze/TVMazeProvider.ts'
 import {TVDBProvider} from '../../providers/tvdb/TVDBProvider.ts'
+import {TVMazeProvider} from '../../providers/tvmaze/TVMazeProvider.ts'
 import {EpisodeRepository} from '../../repositories/EpisodeRepository.ts'
 import {
   indexLatestPosts,
   PostRepository,
 } from '../../repositories/PostRepository.ts'
+import {ShowRepository} from '../../repositories/ShowRepository.ts'
+import {logAudit} from '../../services/audit/AuditLog.ts'
 import {ImageUploadService} from '../../services/ImageUploadService.ts'
 import {
   RedditApiError,
@@ -46,15 +48,14 @@ import {
 import {SearchService} from '../../services/SearchService.ts'
 import {ScheduleService} from '../../services/schedule/ScheduleService.ts'
 import {StorageService} from '../../services/storage/StorageService.ts'
-import {EpisodeWorker} from '../../workers/EpisodeWorker.ts'
-import {requireModerator} from './schedule.ts'
-import {logAudit} from '../../services/audit/AuditLog.ts'
 import {
+  AIR_TIME_ENRICHMENT_VERSION,
   applyWeeklySlotToEpisodes,
   refreshWeeklyAirSlotIfNeeded,
-  AIR_TIME_ENRICHMENT_VERSION,
 } from '../../utils/airTimeEnrichment.ts'
-import {ShowRepository} from '../../repositories/ShowRepository.ts'
+import {readJson, writeJson} from '../../utils/httpUtils.ts'
+import {EpisodeWorker} from '../../workers/EpisodeWorker.ts'
+import {requireModerator} from './schedule.ts'
 
 // Provider registration is async because Devvit Global Secrets
 // require settings.get() which is only available at request time.
@@ -167,9 +168,7 @@ export async function ensureProvidersInitialized(): Promise<void> {
   if (!providerRegistry.getProvider('TVDB')) {
     let tvdbApiKey: string | undefined
     try {
-      tvdbApiKey = (await settings.get('tvdbApiKey')) as
-        | string
-        | undefined
+      tvdbApiKey = (await settings.get('tvdbApiKey')) as string | undefined
     } catch {}
     if (!tvdbApiKey) {
       tvdbApiKey = process.env.TVDB_API_KEY ?? process.env.THE_TVDB_API_KEY
@@ -278,7 +277,13 @@ export async function handleGetUpcomingEpisode(
             // correct air time even before the first sync tick runs.
             try {
               const slotChanged = await refreshWeeklyAirSlotIfNeeded(
-                {show: storedShow, id: showId, subreddit: '', season: 1, isActive: true} as TrackedShow,
+                {
+                  show: storedShow,
+                  id: showId,
+                  subreddit: '',
+                  season: 1,
+                  isActive: true,
+                } as TrackedShow,
                 6 * 3600_000, // 6h default interval
                 storage,
               )
@@ -314,7 +319,9 @@ export async function handleGetUpcomingEpisode(
           ) {
             airTimeSource = 'AnimeSchedule'
           } else {
-            airTimeSource = sourceMatch?.[1] ?? provider.constructor.name.replace(/Provider$/, '')
+            airTimeSource =
+              sourceMatch?.[1] ??
+              provider.constructor.name.replace(/Provider$/, '')
           }
           console.log(
             `[UpcomingEp] airTimeSource=${airTimeSource} airTimeVersion=${target.airTimeVersion ?? 'undefined'}`,
@@ -325,12 +332,18 @@ export async function handleGetUpcomingEpisode(
             try {
               const freshShow = await provider.getShow(externalId)
               showTimezone = freshShow?.timezone ?? undefined
-            } catch { /* non-fatal */ }
+            } catch {
+              /* non-fatal */
+            }
           }
 
           // SIMKL fallback: when AnimeSchedule can't help (Western TV shows
           // on TVMaze/TVDB) and we still have no real air time, try SIMKL.
-          if (!target.airTime || airTimeSource === 'tvmaze' || airTimeSource === 'tvdb') {
+          if (
+            !target.airTime ||
+            airTimeSource === 'tvmaze' ||
+            airTimeSource === 'tvdb'
+          ) {
             const src = (sourceMatch?.[1] ?? '').toLowerCase()
             if ((src === 'tvmaze' || src === 'tvdb') && !target.airTime) {
               try {
@@ -339,37 +352,72 @@ export async function handleGetUpcomingEpisode(
                   try {
                     const freshShow = await provider.getShow(externalId)
                     showTitle = freshShow?.title ?? ''
-                  } catch { /* use empty */ }
+                  } catch {
+                    /* use empty */
+                  }
                 }
 
                 // The registry types providers through IEpisodeProvider, which
                 // doesn't expose provider-specific fields — SIMKL carries its id.
-                const simkl = providerRegistry.getProvider('SIMKL') as unknown as {clientId: string} | undefined
+                const simkl = providerRegistry.getProvider(
+                  'SIMKL',
+                ) as unknown as {clientId: string} | undefined
                 if (simkl?.clientId && showTitle) {
-                  console.log(`[UpcomingEp] Trying SIMKL enrichment for "${showTitle}"`)
+                  console.log(
+                    `[UpcomingEp] Trying SIMKL enrichment for "${showTitle}"`,
+                  )
                   const searchUrl = `https://api.simkl.com/search/tv?client_id=${encodeURIComponent(simkl.clientId)}&q=${encodeURIComponent(showTitle)}`
-                  const searchRsp = await fetch(searchUrl, {signal: AbortSignal.timeout(10_000)})
+                  const searchRsp = await fetch(searchUrl, {
+                    signal: AbortSignal.timeout(10_000),
+                  })
                   if (searchRsp.ok) {
-                    const results = await searchRsp.json() as Array<{title: string; year: number; ids: {simkl_id: number}}>
-                    const match = results.find(r => r.title?.toLowerCase() === showTitle.toLowerCase()) ?? results[0]
+                    const results = (await searchRsp.json()) as Array<{
+                      title: string
+                      year: number
+                      ids: {simkl_id: number}
+                    }>
+                    const match =
+                      results.find(
+                        r => r.title?.toLowerCase() === showTitle.toLowerCase(),
+                      ) ?? results[0]
                     if (match?.ids?.simkl_id) {
                       const detailRsp = await fetch(
                         `https://api.simkl.com/tv/${match.ids.simkl_id}?client_id=${encodeURIComponent(simkl.clientId)}`,
                         {signal: AbortSignal.timeout(10_000)},
                       )
                       if (detailRsp.ok) {
-                        const detail = await detailRsp.json() as {airs?: {day?: string; time?: string; timezone?: string}; network?: string}
+                        const detail = (await detailRsp.json()) as {
+                          airs?: {
+                            day?: string
+                            time?: string
+                            timezone?: string
+                          }
+                          network?: string
+                        }
                         if (detail.airs?.time && detail.airs?.timezone) {
-                          const DAYS: Record<string, number> = {sunday:0,monday:1,tuesday:2,wednesday:3,thursday:4,friday:5,saturday:6}
-                          const m = detail.airs.time.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i)
+                          const DAYS: Record<string, number> = {
+                            sunday: 0,
+                            monday: 1,
+                            tuesday: 2,
+                            wednesday: 3,
+                            thursday: 4,
+                            friday: 5,
+                            saturday: 6,
+                          }
+                          const m = detail.airs.time
+                            .trim()
+                            .match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i)
                           if (m) {
                             let h = parseInt(m[1]!, 10)
                             if (m[3]!.toUpperCase() === 'AM' && h === 12) h = 0
-                            else if (m[3]!.toUpperCase() === 'PM' && h !== 12) h += 12
-                            const time24 = `${String(h).padStart(2,'0')}:${m[2]!}`
+                            else if (m[3]!.toUpperCase() === 'PM' && h !== 12)
+                              h += 12
+                            const time24 = `${String(h).padStart(2, '0')}:${m[2]!}`
                             const tmpShow = {
                               weeklyAirSlot: {
-                                weekday: DAYS[detail.airs.day?.toLowerCase() ?? ''] ?? 0,
+                                weekday:
+                                  DAYS[detail.airs.day?.toLowerCase() ?? ''] ??
+                                  0,
                                 time: time24,
                                 timezone: detail.airs.timezone,
                                 lastValidatedAt: new Date().toISOString(),
@@ -378,14 +426,18 @@ export async function handleGetUpcomingEpisode(
                             applyWeeklySlotToEpisodes(tmpShow, [target])
                             showTimezone = detail.airs.timezone
                             airTimeSource = 'SIMKL'
-                            console.log(`[UpcomingEp] SIMKL enrichment: airTime=${target.airTime} tz=${detail.airs.timezone}`)
+                            console.log(
+                              `[UpcomingEp] SIMKL enrichment: airTime=${target.airTime} tz=${detail.airs.timezone}`,
+                            )
                           }
                         }
                       }
                     }
                   }
                 }
-              } catch { /* non-fatal */ }
+              } catch {
+                /* non-fatal */
+              }
             }
           }
         } catch (err) {
@@ -482,6 +534,25 @@ export async function handleGetSubreddit(
   }
 }
 
+/** GET /api/v1/app-info — the version of the app installed in this community.
+ *  Read from the Devvit request context, so it reflects what is actually
+ *  running here (playtest builds carry a build suffix, e.g. 0.0.71.42).
+ *  Safe for public use: it only exposes the app's own version and the
+ *  subreddit it is already running in. The client hides the line when the
+ *  platform reports no version (local dev). */
+export function handleGetAppInfo(
+  _reqMsg: IncomingMessage,
+  rspMsg: ServerResponse,
+): void {
+  const rsp: AppInfoRsp = {
+    success: true,
+    version: context.appVersion ?? '',
+    slug: context.appSlug ?? '',
+    subreddit: context.subredditName ?? '',
+  }
+  writeJson(200, rsp, rspMsg)
+}
+
 /** POST /api/v1/shows/sync — manually trigger episode sync for a tracked show. */
 export async function handleSyncShow(
   reqMsg: IncomingMessage,
@@ -556,11 +627,17 @@ export async function handleGetTrackedEpisodes(
     // Log all posts with duplicates for debugging
     for (const [epId, count] of postedCountByEpisode) {
       if (count > 1) {
-        const dupes = posts.filter(p => p.episodeId === epId && p.status === 'posted')
-        console.log(`[Shows] DUPLICATE: episodeId=${epId} count=${count} records: ${dupes.map(p => `{id=${p.id} redditPostId=${p.redditPostId} createdAt=${p.createdAt}}`).join(', ')}`)
+        const dupes = posts.filter(
+          p => p.episodeId === epId && p.status === 'posted',
+        )
+        console.log(
+          `[Shows] DUPLICATE: episodeId=${epId} count=${count} records: ${dupes.map(p => `{id=${p.id} redditPostId=${p.redditPostId} createdAt=${p.createdAt}}`).join(', ')}`,
+        )
       }
     }
-    console.log(`[Shows] All ${posts.length} posts for trackedShow ${trackedId}: ${posts.map(p => `{id=${p.id} ep=${p.episodeId} status=${p.status} redditPostId=${p.redditPostId}}`).join(', ')}`)
+    console.log(
+      `[Shows] All ${posts.length} posts for trackedShow ${trackedId}: ${posts.map(p => `{id=${p.id} ep=${p.episodeId} status=${p.status} redditPostId=${p.redditPostId}}`).join(', ')}`,
+    )
 
     // Filter by tracked season, with fallback to all episodes when the
     // provider numbers seasons differently (e.g. SIMKL lists sequel shows
@@ -720,7 +797,8 @@ export async function handleTrackShow(
       titleSeason:
         body.titleSeason != null
           ? body.titleSeason
-          : detectSeasonFromTitle(body.show.title) ?? (body.season > 1 ? body.season : undefined),
+          : (detectSeasonFromTitle(body.show.title) ??
+            (body.season > 1 ? body.season : undefined)),
       isActive: true,
       postLeadTimeMinutes: body.postLeadTimeMinutes ?? 60,
       titleTemplate: body.titleTemplate,
@@ -729,6 +807,18 @@ export async function handleTrackShow(
       flairText: body.flairText,
       backfillAiredEpisodes: body.backfillAiredEpisodes ?? false,
       spoilerSynopsis: body.spoilerSynopsis ?? false,
+      stickyPosition:
+        body.stickyPosition != null
+          ? (Math.min(4, Math.max(1, Math.round(body.stickyPosition))) as
+              | 1
+              | 2
+              | 3
+              | 4)
+          : undefined,
+      stickyDurationMinutes:
+        body.stickyDurationMinutes != null
+          ? Math.max(0, Math.round(body.stickyDurationMinutes))
+          : undefined,
       createdAt: now,
       updatedAt: now,
     }
@@ -780,7 +870,8 @@ export async function handleTrackShow(
           }
           freshShow.createdAt = trackedShow.show.createdAt
           freshShow.updatedAt = new Date()
-          if (!freshShow.timezone) freshShow.timezone = trackedShow.show.timezone
+          if (!freshShow.timezone)
+            freshShow.timezone = trackedShow.show.timezone
           if (!freshShow.externalLinks?.length)
             freshShow.externalLinks = trackedShow.show.externalLinks
           if (!freshShow.streamingLinks?.length)
@@ -811,7 +902,8 @@ export async function handleTrackShow(
 
       const episodeWorker = new EpisodeWorker(storage)
       try {
-        const posts = await episodeWorker.discoverNewEpisodesForShow(trackedShow)
+        const posts =
+          await episodeWorker.discoverNewEpisodesForShow(trackedShow)
         console.log(
           `[shows] Tracked "${trackedShow.show.title}": ${posts.length} episodes scheduled`,
         )
@@ -1075,6 +1167,8 @@ export async function handleGetShowSettings(
           flairText: t.flairText ?? null,
           backfillAiredEpisodes: t.backfillAiredEpisodes ?? false,
           spoilerSynopsis: t.spoilerSynopsis ?? false,
+          stickyPosition: t.stickyPosition ?? null,
+          stickyDurationMinutes: t.stickyDurationMinutes ?? null,
           isComplete: t.isComplete ?? false,
           hubPostId: t.hubPostId ?? null,
           bodyTemplateOverride: t.bodyTemplateOverride ?? '',
@@ -1107,6 +1201,8 @@ export async function handleUpdateShowSettings(
       backfillAiredEpisodes?: boolean
       spoilerSynopsis?: boolean
       titleSeason?: number | null
+      stickyPosition?: number | null
+      stickyDurationMinutes?: number | null
       isComplete?: boolean
     }>(reqMsg)
     if (!body.trackedId) {
@@ -1136,6 +1232,20 @@ export async function handleUpdateShowSettings(
     // null clears the override (revert to the episode's real season).
     if (body.titleSeason !== undefined)
       t.titleSeason = body.titleSeason ?? undefined
+    // null clears the override (revert to the global sticky defaults). The
+    // slot is clamped to 1-4; the duration is clamped to >= 0 (0 = never pin).
+    if (body.stickyPosition !== undefined) {
+      const p = body.stickyPosition
+      t.stickyPosition =
+        p === null || p === undefined
+          ? undefined
+          : (Math.min(4, Math.max(1, Math.round(p))) as 1 | 2 | 3 | 4)
+    }
+    if (body.stickyDurationMinutes !== undefined) {
+      const d = body.stickyDurationMinutes
+      t.stickyDurationMinutes =
+        d === null || d === undefined ? undefined : Math.max(0, Math.round(d))
+    }
     if (body.isComplete !== undefined) t.isComplete = body.isComplete
     t.updatedAt = new Date()
     await storage.set(`tracked:${body.trackedId}`, JSON.stringify(t))
@@ -1399,7 +1509,11 @@ export async function handleSetComplete(
 
 // ─── Data Export / Import ─────────────────────────────────────────────
 
-import {exportData, importData, type ExportData} from '../../utils/dataExportImport.ts'
+import {
+  type ExportData,
+  exportData,
+  importData,
+} from '../../utils/dataExportImport.ts'
 
 /** GET /api/v1/shows/export — export all tracked shows + settings as JSON. */
 export async function handleExportData(
@@ -1409,7 +1523,11 @@ export async function handleExportData(
   try {
     const sub = (await reddit.getCurrentSubreddit()).name
     const data = await exportData(storage, sub)
-    writeJson(200, {success: true, data: data as unknown as PartialJsonValue}, rspMsg)
+    writeJson(
+      200,
+      {success: true, data: data as unknown as PartialJsonValue},
+      rspMsg,
+    )
   } catch (err) {
     const msg = `Export failed: ${err instanceof Error ? err.message : String(err)}`
     console.error(msg)
@@ -1423,7 +1541,9 @@ export async function handleImportData(
   rspMsg: ServerResponse,
 ): Promise<void> {
   try {
-    const body = await readJson<{data: ExportData; targetSubreddit?: string}>(reqMsg)
+    const body = await readJson<{data: ExportData; targetSubreddit?: string}>(
+      reqMsg,
+    )
     if (!body.data) {
       writeJson(400, {error: 'Missing import data', status: 400}, rspMsg)
       return

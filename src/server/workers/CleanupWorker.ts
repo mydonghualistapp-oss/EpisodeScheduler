@@ -2,7 +2,10 @@
  * Worker responsible for maintenance and cleanup tasks.
  * Runs on a longer interval than the scheduler tick.
  */
-import type {ScheduledPost, ScheduledPostStatus} from '../../shared/models/ScheduledPost.ts'
+import type {
+  ScheduledPost,
+  ScheduledPostStatus,
+} from '../../shared/models/ScheduledPost.ts'
 import {createEvent, eventBus} from '../events/index.ts'
 import {EpisodeRepository} from '../repositories/EpisodeRepository.ts'
 import {PostRepository} from '../repositories/PostRepository.ts'
@@ -111,7 +114,12 @@ export class CleanupWorker {
     // Pending/scheduled orphaned posts inflate the "Upcoming" count;
     // failed/retrying orphaned posts inflate the "Failed" count.
     // All are cleaned up when their tracked show no longer exists.
-    const statusesToCheck: ScheduledPostStatus[] = ['pending', 'scheduled', 'failed', 'retrying']
+    const statusesToCheck: ScheduledPostStatus[] = [
+      'pending',
+      'scheduled',
+      'failed',
+      'retrying',
+    ]
     for (const status of statusesToCheck) {
       const posts = await this.postRepo.getByStatus(status)
       for (const post of posts) {
@@ -172,7 +180,12 @@ export class CleanupWorker {
   async deduplicateEpisodePosts(): Promise<number> {
     const {reddit} = await import('@devvit/web/server')
     const allStatuses: ScheduledPostStatus[] = [
-      'pending', 'scheduled', 'posting', 'posted', 'retrying', 'failed',
+      'pending',
+      'scheduled',
+      'posting',
+      'posted',
+      'retrying',
+      'failed',
     ]
     let removed = 0
 
@@ -287,7 +300,10 @@ export class CleanupWorker {
           // Post no longer exists — clear the reference so hub is recreated
           tracked.hubPostId = undefined
           tracked.hubBodyHash = undefined
-          await this.storage.set(`tracked:${trackedId}`, JSON.stringify(tracked))
+          await this.storage.set(
+            `tracked:${trackedId}`,
+            JSON.stringify(tracked),
+          )
           cleared++
           console.log(
             `[CleanupWorker] Hub stale: cleared hubPostId for "${tracked.show.title}" ` +
@@ -384,6 +400,15 @@ export class CleanupWorker {
     const dedupedPosts = await this.deduplicateEpisodePosts()
     const hubsCleared = await this.verifyHubPostIds()
     const removedPosts = await this.cleanRemovedRedditPosts()
-    return {archived, cleaned, orphanedPosts, orphanedEpisodes, expired, dedupedPosts, hubsCleared, removedPosts}
+    return {
+      archived,
+      cleaned,
+      orphanedPosts,
+      orphanedEpisodes,
+      expired,
+      dedupedPosts,
+      hubsCleared,
+      removedPosts,
+    }
   }
 }

@@ -3,9 +3,9 @@
  * Split pages/index.ts into separate files.
  * Each `export class XxxPage` becomes its own file.
  */
-import { readFileSync, writeFileSync } from 'fs'
-import { resolve, dirname } from 'path'
-import { fileURLToPath } from 'url'
+import {readFileSync, writeFileSync} from 'node:fs'
+import {dirname, resolve} from 'node:path'
+import {fileURLToPath} from 'node:url'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const src = resolve(__dirname, '../src/client/pages/index.ts')
@@ -17,17 +17,20 @@ const classes = []
 for (let i = 0; i < lines.length; i++) {
   const m = lines[i].match(/^export class (\w+)/)
   if (m) {
-    classes.push({ name: m[1], startLine: i })
+    classes.push({name: m[1], startLine: i})
   }
 }
 // Set end lines
 for (let j = 0; j < classes.length; j++) {
-  classes[j].endLine = j + 1 < classes.length ? classes[j + 1].startLine - 1 : lines.length - 1
+  classes[j].endLine =
+    j + 1 < classes.length ? classes[j + 1].startLine - 1 : lines.length - 1
 }
 
 console.log(`Found ${classes.length} classes:`)
 for (const c of classes) {
-  console.log(`  ${c.name}: lines ${c.startLine + 1}-${c.endLine + 1} (${c.endLine - c.startLine + 1} lines)`)
+  console.log(
+    `  ${c.name}: lines ${c.startLine + 1}-${c.endLine + 1} (${c.endLine - c.startLine + 1} lines)`,
+  )
 }
 
 // Common imports used across pages
@@ -69,26 +72,23 @@ const classImports = {
     `import {useApiClient} from '../hooks/useApiClient.ts'`,
     `import {TimezoneSelectorUtils} from '../utils/TimezoneSelectorUtils.ts'`,
   ],
-  PostsPage: [
-    sharedImports,
-  ],
-  TemplatesPage: [
-    `import {useApiClient} from '../hooks/useApiClient.ts'`,
-  ],
+  PostsPage: [sharedImports],
+  TemplatesPage: [`import {useApiClient} from '../hooks/useApiClient.ts'`],
   GeneralSettingsPage: [
     `import {useApiClient} from '../hooks/useApiClient.ts'`,
   ],
-  LogsPage: [
-    `import {useApiClient} from '../hooks/useApiClient.ts'`,
-  ],
+  LogsPage: [`import {useApiClient} from '../hooks/useApiClient.ts'`],
 }
 
 // Extract and write each class to its own file
 for (const cls of classes) {
-  const classBody = lines.slice(cls.startLine, cls.endLine + 1).join('\n').trim()
+  const classBody = lines
+    .slice(cls.startLine, cls.endLine + 1)
+    .join('\n')
+    .trim()
   const imports = (classImports[cls.name] || [sharedImports]).join('\n')
   const fileContent = `${imports}\n\n${classBody}\n`
-  
+
   const filePath = resolve(dirname(src), `${cls.name}.ts`)
   writeFileSync(filePath, fileContent)
   console.log(`Wrote ${cls.name}.ts (${cls.endLine - cls.startLine + 1} lines)`)

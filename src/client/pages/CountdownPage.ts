@@ -1,5 +1,4 @@
 import {useApiClient} from '../hooks/useApiClient.ts'
-import {navigateToRedditPost, navigateToUrl} from '../utils/navigation.ts'
 import {generateTimezoneOptions} from './ShowDetailPage.ts'
 
 export class CountdownPage {
@@ -93,10 +92,9 @@ export class CountdownPage {
           // postAtUtc (= airTime - leadTime). This is always the authoritative
           // post time, regardless of whether a post record exists yet.
           const leadMinutes = d.postLeadMinutes ?? 0
-          const postAtMs = d.postAtUtc
-            ? new Date(d.postAtUtc).getTime()
-            : null
-          const hasLeadTime = leadMinutes !== 0 && postAtMs !== null && postAtMs !== airMs
+          const postAtMs = d.postAtUtc ? new Date(d.postAtUtc).getTime() : null
+          const hasLeadTime =
+            leadMinutes !== 0 && postAtMs !== null && postAtMs !== airMs
           const leadStr = (() => {
             const abs = Math.abs(leadMinutes)
             const h = Math.floor(abs / 60)

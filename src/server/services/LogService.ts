@@ -9,8 +9,9 @@
  * Also patches console.log/warn/error to persist key log lines automatically
  * (one-time call via patchConsole).
  */
+
+import {type LogLevel, LogRepository} from '../repositories/LogRepository.ts'
 import type {StorageService} from './storage/StorageService.ts'
-import {LogRepository, type LogLevel} from '../repositories/LogRepository.ts'
 
 export class LogService {
   private repo: LogRepository
@@ -110,7 +111,7 @@ export function patchConsole(storage: StorageService): void {
 
   function extractComponent(msg: string): string {
     const match = msg.match(/^\[([^\]]+)\]/)
-    return match && match[1] ? match[1] : 'app'
+    return match?.[1] ? match[1] : 'app'
   }
 
   console.log = (...args: unknown[]) => {

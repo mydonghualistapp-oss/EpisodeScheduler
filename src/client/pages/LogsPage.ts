@@ -1,8 +1,5 @@
-import {useApiClient} from '../hooks/useApiClient.ts'
-
 export class LogsPage {
   private container: HTMLElement
-  private apiClient = useApiClient()
   private refreshInterval: ReturnType<typeof setInterval> | null = null
 
   constructor(container: HTMLElement) {
@@ -39,16 +36,28 @@ export class LogsPage {
       </div>
     `
 
-    const levelSelect = this.container.querySelector('#log-level') as HTMLSelectElement
-    const compInput = this.container.querySelector('#log-component') as HTMLInputElement
-    const refreshBtn = this.container.querySelector('#log-refresh') as HTMLButtonElement
-    const clearBtn = this.container.querySelector('#log-clear') as HTMLButtonElement
-    const autoRefresh = this.container.querySelector('#log-auto-refresh') as HTMLInputElement
+    const levelSelect = this.container.querySelector(
+      '#log-level',
+    ) as HTMLSelectElement
+    const compInput = this.container.querySelector(
+      '#log-component',
+    ) as HTMLInputElement
+    const refreshBtn = this.container.querySelector(
+      '#log-refresh',
+    ) as HTMLButtonElement
+    const clearBtn = this.container.querySelector(
+      '#log-clear',
+    ) as HTMLButtonElement
+    const autoRefresh = this.container.querySelector(
+      '#log-auto-refresh',
+    ) as HTMLInputElement
 
     levelSelect.addEventListener('change', () => void this.loadLogs())
     compInput.addEventListener('input', () => void this.loadLogs())
     refreshBtn.addEventListener('click', () => void this.loadLogs())
-    const copyBtn = this.container.querySelector('#log-copy') as HTMLButtonElement
+    const copyBtn = this.container.querySelector(
+      '#log-copy',
+    ) as HTMLButtonElement
     copyBtn.addEventListener('click', () => this.copyLogs())
     clearBtn.addEventListener('click', () => void this.clearLogs())
     autoRefresh.addEventListener('change', () => {
@@ -68,24 +77,32 @@ export class LogsPage {
     if (!el) return
 
     try {
-      const level = (this.container.querySelector('#log-level') as HTMLSelectElement)?.value || ''
-      const component = (this.container.querySelector('#log-component') as HTMLInputElement)?.value || ''
+      const level =
+        (this.container.querySelector('#log-level') as HTMLSelectElement)
+          ?.value || ''
+      const component =
+        (this.container.querySelector('#log-component') as HTMLInputElement)
+          ?.value || ''
 
       const params = new URLSearchParams({limit: '300'})
       if (level) params.set('level', level)
       if (component) params.set('component', component)
 
       const rsp = await fetch(`/api/v1/logs?${params}`)
-      const data = await rsp.json() as {success: boolean; data: Array<{
-        id: string
-        timestamp: string
-        level: string
-        component: string
-        message: string
-      }>}
+      const data = (await rsp.json()) as {
+        success: boolean
+        data: Array<{
+          id: string
+          timestamp: string
+          level: string
+          component: string
+          message: string
+        }>
+      }
 
       if (!data.success || !data.data.length) {
-        el.innerHTML = '<span style="color:var(--text-tertiary);">No log entries found.</span>'
+        el.innerHTML =
+          '<span style="color:var(--text-tertiary);">No log entries found.</span>'
         return
       }
 
@@ -96,13 +113,17 @@ export class LogsPage {
         debug: 'var(--text-tertiary)',
       }
 
-      el.innerHTML = data.data.map(e => {
-        const ts = new Date(e.timestamp).toLocaleTimeString('en-US', {hour12: false})
-        const color = levelColors[e.level] || 'var(--text-secondary)'
-        const comp = e.component.padEnd(18)
-        const msg = this.esc(e.message)
-        return `<div style="margin-bottom:2px;"><span style="color:var(--text-tertiary);">${ts}</span> <span style="color:${color};font-weight:600;">[${e.level.toUpperCase().padEnd(5)}]</span> <span style="color:var(--primary);">${comp}</span> ${msg}</div>`
-      }).join('')
+      el.innerHTML = data.data
+        .map(e => {
+          const ts = new Date(e.timestamp).toLocaleTimeString('en-US', {
+            hour12: false,
+          })
+          const color = levelColors[e.level] || 'var(--text-secondary)'
+          const comp = e.component.padEnd(18)
+          const msg = this.esc(e.message)
+          return `<div style="margin-bottom:2px;"><span style="color:var(--text-tertiary);">${ts}</span> <span style="color:${color};font-weight:600;">[${e.level.toUpperCase().padEnd(5)}]</span> <span style="color:var(--primary);">${comp}</span> ${msg}</div>`
+        })
+        .join('')
     } catch (err) {
       el.innerHTML = `<span style="color:var(--danger);">Failed to load logs: ${err instanceof Error ? err.message : String(err)}</span>`
     }
@@ -117,7 +138,9 @@ export class LogsPage {
       if (btn) {
         const orig = btn.textContent
         btn.textContent = '✓ Copied'
-        setTimeout(() => { btn.textContent = orig }, 1500)
+        setTimeout(() => {
+          btn.textContent = orig
+        }, 1500)
       }
     })
   }

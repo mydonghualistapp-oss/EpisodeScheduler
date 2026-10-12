@@ -39,15 +39,19 @@ export class TitleFormatter {
     show: Pick<Show, 'id' | 'title' | 'year' | 'network'>,
     seasonOverride?: number,
   ): string {
-    const epTitle = episode.title ? decodeHtmlEntities(episode.title).trim() : ''
+    const epTitle = episode.title
+      ? decodeHtmlEntities(episode.title).trim()
+      : ''
     // Placeholder titles (TBA, TBD, etc.) are excluded from the post TITLE only.
     // They are preserved in the body so the app can sync/update them once aired.
     // Exclude from title, keep in body.
-    const isPlaceholderInTitle = !epTitle || /^\s*(TBA|TBD|TBC)\s*$/i.test(epTitle)
+    const isPlaceholderInTitle =
+      !epTitle || /^\s*(TBA|TBD|TBC)\s*$/i.test(epTitle)
     const quotedTitle = isPlaceholderInTitle ? '' : ` "${epTitle}"`
     // If the show title is missing (corrupted tracked-show record), fall back
     // to the show id so {title} never renders as a literal placeholder.
-    const showTitle = decodeHtmlEntities((show.title ?? '').trim()) || (show.id ?? 'Show')
+    const showTitle =
+      decodeHtmlEntities((show.title ?? '').trim()) || (show.id ?? 'Show')
     const vars: Record<string, string> = {
       title: showTitle,
       season: String(seasonOverride ?? episode.seasonNumber),

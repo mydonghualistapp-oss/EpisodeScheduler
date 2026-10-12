@@ -62,6 +62,10 @@ export type TrackShowReq = {
   backfillAiredEpisodes?: boolean
   /** Hide episode synopses behind `>!...!<` in posts and the hub. */
   spoilerSynopsis?: boolean
+  /** Community Highlight slot (1-4) live episode threads are pinned to. */
+  stickyPosition?: number | null
+  /** Minutes after air time before the thread is unpinned (0 = never pin). */
+  stickyDurationMinutes?: number | null
   scheduleOverride?: ScheduleOverride
 }
 
@@ -175,15 +179,17 @@ export type SeasonStats = {
   /** Episode with highest score. */
   mostEngagingEpisode?: {episodeNumber: number; title: string; score: number}
   /** Episode with most comments. */
-  mostDiscussedEpisode?: {episodeNumber: number; title: string; numberOfComments: number}
+  mostDiscussedEpisode?: {
+    episodeNumber: number
+    title: string
+    numberOfComments: number
+  }
   /** Per-episode breakdown. */
   episodes: EpisodeStats[]
 }
 
 /** Response from the episode stats endpoint. */
-export type EpisodeStatsRsp =
-  | {success: true; data: SeasonStats}
-  | ErrorRsp
+export type EpisodeStatsRsp = {success: true; data: SeasonStats} | ErrorRsp
 
 /** Upcoming schedule item. */
 export type ScheduleItem = {
@@ -254,6 +260,14 @@ export type PublicSessionRsp =
   | {success: true; isModerator: boolean; subreddit: string}
   | ErrorRsp
 
+/** Installed app info — the version actually running in the community. */
+export type AppInfoRsp = {
+  success: true
+  version: string
+  slug: string
+  subreddit: string
+}
+
 /** Settings payload. */
 export type AppSettingsPayload = {
   defaultPostLeadTimeMinutes: number
@@ -268,10 +282,11 @@ export type AppSettingsPayload = {
   defaultTitleTemplate: string
   defaultBodyTemplate: string
   stickyCommentEnabled: boolean
+  autoStickyPosts: boolean
+  autoStickyHub: boolean
   postFlairText?: string
   postFlairTemplateId?: string
-  megathreadFlairTemplateId?: string
-  eventFlairTemplateId?: string
+  markPostsAsSpoiler: boolean
 }
 
 /** Get settings response. */

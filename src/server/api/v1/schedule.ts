@@ -9,9 +9,7 @@
  */
 import type {IncomingMessage, ServerResponse} from 'node:http'
 import {reddit} from '@devvit/web/server'
-import type {PartialJsonValue} from '@devvit/web/shared'
 import type {GetScheduleRsp, ScheduleItem} from '../../../shared/api.ts'
-import {readJson, writeJson} from '../../utils/httpUtils.ts'
 import type {TrackedShow} from '../../../shared/models/TrackedShow.ts'
 import {EpisodeRepository} from '../../repositories/EpisodeRepository.ts'
 import {PostRepository} from '../../repositories/PostRepository.ts'
@@ -21,6 +19,7 @@ import {
 } from '../../services/reddit/RedditPostService.ts'
 import {ScheduleService} from '../../services/schedule/ScheduleService.ts'
 import {StorageService} from '../../services/storage/StorageService.ts'
+import {readJson, writeJson} from '../../utils/httpUtils.ts'
 import {EpisodeWorker} from '../../workers/EpisodeWorker.ts'
 
 const storage = new StorageService()
@@ -227,12 +226,17 @@ export async function handleReconcile(
   rspMsg: ServerResponse,
 ): Promise<void> {
   try {
-    const body = await readJson<{trackedShowId: string; dryRun?: boolean}>(reqMsg)
+    const body = await readJson<{trackedShowId: string; dryRun?: boolean}>(
+      reqMsg,
+    )
     if (!body.trackedShowId) {
       writeJson(400, {error: 'Missing trackedShowId', status: 400}, rspMsg)
       return
     }
-    const result = await scheduleService.reconcileShowPosts(body.trackedShowId, body.dryRun)
+    const result = await scheduleService.reconcileShowPosts(
+      body.trackedShowId,
+      body.dryRun,
+    )
     writeJson(200, {success: true as const, data: result}, rspMsg)
   } catch (err) {
     const msg = `Reconcile failed: ${err instanceof Error ? err.message : String(err)}`
@@ -303,7 +307,7 @@ export async function handleClearFailedPosts(
  *  This is a global cleanup for orphaned failed posts whose tracked show was
  *  already removed. Failed posts never reached Reddit, so deletion is safe. */
 export async function handleClearAllFailedPosts(
-  reqMsg: IncomingMessage,
+  _reqMsg: IncomingMessage,
   rspMsg: ServerResponse,
 ): Promise<void> {
   try {
@@ -371,16 +375,30 @@ export async function handleCleanDuplicates(
   rspMsg: ServerResponse,
 ): Promise<void> {
   try {
-    const body = await readJson<{episodeId: string; trackedShowId: string}>(reqMsg)
+    const body = await readJson<{episodeId: string; trackedShowId: string}>(
+      reqMsg,
+    )
     if (!body.episodeId || !body.trackedShowId) {
-      writeJson(400, {error: 'Missing episodeId or trackedShowId', status: 400}, rspMsg)
+      writeJson(
+        400,
+        {error: 'Missing episodeId or trackedShowId', status: 400},
+        rspMsg,
+      )
       return
     }
     const postRepo = new PostRepository(storage)
     const allPosts = await postRepo.getByTrackedShowId(body.trackedShowId)
     const episodePosts = allPosts
-      .filter(p => p.episodeId === body.episodeId && p.status === 'posted' && p.redditPostId)
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .filter(
+        p =>
+          p.episodeId === body.episodeId &&
+          p.status === 'posted' &&
+          p.redditPostId,
+      )
+      .sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+      )
     if (episodePosts.length <= 1) {
       writeJson(200, {success: true as const, deleted: 0}, rspMsg)
       return
@@ -399,7 +417,9 @@ export async function handleCleanDuplicates(
         console.warn(`[CleanDuplicates] Failed to delete ${dup.id}:`, err)
       }
     }
-    console.log(`[CleanDuplicates] Removed ${deleted} duplicate(s) for episode ${body.episodeId}`)
+    console.log(
+      `[CleanDuplicates] Removed ${deleted} duplicate(s) for episode ${body.episodeId}`,
+    )
     writeJson(200, {success: true as const, deleted}, rspMsg)
   } catch (err) {
     const msg = `Clean duplicates failed: ${err instanceof Error ? err.message : String(err)}`
@@ -495,7 +515,7 @@ export async function handleScanRedditDuplicates(
     const knownRedditIds = new Set(
       allPosts
         .filter(p => p.status === 'posted' && p.redditPostId)
-        .map(p => p.redditPostId!)
+        .map(p => p.redditPostId!),
     )
 
     // Search Reddit for episode posts by this show
@@ -507,7 +527,10 @@ export async function handleScanRedditDuplicates(
     })
 
     // Group Reddit posts by normalized title
-    const titleToRedditPosts = new Map<string, Array<{id: string; title: string; created: number}>>()
+    const titleToRedditPosts = new Map<
+      string,
+      Array<{id: string; title: string; created: number}>
+    >()
     for await (const post of searchResults) {
       const postId = (post as any).id ?? ''
       const title = (post as any).title ?? ''
@@ -523,9 +546,14 @@ export async function handleScanRedditDuplicates(
     // Find titles with multiple Reddit posts
     const duplicates: Array<{
       title: string
-      posts: Array<{id: string; title: string; isKnown: boolean; created: number}>
+      posts: Array<{
+        id: string
+        title: string
+        isKnown: boolean
+        created: number
+      }>
     }> = []
-    for (const [norm, posts] of titleToRedditPosts) {
+    for (const [_norm, posts] of titleToRedditPosts) {
       if (posts.length > 1) {
         // Sort by creation time, oldest first
         posts.sort((a, b) => a.created - b.created)
@@ -533,7 +561,8 @@ export async function handleScanRedditDuplicates(
           title: posts[0]!.title,
           posts: posts.map(p => ({
             ...p,
-            isKnown: knownRedditIds.has(`t3_${p.id}`) || knownRedditIds.has(p.id),
+            isKnown:
+              knownRedditIds.has(`t3_${p.id}`) || knownRedditIds.has(p.id),
           })),
         })
       }
@@ -549,13 +578,19 @@ export async function handleScanRedditDuplicates(
       }
     }
 
-    console.log(`[ScanRedditDuplicates] Found ${duplicates.length} duplicate title(s), ${phantoms.length} phantom post(s) for "${showTitle}"`)
-    writeJson(200, {
-      success: true as const,
-      duplicates,
-      phantoms,
-      totalRedditPosts: [...titleToRedditPosts.values()].flat().length,
-    }, rspMsg)
+    console.log(
+      `[ScanRedditDuplicates] Found ${duplicates.length} duplicate title(s), ${phantoms.length} phantom post(s) for "${showTitle}"`,
+    )
+    writeJson(
+      200,
+      {
+        success: true as const,
+        duplicates,
+        phantoms,
+        totalRedditPosts: [...titleToRedditPosts.values()].flat().length,
+      },
+      rspMsg,
+    )
   } catch (err) {
     const msg = `Scan Reddit duplicates failed: ${err instanceof Error ? err.message : String(err)}`
     console.error(msg)
@@ -571,7 +606,11 @@ export async function handleDeleteRedditDuplicates(
 ): Promise<void> {
   try {
     const body = await readJson<{postIds: string[]}>(reqMsg)
-    if (!body.postIds || !Array.isArray(body.postIds) || body.postIds.length === 0) {
+    if (
+      !body.postIds ||
+      !Array.isArray(body.postIds) ||
+      body.postIds.length === 0
+    ) {
       writeJson(400, {error: 'Missing postIds array', status: 400}, rspMsg)
       return
     }
@@ -582,7 +621,10 @@ export async function handleDeleteRedditDuplicates(
         deleted++
         console.log(`[DeleteRedditDuplicates] Deleted Reddit post ${postId}`)
       } catch (err) {
-        console.warn(`[DeleteRedditDuplicates] Failed to delete ${postId}:`, err)
+        console.warn(
+          `[DeleteRedditDuplicates] Failed to delete ${postId}:`,
+          err,
+        )
       }
     }
     writeJson(200, {success: true as const, deleted}, rspMsg)
@@ -775,7 +817,7 @@ export async function handleGetPostContent(
  * compare with storage, and return orphaned Reddit posts.
  */
 export async function handleManagePosts(
-  reqMsg: IncomingMessage,
+  _reqMsg: IncomingMessage,
   rspMsg: ServerResponse,
 ): Promise<void> {
   try {
@@ -785,8 +827,14 @@ export async function handleManagePosts(
     const botLower = 'episodescheduler'
 
     // Build maps: redditPostId -> storage info, hubPostId -> show info
-    const storageByRedditId = new Map<string, {status: string; episodeId: string; trackedShowId: string}>()
-    const hubIds = new Map<string, {trackedShowId: string; showTitle: string; subreddit: string}>()
+    const storageByRedditId = new Map<
+      string,
+      {status: string; episodeId: string; trackedShowId: string}
+    >()
+    const hubIds = new Map<
+      string,
+      {trackedShowId: string; showTitle: string; subreddit: string}
+    >()
     const showTitles = new Map<string, string>()
     const showSubreddits = new Map<string, string>()
 
@@ -798,16 +846,38 @@ export async function handleManagePosts(
       showTitles.set(id, tracked.show.title)
       showSubreddits.set(id, tracked.subreddit)
       if (tracked.hubPostId) {
-        const hId = tracked.hubPostId.replace(/^t3_t3_/, '').replace(/^t3_/, '').toLowerCase()
-        hubIds.set(hId, {trackedShowId: id, showTitle: tracked.show.title, subreddit: tracked.subreddit})
-        hubIds.set(`t3_${hId}`, {trackedShowId: id, showTitle: tracked.show.title, subreddit: tracked.subreddit})
+        const hId = tracked.hubPostId
+          .replace(/^t3_t3_/, '')
+          .replace(/^t3_/, '')
+          .toLowerCase()
+        hubIds.set(hId, {
+          trackedShowId: id,
+          showTitle: tracked.show.title,
+          subreddit: tracked.subreddit,
+        })
+        hubIds.set(`t3_${hId}`, {
+          trackedShowId: id,
+          showTitle: tracked.show.title,
+          subreddit: tracked.subreddit,
+        })
       }
       const posts = await postRepo.getByTrackedShowId(id)
       for (const p of posts) {
         if (p.redditPostId) {
-          const rid = p.redditPostId.replace(/^t3_t3_/, '').replace(/^t3_/, '').toLowerCase()
-          storageByRedditId.set(rid, {status: p.status, episodeId: p.episodeId, trackedShowId: id})
-          storageByRedditId.set(`t3_${rid}`, {status: p.status, episodeId: p.episodeId, trackedShowId: id})
+          const rid = p.redditPostId
+            .replace(/^t3_t3_/, '')
+            .replace(/^t3_/, '')
+            .toLowerCase()
+          storageByRedditId.set(rid, {
+            status: p.status,
+            episodeId: p.episodeId,
+            trackedShowId: id,
+          })
+          storageByRedditId.set(`t3_${rid}`, {
+            status: p.status,
+            episodeId: p.episodeId,
+            trackedShowId: id,
+          })
         }
       }
     }
@@ -832,10 +902,7 @@ export async function handleManagePosts(
     for (const subName of subreddits) {
       try {
         const subreddit = await reddit.getSubredditByName(subName)
-        const queries = [
-          'title:"Episode Discussion"',
-          'title:"Discussion Hub"',
-        ]
+        const queries = ['title:"Episode Discussion"', 'title:"Discussion Hub"']
         for (const query of queries) {
           const results = await (subreddit as any).searchPosts({
             query,
@@ -844,7 +911,10 @@ export async function handleManagePosts(
           })
           for await (const post of results) {
             const postId: string = (post as any).id ?? ''
-            const cleanId = postId.replace(/^t3_t3_/, '').replace(/^t3_/, '').toLowerCase()
+            const cleanId = postId
+              .replace(/^t3_t3_/, '')
+              .replace(/^t3_/, '')
+              .toLowerCase()
             if (seenIds.has(cleanId)) continue
             seenIds.add(cleanId)
 
@@ -852,9 +922,12 @@ export async function handleManagePosts(
             const author: string = (post as any).authorName ?? ''
             const score: number = (post as any).score ?? 0
             const numComments: number = (post as any).numComments ?? 0
-            const created: number = (post as any).created_utc ?? (post as any).created ?? 0
-            const removedByMod: boolean = (post as any).removedByModerator ?? false
-            const removedByReddit: boolean = (post as any).removedByReddit ?? false
+            const created: number =
+              (post as any).created_utc ?? (post as any).created ?? 0
+            const removedByMod: boolean =
+              (post as any).removedByModerator ?? false
+            const removedByReddit: boolean =
+              (post as any).removedByReddit ?? false
             const isHub = title.includes('Discussion Hub')
 
             // Skip posts not authored by the bot
@@ -863,7 +936,8 @@ export async function handleManagePosts(
             // Determine storage status
             const inStorage = storageByRedditId.has(cleanId)
             const isLinkedHub = hubIds.has(cleanId)
-            const storageStatus: 'linked' | 'orphan' = (inStorage || isLinkedHub) ? 'linked' : 'orphan'
+            const storageStatus: 'linked' | 'orphan' =
+              inStorage || isLinkedHub ? 'linked' : 'orphan'
 
             // Determine show title
             let showTitle = ''
@@ -912,7 +986,8 @@ export async function handleManagePosts(
         allKnownIds.add(rid)
       }
       if (tracked.hubPostHistory) {
-        for (const hid of tracked.hubPostHistory) allKnownIds.add(hid.replace(/^t3_/, ''))
+        for (const hid of tracked.hubPostHistory)
+          allKnownIds.add(hid.replace(/^t3_/, ''))
       }
       const posts = await postRepo.getByTrackedShowId(id)
       for (const p of posts) {
@@ -934,14 +1009,16 @@ export async function handleManagePosts(
         if (botLower && author.toLowerCase() !== botLower) continue
         const score: number = (post as any).score ?? 0
         const numComments: number = (post as any).numComments ?? 0
-        const created: number = (post as any).created_utc ?? (post as any).created ?? 0
+        const created: number =
+          (post as any).created_utc ?? (post as any).created ?? 0
         const removedByMod: boolean = (post as any).removedByModerator ?? false
         const removedByReddit: boolean = (post as any).removedByReddit ?? false
         const isHub = title.includes('Discussion Hub')
         const subName: string = (post as any).subredditName ?? ''
         const inStorage = storageByRedditId.has(rid)
         const isLinkedHub = hubIds.has(rid)
-        const storageStatus: 'linked' | 'orphan' = (inStorage || isLinkedHub) ? 'linked' : 'orphan'
+        const storageStatus: 'linked' | 'orphan' =
+          inStorage || isLinkedHub ? 'linked' : 'orphan'
         let showTitle = ''
         if (inStorage) {
           const info = storageByRedditId.get(rid)
@@ -974,19 +1051,24 @@ export async function handleManagePosts(
 
     // Sort: orphans first, then by score desc
     allPosts.sort((a, b) => {
-      if (a.storageStatus !== b.storageStatus) return a.storageStatus === 'orphan' ? -1 : 1
+      if (a.storageStatus !== b.storageStatus)
+        return a.storageStatus === 'orphan' ? -1 : 1
       return b.score - a.score
     })
 
-    writeJson(200, {
-      success: true as const,
-      posts: allPosts,
-      stats: {
-        total: allPosts.length,
-        linked: allPosts.filter(p => p.storageStatus === 'linked').length,
-        orphaned: allPosts.filter(p => p.storageStatus === 'orphan').length,
+    writeJson(
+      200,
+      {
+        success: true as const,
+        posts: allPosts,
+        stats: {
+          total: allPosts.length,
+          linked: allPosts.filter(p => p.storageStatus === 'linked').length,
+          orphaned: allPosts.filter(p => p.storageStatus === 'orphan').length,
+        },
       },
-    }, rspMsg)
+      rspMsg,
+    )
   } catch (err) {
     const msg = `Manage posts failed: ${err instanceof Error ? err.message : String(err)}`
     console.error(msg)
@@ -1046,5 +1128,3 @@ export async function requireModerator(
 
   return {ok: true, subredditName: subreddit.name}
 }
-
-

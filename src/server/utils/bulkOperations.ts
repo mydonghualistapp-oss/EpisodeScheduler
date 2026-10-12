@@ -4,12 +4,12 @@
  * the Reddit API and external providers.
  */
 
-import type {StorageService} from '../services/storage/StorageService.ts'
 import type {TrackedShow} from '../../shared/models/TrackedShow.ts'
 import {EpisodeRepository} from '../repositories/EpisodeRepository.ts'
 import {PostRepository} from '../repositories/PostRepository.ts'
-import {ScheduleService} from '../services/schedule/ScheduleService.ts'
 import {RedditPostService} from '../services/reddit/RedditPostService.ts'
+import {ScheduleService} from '../services/schedule/ScheduleService.ts'
+import type {StorageService} from '../services/storage/StorageService.ts'
 import {SyncWorker} from '../workers/SyncWorker.ts'
 
 const MAX_CONCURRENT = 3
@@ -24,8 +24,12 @@ async function mapWithConcurrency<T, R>(
   const executing = new Set<Promise<void>>()
 
   for (const item of items) {
-    const p = fn(item).then(r => { results.push(r) })
-    const tracked = p.then(() => { executing.delete(tracked) })
+    const p = fn(item).then(r => {
+      results.push(r)
+    })
+    const tracked = p.then(() => {
+      executing.delete(tracked)
+    })
     executing.add(tracked)
     if (executing.size >= concurrency) {
       await Promise.race(executing)
@@ -50,7 +54,10 @@ export async function bulkUntrack(
   for (const id of trackedIds) {
     try {
       const raw = await storage.get(`tracked:${id}`)
-      if (!raw) { failed++; continue }
+      if (!raw) {
+        failed++
+        continue
+      }
       const tracked = JSON.parse(raw) as TrackedShow
 
       // Cancel pending/scheduled posts
@@ -85,7 +92,7 @@ export async function bulkSync(
 
   const results = await mapWithConcurrency(
     trackedIds,
-    async (id) => {
+    async id => {
       try {
         const raw = await storage.get(`tracked:${id}`)
         if (!raw) return 'failed' as const

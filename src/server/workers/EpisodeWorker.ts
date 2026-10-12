@@ -35,15 +35,18 @@ import {reddit} from '@devvit/web/server'
 
 import {DISCOVERY_THROTTLE_INTERVAL_MINUTES} from '../../shared/constants/index.ts'
 import type {Episode} from '../../shared/models/Episode.ts'
-import type {Show} from '../../shared/models/Show.ts'
 import type {ScheduledPost} from '../../shared/models/ScheduledPost.ts'
+import type {Show} from '../../shared/models/Show.ts'
 import type {TrackedShow} from '../../shared/models/TrackedShow.ts'
 import {createEvent, eventBus} from '../events/index.ts'
 import {TitleFormatter} from '../formatters/TitleFormatter.ts'
 import {EpisodeRepository} from '../repositories/EpisodeRepository.ts'
 import {PostRepository} from '../repositories/PostRepository.ts'
+import {
+  CalendarResolver,
+  calendarToEpisode,
+} from '../services/calendar/CalendarResolver.ts'
 import type {StorageService} from '../services/storage/StorageService.ts'
-import {CalendarResolver, calendarToEpisode} from '../services/calendar/CalendarResolver.ts'
 import {
   extractExternalIdFromShowId,
   providerPrefixFromShowId,
@@ -105,7 +108,9 @@ export class EpisodeWorker {
     // Create the lock BEFORE any async work so subsequent calls see it.
     const promise = this._discoverNewEpisodesForShowInner(trackedShow, force)
     EpisodeWorker.discoveryLocks.set(trackedShow.id, promise)
-    promise.finally(() => EpisodeWorker.discoveryLocks.delete(trackedShow.id))
+    await promise.finally(() =>
+      EpisodeWorker.discoveryLocks.delete(trackedShow.id),
+    )
     return promise
   }
 
@@ -124,7 +129,9 @@ export class EpisodeWorker {
       try {
         const raw = await this.storage.get(`show:${show.id}`)
         if (raw) {
-          const stored = JSON.parse(raw) as {weeklyAirSlot?: Show['weeklyAirSlot']}
+          const stored = JSON.parse(raw) as {
+            weeklyAirSlot?: Show['weeklyAirSlot']
+          }
           if (stored.weeklyAirSlot) {
             show.weeklyAirSlot = stored.weeklyAirSlot
             console.log(
@@ -132,7 +139,9 @@ export class EpisodeWorker {
             )
           }
         }
-      } catch { /* non-fatal — will trigger a refresh below */ }
+      } catch {
+        /* non-fatal — will trigger a refresh below */
+      }
     }
 
     const externalId = show.externalId ?? extractExternalIdFromShowId(show.id)
@@ -175,9 +184,14 @@ export class EpisodeWorker {
     // ── Resolve episodes via CalendarResolver ────────────────
     // The CalendarResolver is the single boundary for calendar data.
     // It handles provider calls, time enrichment, and caching.
-    const calendar = await this.calendarResolver.resolveCalendar(trackedShow, force)
+    const calendar = await this.calendarResolver.resolveCalendar(
+      trackedShow,
+      force,
+    )
     if (!calendar || calendar.entries.length === 0) {
-      console.log(`[EpisodeWorker] No calendar data for "${show.title}" — skipping discovery`)
+      console.log(
+        `[EpisodeWorker] No calendar data for "${show.title}" — skipping discovery`,
+      )
       return created
     }
 
@@ -186,7 +200,9 @@ export class EpisodeWorker {
     console.log(
       `[EpisodeWorker] CalendarResolver returned ${episodes.length} episodes for "${show.title}" ` +
         `(status=${calendar.resolutionStatus}, providers=${calendar.providersConsulted.join(',')})` +
-        (calendar.warnings.length > 0 ? ` warnings=[${calendar.warnings.join('; ')}]` : ''),
+        (calendar.warnings.length > 0
+          ? ` warnings=[${calendar.warnings.join('; ')}]`
+          : ''),
     )
 
     // Filter to tracked season only — with fallback to all episodes
@@ -207,9 +223,7 @@ export class EpisodeWorker {
 
     // Load ALL existing posts for this tracked show ONCE, before the loop.
     // Previously this was called per-episode (O(n) Redis scans per episode).
-    const existingPosts = await this.postRepo.getByTrackedShowId(
-      trackedShow.id,
-    )
+    const existingPosts = await this.postRepo.getByTrackedShowId(trackedShow.id)
     // Build a Set of episode IDs that already have active posts (O(1) lookup).
     const episodeIdsWithPosts = new Set(
       existingPosts
@@ -423,12 +437,13 @@ export class EpisodeWorker {
   private async reconcileWithReddit(
     trackedShow: TrackedShow,
     episode: Episode,
-    dedupKey: string,
+    _dedupKey: string,
   ): Promise<boolean> {
     try {
       const subreddit = await reddit.getCurrentSubreddit()
-      const title = this.titleFormatter.formatTitle(
-        trackedShow.titleTemplate ?? '{title} | S{season}E{episode}{episodeTitle} | Episode Discussion',
+      const _title = this.titleFormatter.formatTitle(
+        trackedShow.titleTemplate ??
+          '{title} | S{season}E{episode}{episodeTitle} | Episode Discussion',
         episode,
         trackedShow.show,
         trackedShow.titleSeason,
@@ -444,13 +459,18 @@ export class EpisodeWorker {
         const postId: string = (post as any).id ?? ''
         const postTitle: string = (post as any).title ?? ''
         // Must match both season+episode AND not be a hub
-        if (!postTitle.includes(`S${episode.seasonNumber}E${episode.episodeNumber}`)) continue
+        if (
+          !postTitle.includes(
+            `S${episode.seasonNumber}E${episode.episodeNumber}`,
+          )
+        )
+          continue
         if (postTitle.includes('Discussion Hub')) continue
         if (!postId) continue
 
         // Found a matching Reddit post — create a ScheduledPost record for it
         const redditPostId = `t3_${postId}`
-        const newPost = await this.postRepo.save({
+        const _newPost = await this.postRepo.save({
           id: `sp:${trackedShow.subreddit}:${trackedShow.id}:s${episode.seasonNumber}:e${episode.episodeNumber}`,
           trackedShowId: trackedShow.id,
           episodeId: episode.id,

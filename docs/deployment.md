@@ -41,6 +41,34 @@ npm run publish
 
 This runs clean + build + `devvit publish`.
 
+## Checking Installed Versions
+
+Reddit does **not** update communities automatically after a publish — each
+subreddit stays on the version it was installed with until it is updated
+([Devvit FAQ](https://developers.reddit.com/docs/guides/faq)). After publishing,
+list every community that is behind:
+
+```sh
+npm run check:installs
+```
+
+The report prints one row per community with the installed version, the latest
+published version, and an `OUTDATED` status, plus the exact
+`npx devvit install r/<subreddit> <app>@<version>` command for each community
+that needs updating.
+
+- Communities where another mod installed the app are listed in
+  `scripts/installed-communities.json` — add new subreddits there (the Devvit
+  API cannot discover installs made by other accounts).
+- Installs made from this account are discovered automatically, and extra
+  subreddits can be passed as arguments: `npm run check:installs -- kdramas`.
+- A row showing `no data` means the install is not visible to your account.
+  Check those — and use the blue **Update** button — in the
+  [App Directory](https://developers.reddit.com/apps) under
+  **Installed in communities**.
+- The exit code is `0` whenever a report is produced (even if communities are
+  outdated) and `1` only when the report itself could not be produced.
+
 ## Environment Variables
 
 | Variable | Default | Description |

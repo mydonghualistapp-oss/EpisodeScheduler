@@ -1,7 +1,6 @@
 import {confirmDialog, showAppToast} from '../components/ConfirmDialog.ts'
-import {useApiClient} from '../hooks/useApiClient.ts'
-import type {ApiClient} from '../services/apiClient.ts'
 import {openEpisodeActionsSheet} from '../components/EpisodeActionsSheet.ts'
+import {useApiClient} from '../hooks/useApiClient.ts'
 import {navigateToRedditPost} from '../utils/navigation.ts'
 
 export class PostsPage {
@@ -31,12 +30,16 @@ export class PostsPage {
   private async load(): Promise<void> {
     const listEl = this.container.querySelector('#posts-list') as HTMLElement
     const statsEl = this.container.querySelector('#posts-stats') as HTMLElement
-    const filtersEl = this.container.querySelector('#posts-filters') as HTMLElement
-    listEl.innerHTML = '<p style="color:var(--text-secondary);font-size:13px;">Scanning Reddit...</p>'
+    const filtersEl = this.container.querySelector(
+      '#posts-filters',
+    ) as HTMLElement
+    listEl.innerHTML =
+      '<p style="color:var(--text-secondary);font-size:13px;">Scanning Reddit...</p>'
 
     const data = await this.apiClient.managePosts()
     if (!data) {
-      listEl.innerHTML = '<p style="color:var(--danger);font-size:13px;">Failed to load posts.</p>'
+      listEl.innerHTML =
+        '<p style="color:var(--danger);font-size:13px;">Failed to load posts.</p>'
       return
     }
 
@@ -60,8 +63,11 @@ export class PostsPage {
     `
     filtersEl.querySelectorAll('button').forEach(btn => {
       btn.addEventListener('click', () => {
-        filterState.filter = (btn as HTMLElement).dataset.filter as typeof filterState.filter
-        filtersEl.querySelectorAll('button').forEach(b => b.classList.remove('btn-active'))
+        filterState.filter = (btn as HTMLElement).dataset
+          .filter as typeof filterState.filter
+        filtersEl.querySelectorAll('button').forEach(b => {
+          b.classList.remove('btn-active')
+        })
         btn.classList.add('btn-active')
         this.renderList(listEl, posts, filterState.filter)
       })
@@ -73,16 +79,25 @@ export class PostsPage {
   private renderList(
     listEl: HTMLElement,
     posts: Array<{
-      redditPostId: string; title: string; subreddit: string;
-      author: string; score: number; numComments: number;
-      created: number; removedByModerator: boolean; removedByReddit: boolean;
-      storageStatus: 'linked' | 'orphan'; showTitle: string; isHub: boolean
+      redditPostId: string
+      title: string
+      subreddit: string
+      author: string
+      score: number
+      numComments: number
+      created: number
+      removedByModerator: boolean
+      removedByReddit: boolean
+      storageStatus: 'linked' | 'orphan'
+      showTitle: string
+      isHub: boolean
     }>,
     filter: 'all' | 'linked' | 'orphan',
   ): void {
-    const filtered = filter === 'all' ? posts : posts.filter(p => p.storageStatus === filter)
+    const filtered =
+      filter === 'all' ? posts : posts.filter(p => p.storageStatus === filter)
     if (filtered.length === 0) {
-      listEl.innerHTML = `<p style="color:var(--text-secondary);font-size:13px;text-align:center;padding:24px 0;">No ${filter === 'all' ? '' : filter + ' '}posts found.</p>`
+      listEl.innerHTML = `<p style="color:var(--text-secondary);font-size:13px;text-align:center;padding:24px 0;">No ${filter === 'all' ? '' : `${filter} `}posts found.</p>`
       return
     }
 
@@ -99,7 +114,10 @@ export class PostsPage {
 
     let html = ''
     for (const [subreddit, shows] of bySub) {
-      const subPostCount = [...shows.values()].reduce((n, arr) => n + arr.length, 0)
+      const subPostCount = [...shows.values()].reduce(
+        (n, arr) => n + arr.length,
+        0,
+      )
       html += `<div class="posts-sub-section" style="margin-bottom:24px;">
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;padding-bottom:8px;border-bottom:2px solid var(--border);">
           <h3 style="font-size:16px;font-weight:700;margin:0;color:var(--text);">r/${this.esc(subreddit)}</h3>
@@ -115,19 +133,32 @@ export class PostsPage {
           <div style="display:flex;flex-direction:column;gap:4px;padding:6px;">
         `
         for (const p of showPosts) {
-          const dateStr = p.created > 0 ? new Date(p.created * 1000).toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'}) : ''
+          const dateStr =
+            p.created > 0
+              ? new Date(p.created * 1000).toLocaleDateString('en-US', {
+                  month: 'short',
+                  day: 'numeric',
+                  year: 'numeric',
+                })
+              : ''
           const timeAgo = p.created > 0 ? this.timeAgo(p.created * 1000) : ''
-          const statusBadge = p.storageStatus === 'orphan'
-            ? '<span style="background:rgba(239,68,68,0.12);color:var(--danger);font-size:10px;font-weight:600;padding:2px 6px;border-radius:8px;">Orphaned</span>'
-            : p.isHub
-              ? '<span style="background:rgba(59,130,246,0.12);color:var(--primary);font-size:10px;font-weight:600;padding:2px 6px;border-radius:8px;">Hub</span>'
-              : '<span style="background:rgba(34,197,94,0.12);color:var(--success);font-size:10px;font-weight:600;padding:2px 6px;border-radius:8px;">Tracked</span>'
+          const statusBadge =
+            p.storageStatus === 'orphan'
+              ? '<span style="background:rgba(239,68,68,0.12);color:var(--danger);font-size:10px;font-weight:600;padding:2px 6px;border-radius:8px;">Orphaned</span>'
+              : p.isHub
+                ? '<span style="background:rgba(59,130,246,0.12);color:var(--primary);font-size:10px;font-weight:600;padding:2px 6px;border-radius:8px;">Hub</span>'
+                : '<span style="background:rgba(34,197,94,0.12);color:var(--success);font-size:10px;font-weight:600;padding:2px 6px;border-radius:8px;">Tracked</span>'
           const removeBadge = p.removedByModerator
             ? '<span style="background:rgba(239,68,68,0.08);color:var(--danger);font-size:10px;padding:1px 5px;border-radius:6px;">Removed by mod</span>'
             : p.removedByReddit
               ? '<span style="background:rgba(234,179,8,0.1);color:var(--warning);font-size:10px;padding:1px 5px;border-radius:6px;">Removed</span>'
               : ''
-          const scoreColor = p.score > 0 ? 'var(--success)' : p.score < 0 ? 'var(--danger)' : 'var(--text-secondary)'
+          const scoreColor =
+            p.score > 0
+              ? 'var(--success)'
+              : p.score < 0
+                ? 'var(--danger)'
+                : 'var(--text-secondary)'
           const isRemoved = p.removedByModerator || p.removedByReddit
           const redditUrl = `https://www.reddit.com/comments/${p.redditPostId.replace('t3_', '')}`
           html += `<div class="post-card" style="${isRemoved ? 'opacity:0.7;' : ''}background:var(--card-bg, var(--bg-elevated));border:1px solid var(--border);border-radius:8px;padding:10px 14px;display:flex;align-items:center;gap:12px;min-width:0;">
@@ -173,10 +204,14 @@ export class PostsPage {
     })
   }
 
-  private confirmDeletePost(redditId: string, title: string, btn: HTMLElement): void {
+  private confirmDeletePost(
+    redditId: string,
+    title: string,
+    btn: HTMLElement,
+  ): void {
     void confirmDialog({
       title: 'Delete from Reddit?',
-      message: `Delete this Reddit post?\n\n\"${title}\"\n\nThis action cannot be undone.`,
+      message: `Delete this Reddit post?\n\n"${title}"\n\nThis action cannot be undone.`,
       confirmLabel: 'Delete',
       danger: true,
     }).then(async ok => {
@@ -186,7 +221,9 @@ export class PostsPage {
         btn.closest('.post-card')?.remove()
         showAppToast('Post deleted from Reddit.')
       } else {
-        showAppToast('Delete failed — post may have been removed by a mod already.')
+        showAppToast(
+          'Delete failed — post may have been removed by a mod already.',
+        )
       }
     })
   }

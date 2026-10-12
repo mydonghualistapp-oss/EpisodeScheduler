@@ -1,8 +1,7 @@
-import {confirmDialog, showAppToast} from '../components/ConfirmDialog.ts'
-import {useApiClient} from '../hooks/useApiClient.ts'
-import type {ApiClient} from '../services/apiClient.ts'
-import {ShowSearch} from '../components/ShowSearch.ts'
+import {confirmDialog} from '../components/ConfirmDialog.ts'
 import {EpisodeDashboard} from '../components/EpisodeDashboard.ts'
+import {ShowSearch} from '../components/ShowSearch.ts'
+import {useApiClient} from '../hooks/useApiClient.ts'
 import {ShowDetailPage} from './ShowDetailPage.ts'
 
 export class DashboardPage {
@@ -109,7 +108,6 @@ export class DashboardPage {
     if (el) el.textContent = val
   }
 
-
   private async loadSummary(): Promise<void> {
     const data = await this.apiClient.getDashboardSummary()
     if (!data) return
@@ -128,7 +126,8 @@ export class DashboardPage {
       clearAllBtn.onclick = () => {
         void confirmDialog({
           title: 'Clear all failed posts?',
-          message: 'Delete all failed post records? These posts never reached Reddit.',
+          message:
+            'Delete all failed post records? These posts never reached Reddit.',
           confirmLabel: 'Clear All',
           danger: true,
         }).then(async ok => {

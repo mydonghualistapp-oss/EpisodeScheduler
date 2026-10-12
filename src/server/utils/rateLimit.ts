@@ -60,17 +60,26 @@ export function rateLimitMiddleware(opts: {
   windowSeconds?: number
   /** Human-readable name for logs. */
   name?: string
-}): (reqUrl: string, reqHeaders: Record<string, string | string[] | undefined>) => {allowed: boolean; retryAfterMs: number} {
+}): (
+  reqUrl: string,
+  reqHeaders: Record<string, string | string[] | undefined>,
+) => {allowed: boolean; retryAfterMs: number} {
   const limit = opts.limit ?? 30
   const windowMs = (opts.windowSeconds ?? 60) * 1_000
   const name = opts.name ?? 'api'
 
-  return (reqUrl: string, reqHeaders: Record<string, string | string[] | undefined>) => {
+  return (
+    reqUrl: string,
+    reqHeaders: Record<string, string | string[] | undefined>,
+  ) => {
     // Rate limit by endpoint path prefix (not full URL to avoid query param exhaustion)
     const path = reqUrl.split('?')[0] ?? ''
     // Use a combination of path and a rough client identifier
     const forwarded = reqHeaders['x-forwarded-for']
-    const ip = typeof forwarded === 'string' ? forwarded.split(',')[0]?.trim() ?? 'unknown' : 'unknown'
+    const ip =
+      typeof forwarded === 'string'
+        ? (forwarded.split(',')[0]?.trim() ?? 'unknown')
+        : 'unknown'
     const key = `${name}:${path}:${ip}`
 
     const result = checkRateLimit(key, limit, windowMs)

@@ -2,6 +2,7 @@
  * API client for communicating with the Devvit server backend.
  */
 import type {
+  AppInfoRsp,
   AppSettingsPayload,
   DevCleanupRsp,
   EpisodeWithStatus,
@@ -93,6 +94,8 @@ export class ApiClient {
       backfillAiredEpisodes: boolean
       spoilerSynopsis: boolean
       titleSeason: number | null
+      stickyPosition: number | null
+      stickyDurationMinutes: number | null
     }>,
   ): Promise<string> {
     const rsp = await this.request<
@@ -115,6 +118,18 @@ export class ApiClient {
       return ''
     } catch {
       return ''
+    }
+  }
+
+  /** The app version installed in this community. Empty strings in dev, where
+   *  the platform does not report a version. */
+  async getAppInfo(): Promise<{version: string; subreddit: string}> {
+    try {
+      const rsp = await this.request<AppInfoRsp>('api/v1/app-info')
+      if (rsp.success) return {version: rsp.version, subreddit: rsp.subreddit}
+      return {version: '', subreddit: ''}
+    } catch {
+      return {version: '', subreddit: ''}
     }
   }
 
@@ -293,23 +308,39 @@ export class ApiClient {
   /** Search Reddit for all bot posts and return with storage status. */
   async managePosts(): Promise<{
     posts: Array<{
-      redditPostId: string; title: string; subreddit: string;
-      author: string; score: number; numComments: number;
-      created: number; removedByModerator: boolean; removedByReddit: boolean;
-      storageStatus: 'linked' | 'orphan'; showTitle: string; isHub: boolean
+      redditPostId: string
+      title: string
+      subreddit: string
+      author: string
+      score: number
+      numComments: number
+      created: number
+      removedByModerator: boolean
+      removedByReddit: boolean
+      storageStatus: 'linked' | 'orphan'
+      showTitle: string
+      isHub: boolean
     }>
-    stats: { total: number; linked: number; orphaned: number }
+    stats: {total: number; linked: number; orphaned: number}
   } | null> {
     try {
       const rsp = await this.request<{
         success: boolean
         posts: Array<{
-          redditPostId: string; title: string; subreddit: string;
-          author: string; score: number; numComments: number;
-          created: number; removedByModerator: boolean; removedByReddit: boolean;
-          storageStatus: 'linked' | 'orphan'; showTitle: string; isHub: boolean
+          redditPostId: string
+          title: string
+          subreddit: string
+          author: string
+          score: number
+          numComments: number
+          created: number
+          removedByModerator: boolean
+          removedByReddit: boolean
+          storageStatus: 'linked' | 'orphan'
+          showTitle: string
+          isHub: boolean
         }>
-        stats: { total: number; linked: number; orphaned: number }
+        stats: {total: number; linked: number; orphaned: number}
       }>('api/v1/schedule/manage-posts', {
         method: 'POST',
         body: JSON.stringify({}),
@@ -338,7 +369,10 @@ export class ApiClient {
   }
 
   /** Remove duplicate posted records for an episode (keeps the most recent). */
-  async cleanDuplicates(episodeId: string, trackedShowId: string): Promise<number> {
+  async cleanDuplicates(
+    episodeId: string,
+    trackedShowId: string,
+  ): Promise<number> {
     try {
       const rsp = await this.request<{success: boolean; deleted: number}>(
         'api/v1/schedule/clean-duplicates',
@@ -526,6 +560,8 @@ export class ApiClient {
     flairText: string | null
     backfillAiredEpisodes: boolean
     spoilerSynopsis: boolean
+    stickyPosition: number | null
+    stickyDurationMinutes: number | null
     isComplete: boolean
     hubPostId: string | null
     subreddit: string
@@ -553,6 +589,8 @@ export class ApiClient {
       flairText: string | null
       backfillAiredEpisodes: boolean
       spoilerSynopsis: boolean
+      stickyPosition?: number | null
+      stickyDurationMinutes?: number | null
       isComplete?: boolean
       titleSeason?: number | null
     },
@@ -698,7 +736,9 @@ export class ApiClient {
   }
 
   /** Re-post an episode whose Reddit post was deleted. */
-  async repostPost(postId: string): Promise<{success: boolean; message?: string}> {
+  async repostPost(
+    postId: string,
+  ): Promise<{success: boolean; message?: string}> {
     try {
       const rsp = await this.request<{success: boolean}>(
         'api/v1/schedule/repost',
@@ -715,15 +755,27 @@ export class ApiClient {
   }
 
   /** Reconcile storage with Reddit reality — fixes cancelled posts that are actually live. */
-  async reconcileShow(trackedShowId: string, dryRun = false): Promise<{success: boolean; data?: {fixed: number; cleaned: number; errors: string[]; issues: string[]}; error?: string}> {
+  async reconcileShow(
+    trackedShowId: string,
+    dryRun = false,
+  ): Promise<{
+    success: boolean
+    data?: {fixed: number; cleaned: number; errors: string[]; issues: string[]}
+    error?: string
+  }> {
     try {
-      const rsp = await this.request<{success: boolean; data: {fixed: number; cleaned: number; errors: string[]; issues: string[]}}>(
-        'api/v1/schedule/reconcile',
-        {
-          method: 'POST',
-          body: JSON.stringify({trackedShowId, dryRun}),
-        },
-      )
+      const rsp = await this.request<{
+        success: boolean
+        data: {
+          fixed: number
+          cleaned: number
+          errors: string[]
+          issues: string[]
+        }
+      }>('api/v1/schedule/reconcile', {
+        method: 'POST',
+        body: JSON.stringify({trackedShowId, dryRun}),
+      })
       return rsp
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Request failed'

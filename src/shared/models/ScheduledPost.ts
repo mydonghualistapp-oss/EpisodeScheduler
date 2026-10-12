@@ -80,6 +80,18 @@ export interface ScheduledPost {
    *  episode currently airing). The scheduler switches it to the show's
    *  regular flair after the episode duration expires. */
   eventFlairActive?: boolean
+
+  /** True while this post is pinned to Community Highlights by the sticky
+   *  lifecycle. The scheduler unpins it (and reverts the flair) once
+   *  `stickyUntil` passes, so only the currently-live episode stays pinned.
+   *  Backfill / already-aired episodes are never pinned and leave this unset. */
+  stickyActive?: boolean
+
+  /** ISO 8601 instant after which `stickyActive` posts are unpinned — the
+   *  episode's air time plus its runtime (or a default) plus a small buffer
+   *  for schedule variance. Persisted so the unsticky pass needs no provider
+   *  lookup. */
+  stickyUntil?: string
 }
 
 /**

@@ -6,8 +6,9 @@
  * (catching errors → incrementing retryCount → retrying/failed state)
  * can handle recovery.
  */
-import {reddit as devvitReddit} from '@devvit/web/server'
+
 import {RichTextBuilder} from '@devvit/reddit'
+import {reddit as devvitReddit} from '@devvit/web/server'
 
 /**
  * Custom error type so ScheduleService can distinguish Reddit API failures
@@ -62,9 +63,10 @@ export class RedditPostService {
     title: string,
     body: string,
     artworkUrl?: string,
+    spoiler = false,
   ): Promise<string> {
     try {
-      const {recordSuccess, recordFailure} = await import('../reddit/RedditHealth.ts')
+      const {recordSuccess} = await import('../reddit/RedditHealth.ts')
 
       let post
       if (artworkUrl) {
@@ -80,6 +82,7 @@ export class RedditPostService {
           title,
           richtext,
           sendreplies: false,
+          spoiler,
         })
       } else {
         post = await this.redditApiClient.submitPost({
@@ -87,6 +90,7 @@ export class RedditPostService {
           title,
           text: body,
           sendreplies: false,
+          spoiler,
         })
       }
       void recordSuccess()
@@ -109,14 +113,20 @@ export class RedditPostService {
    * Append markdown-formatted body text to a RichTextBuilder, converting
    * markdown syntax to native Reddit rich text formatting.
    */
-  private appendMarkdownToRichtext(richtext: RichTextBuilder, body: string): void {
+  private appendMarkdownToRichtext(
+    richtext: RichTextBuilder,
+    body: string,
+  ): void {
     const lines = body.split('\n')
     let i = 0
     while (i < lines.length) {
       const line = lines[i]!
 
       // Blank line = paragraph break (skip)
-      if (line.trim() === '') { i++; continue }
+      if (line.trim() === '') {
+        i++
+        continue
+      }
 
       // Horizontal rule: --- or *** or ___
       if (/^\s*[-*_]{3,}\s*$/.test(line)) {
@@ -128,9 +138,15 @@ export class RedditPostService {
       // Heading: # through ######
       const headingMatch = line.match(/^(#{1,6})\s+(.*)/)
       if (headingMatch) {
-        const level = Math.min((headingMatch[1] ?? '').length, 6) as 1|2|3|4|5|6
+        const level = Math.min((headingMatch[1] ?? '').length, 6) as
+          | 1
+          | 2
+          | 3
+          | 4
+          | 5
+          | 6
         const headingText = headingMatch[2] ?? ''
-        richtext.heading({level}, (h) => {
+        richtext.heading({level}, h => {
           h.rawText(this.stripMarkdownInline(headingText))
         })
         i++
@@ -140,8 +156,8 @@ export class RedditPostService {
       // Blockquote: > line
       if (line.startsWith('>')) {
         const bqText = line.replace(/^>\s?/, '')
-        richtext.blockQuote({}, (bq) => {
-          bq.paragraph((p) => {
+        richtext.blockQuote({}, bq => {
+          bq.paragraph(p => {
             this.appendInlineFormatting(p, bqText)
           })
         })
@@ -153,10 +169,12 @@ export class RedditPostService {
       const paraLines: string[] = []
       while (i < lines.length) {
         const li = lines[i]!
-        if (li.trim() === '' ||
-            /^\s*[-*_]{3,}\s*$/.test(li) ||
-            li.startsWith('>') ||
-            /^#{1,6}\s/.test(li)) {
+        if (
+          li.trim() === '' ||
+          /^\s*[-*_]{3,}\s*$/.test(li) ||
+          li.startsWith('>') ||
+          /^#{1,6}\s/.test(li)
+        ) {
           break
         }
         paraLines.push(li)
@@ -164,7 +182,7 @@ export class RedditPostService {
       }
       if (paraLines.length > 0) {
         const text = paraLines.join('\n')
-        richtext.paragraph((p) => {
+        richtext.paragraph(p => {
           this.appendInlineFormatting(p, text)
         })
       }
@@ -190,36 +208,44 @@ export class RedditPostService {
    * and [text](url) links.
    */
   private appendInlineFormatting(
-    ctx: {text: (opts: {text: string; formatting?: any[]}) => void; link: (opts: {url: string; text: string; formatting?: any[]}) => void},
+    ctx: {
+      text: (opts: {text: string; formatting?: any[]}) => void
+      link: (opts: {url: string; text: string; formatting?: any[]}) => void
+    },
     text: string,
   ): void {
     // Handle **[text](url)** — bold wrapping a link (may have whitespace)
-    let work = text.replace(/\*\*\s*\[([^\]]+)\]\(([^)]+)\)\s*\*\*/g,
+    let work = text.replace(
+      /\*\*\s*\[([^\]]+)\]\(([^)]+)\)\s*\*\*/g,
       (_m, linkText: string, url: string) => {
         ctx.link({url, text: linkText, formatting: [[1, 0, linkText.length]]})
         return '\x00LINK\x00'
-      })
+      },
+    )
     // Handle *[text](url)* — italic wrapping a link
-    work = work.replace(/\*\s*\[([^\]]+)\]\(([^)]+)\)\s*\*/g,
+    work = work.replace(
+      /\*\s*\[([^\]]+)\]\(([^)]+)\)\s*\*/g,
       (_m, linkText: string, url: string) => {
         ctx.link({url, text: linkText, formatting: [[2, 0, linkText.length]]})
         return '\x00LINK\x00'
-      })
+      },
+    )
 
     // Split remaining text on [text](url) markdown links
     const linkRe = /\[([^\]]+)\]\(([^)]+)\)/g
     let lastIdx = 0
-    let m: RegExpExecArray | null
-    while ((m = linkRe.exec(work)) !== null) {
-      if (m.index > lastIdx) {
-        this.emitFormattedText(ctx, work.slice(lastIdx, m.index))
+    let match = linkRe.exec(work)
+    while (match !== null) {
+      if (match.index > lastIdx) {
+        this.emitFormattedText(ctx, work.slice(lastIdx, match.index))
       }
-      ctx.link({url: m[2]!, text: m[1]!})
-      lastIdx = m.index + m[0].length
+      ctx.link({url: match[2]!, text: match[1]!})
+      lastIdx = match.index + match[0].length
+      match = linkRe.exec(work)
     }
     if (lastIdx < work.length) {
       const remaining = work.slice(lastIdx)
-      const cleaned = remaining.replace(/\x00LINK\x00/g, '')
+      const cleaned = remaining.split('\x00LINK\x00').join('')
       if (cleaned.trim()) this.emitFormattedText(ctx, cleaned)
     }
   }
@@ -228,7 +254,7 @@ export class RedditPostService {
     ctx: {text: (opts: {text: string; formatting?: any[]}) => void},
     raw: string,
   ): void {
-    const text = raw.replace(/\x00LINK\x00/g, '').trim()
+    const text = raw.split('\x00LINK\x00').join('').trim()
     if (!text) return
     const formatting: [number, number, number][] = []
     let cleaned = ''
@@ -291,38 +317,53 @@ export class RedditPostService {
   }
 
   /**
-   * Set a post as sticky (pinned announcement) in a subreddit.
+   * Pin a post to Community Highlights (a "sticky") in a subreddit.
+   *
+   * Uses the Devvit highlight API (0.14.7+): `Post.highlight()` adds the post
+   * to Community Highlights, after which the post is moved into the requested
+   * display slot via `Subreddit.reorderHighlightedPosts()`. The legacy
+   * `Post.sticky(slot)` call only added a post to the highlights; the newest
+   * thread did not reliably take the top spot.
+   *
+   * `highlightUntil` lets Reddit expire the highlight itself; the scheduler's
+   * lifecycle pass still runs as the authoritative cleanup (it also reverts
+   * legacy Event flairs).
+   *
+   * Positioning is best-effort: if the reorder fails, the post stays
+   * highlighted (just in a different slot) — that is logged, not thrown.
    *
    * The postId must be a full t3_ ID (e.g. `t3_abc123`).
    * If the postId is a bare ID without prefix, `t3_` is prepended.
    *
-   * @throws {RedditApiError} if stickying fails
+   * @param position - Community Highlight slot (1-4). Defaults to 1 (top).
+   * @throws {RedditApiError} if highlighting fails
    */
-  async setStickyPost(postId: string): Promise<void> {
+  async setStickyPost(
+    postId: string,
+    position: 1 | 2 | 3 | 4 = 1,
+    highlightUntil?: Date,
+  ): Promise<void> {
     const fullPostId = (
       postId.startsWith('t3_') ? postId : `t3_${postId}`
     ) as `t3_${string}`
 
     try {
       const post = await this.redditApiClient.getPostById(fullPostId)
-      // Devvit Post API: use .sticky() not .setSticky()
-      // The Post object may not expose setSticky as a method; use the
-      // underlying sticky setter if available.
-      if (typeof (post as any).sticky === 'function') {
-        await (post as any).sticky(true)
-      } else {
-        // Fall back to the Reddit API setPostFlair-style sticky call
-        await this.redditApiClient.setStickyPost({
-          postId: fullPostId,
-          subredditName: post.subredditName,
-          sticky: true,
-        })
+      await post.highlight(highlightUntil ? {highlightUntil} : undefined)
+      try {
+        await this.moveHighlightToSlot(post.subredditId, fullPostId, position)
+      } catch (err) {
+        console.warn(
+          `[RedditPostService] Highlight reorder to slot ${position} failed ` +
+            `for ${fullPostId} (post stays highlighted): ` +
+            (err instanceof Error ? err.message : String(err)),
+        )
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       const code = this.inferErrorCode(message)
       throw new RedditApiError(
-        `Failed to sticky post ${postId}: ${message}`,
+        `Failed to highlight post ${postId}: ${message}`,
         'setStickyPost',
         code,
       )
@@ -430,10 +471,7 @@ export class RedditPostService {
   /**
    * Remove the flair from a post.
    */
-  async removePostFlair(
-    subredditName: string,
-    postId: string,
-  ): Promise<void> {
+  async removePostFlair(subredditName: string, postId: string): Promise<void> {
     const fullPostId = (
       postId.startsWith('t3_') ? postId : `t3_${postId}`
     ) as `t3_${string}`
@@ -451,7 +489,12 @@ export class RedditPostService {
   }
 
   /**
-   * Unsticky a post from Community Highlights.
+   * Remove a post from Community Highlights (unsticky).
+   *
+   * Uses the Devvit `Post.unhighlight()` method (0.14.7+), which is a no-op
+   * when the post is not highlighted. The pre-0.14.7 implementation called
+   * `Post.unsticky()`; before that it called `sticky(false)`, which sent
+   * `{state: true}` and re-pinned the post instead of removing it.
    */
   async unstickyPost(postId: string): Promise<void> {
     const fullPostId = (
@@ -459,23 +502,40 @@ export class RedditPostService {
     ) as `t3_${string}`
     try {
       const post = await this.redditApiClient.getPostById(fullPostId)
-      if (typeof (post as any).sticky === 'function') {
-        await (post as any).sticky(false)
-      } else {
-        await this.redditApiClient.setStickyPost({
-          postId: fullPostId,
-          subredditName: post.subredditName,
-          sticky: false,
-        })
-      }
+      await post.unhighlight()
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       const code = this.inferErrorCode(message)
       throw new RedditApiError(
-        `Failed to unsticky post ${postId}: ${message}`,
+        `Failed to unhighlight post ${postId}: ${message}`,
         'unstickyPost',
         code,
       )
+    }
+  }
+
+  /** Move an already-highlighted post into `slot` (1-based) of the
+   *  subreddit's highlight order. The requested slot is clamped to the end of
+   *  the list when the post would land past it. */
+  private async moveHighlightToSlot(
+    subredditId: `t5_${string}`,
+    fullPostId: `t3_${string}`,
+    slot: 1 | 2 | 3 | 4,
+  ): Promise<void> {
+    const subreddit = await this.redditApiClient.getSubredditById(subredditId)
+    if (!subreddit) return
+    const current: `t3_${string}`[] = (
+      await subreddit.getHighlightedPosts()
+    ).map((info: {postId: `t3_${string}`}) => info.postId)
+    const rest = current.filter((id: `t3_${string}`) => id !== fullPostId)
+    const target = Math.max(0, Math.min(slot - 1, rest.length))
+    const ordered = [
+      ...rest.slice(0, target),
+      fullPostId,
+      ...rest.slice(target),
+    ]
+    if (ordered.some((id, index) => id !== current[index])) {
+      await subreddit.reorderHighlightedPosts(ordered)
     }
   }
 
@@ -615,71 +675,5 @@ export class RedditPostService {
     if (lower.includes('timeout') || lower.includes('timed out'))
       return 'TIMEOUT'
     return undefined
-  }
-
-  /**
-   * Ensure that "Megathread" and "Event" post-flair templates exist in the
-   * subreddit. If they already exist (matched by text), reuse them. Otherwise
-   * create new ones with distinctive colors.
-   *
-   * Returns the flair template IDs so the caller can persist them in settings.
-   */
-  async ensureRequiredFlairs(
-    subredditName: string,
-  ): Promise<{megathreadId?: string; eventId?: string}> {
-    let existing: Awaited<ReturnType<typeof this.redditApiClient.getPostFlairTemplates>> = []
-    try {
-      existing = await this.redditApiClient.getPostFlairTemplates(subredditName)
-    } catch {
-      // Flair listing may fail on private/new subs — best-effort
-    }
-
-    const findFlair = (text: string) =>
-      existing.find(
-        (f: {text?: string; id?: string}) => f.text?.toLowerCase() === text.toLowerCase(),
-      )
-
-    let megathreadId = findFlair('Megathread')?.id
-    let eventId = findFlair('Event')?.id
-
-    // Create Megathread flair if missing
-    if (!megathreadId) {
-      try {
-        const flair = await this.redditApiClient.createPostFlairTemplate({
-          subredditName,
-          text: 'Megathread',
-          backgroundColor: '#0079D3',
-          textColor: 'light',
-          allowableContent: 'text',
-        })
-        megathreadId = flair.id
-        console.log(`[Flairs] Created "Megathread" flair: ${megathreadId}`)
-      } catch (err) {
-        console.warn(
-          `[Flairs] Failed to create Megathread flair: ${err instanceof Error ? err.message : String(err)}`,
-        )
-      }
-    }
-
-    // Create Event flair if missing
-    if (!eventId) {
-      try {
-        const flair = await this.redditApiClient.createPostFlairTemplate({
-          subredditName,
-          text: 'Event',
-          backgroundColor: '#FF4500',
-          textColor: 'light',
-          allowableContent: 'text',
-        })
-        eventId = flair.id
-        console.log(`[Flairs] Created "Event" flair: ${eventId}`)
-      } catch (err) {
-        console.warn(
-          `[Flairs] Failed to create Event flair: ${err instanceof Error ? err.message : String(err)}`,
-        )
-      }
-    }
-
-    return {megathreadId, eventId}
   }
 }

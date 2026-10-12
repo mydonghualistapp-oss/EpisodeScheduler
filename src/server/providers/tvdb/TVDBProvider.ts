@@ -49,15 +49,6 @@ interface TVDBSeries {
   rating?: number
 }
 
-/** Raw TVDB season shape. */
-interface TVDBSeason {
-  id: number
-  number: number
-  name?: string
-  image?: string
-  seriesId: number
-}
-
 /** Raw TVDB episode shape. */
 interface TVDBEpisode {
   id: number
@@ -92,6 +83,7 @@ export class TVDBProvider implements IEpisodeProvider {
   /** Rate limit tracking */
   private rateLimitRemaining: number | null = null
   private rateLimitLimit: number | null = null
+  // biome-ignore lint/correctness/noUnusedPrivateClassMembers: write-only state captured from rate-limit response headers
   private rateLimitResetAt: number | null = null
 
   /** Retry configuration */
@@ -113,7 +105,10 @@ export class TVDBProvider implements IEpisodeProvider {
    */
   private async authenticate(): Promise<string | null> {
     // Return cached token if still valid (with buffer)
-    if (this.apiToken && Date.now() < this.tokenExpiresAt - TVDBProvider.TOKEN_REFRESH_BUFFER_MS) {
+    if (
+      this.apiToken &&
+      Date.now() < this.tokenExpiresAt - TVDBProvider.TOKEN_REFRESH_BUFFER_MS
+    ) {
       return this.apiToken
     }
 
@@ -122,7 +117,7 @@ export class TVDBProvider implements IEpisodeProvider {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Accept': 'application/json',
+          Accept: 'application/json',
         },
         body: JSON.stringify({apikey: this.apiKey}),
         signal: AbortSignal.timeout(TVDBProvider.TIMEOUT_MS),
@@ -145,7 +140,10 @@ export class TVDBProvider implements IEpisodeProvider {
       console.error('[TVDB] Authentication response missing token')
       return null
     } catch (err) {
-      console.error('[TVDB] Authentication error:', err instanceof Error ? err.message : String(err))
+      console.error(
+        '[TVDB] Authentication error:',
+        err instanceof Error ? err.message : String(err),
+      )
       return null
     }
   }
@@ -167,8 +165,8 @@ export class TVDBProvider implements IEpisodeProvider {
       try {
         const response = await fetch(`${TVDB_BASE_URL}${endpoint}`, {
           headers: {
-            'Authorization': `Bearer ${token}`,
-            'Accept': 'application/json',
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/json',
           },
           signal: AbortSignal.timeout(TVDBProvider.TIMEOUT_MS),
         })
@@ -202,18 +200,26 @@ export class TVDBProvider implements IEpisodeProvider {
 
         if (!response.ok) {
           // Non-retryable error (4xx except 429)
-          if (response.status >= 400 && response.status < 500 && response.status !== 429) {
+          if (
+            response.status >= 400 &&
+            response.status < 500 &&
+            response.status !== 429
+          ) {
             console.error(`[TVDB] API error: ${response.status}`)
             return null
           }
           // Retryable server error (5xx)
           if (attempt < maxRetries) {
             const delay = baseDelay * 2 ** attempt
-            console.warn(`[TVDB] Server error ${response.status}, retrying in ${delay}ms`)
+            console.warn(
+              `[TVDB] Server error ${response.status}, retrying in ${delay}ms`,
+            )
             await new Promise(resolve => setTimeout(resolve, delay))
             continue
           }
-          console.error(`[TVDB] Server error after ${maxRetries + 1} attempts: ${response.status}`)
+          console.error(
+            `[TVDB] Server error after ${maxRetries + 1} attempts: ${response.status}`,
+          )
           return null
         }
 
@@ -224,11 +230,16 @@ export class TVDBProvider implements IEpisodeProvider {
         if (attempt < maxRetries) {
           const delay = baseDelay * 2 ** attempt
           const msg = err instanceof Error ? err.message : String(err)
-          console.warn(`[TVDB] Network error (attempt ${attempt + 1}/${maxRetries + 1}): ${msg}, retrying in ${delay}ms`)
+          console.warn(
+            `[TVDB] Network error (attempt ${attempt + 1}/${maxRetries + 1}): ${msg}, retrying in ${delay}ms`,
+          )
           await new Promise(resolve => setTimeout(resolve, delay))
           continue
         }
-        console.error(`[TVDB] Request failed after ${maxRetries + 1} attempts:`, err)
+        console.error(
+          `[TVDB] Request failed after ${maxRetries + 1} attempts:`,
+          err,
+        )
         return null
       }
     }
@@ -250,7 +261,9 @@ export class TVDBProvider implements IEpisodeProvider {
 
     // Warn when headroom is low
     if (this.rateLimitRemaining !== null && this.rateLimitRemaining <= 10) {
-      console.warn(`[TVDB] Rate limit headroom low: ${this.rateLimitRemaining}/${this.rateLimitLimit ?? '?'} remaining`)
+      console.warn(
+        `[TVDB] Rate limit headroom low: ${this.rateLimitRemaining}/${this.rateLimitLimit ?? '?'} remaining`,
+      )
     }
   }
 
@@ -263,7 +276,19 @@ export class TVDBProvider implements IEpisodeProvider {
       return false
     }
     // Japanese/Korean network indicators
-    const jpKrNetworks = ['tv tokyo', 'tv asahi', 'fuji tv', 'tbs', 'mbs', 'ntv', 'jnn', 'kbs', 'mbc', 'sbs', 'tvn']
+    const jpKrNetworks = [
+      'tv tokyo',
+      'tv asahi',
+      'fuji tv',
+      'tbs',
+      'mbs',
+      'ntv',
+      'jnn',
+      'kbs',
+      'mbc',
+      'sbs',
+      'tvn',
+    ]
     if (jpKrNetworks.some(n => network.includes(n))) {
       return false
     }
@@ -272,7 +297,7 @@ export class TVDBProvider implements IEpisodeProvider {
 
   async searchShows(query: string): Promise<ProviderSearchResult[]> {
     const data = await this.apiRequest<TVDBSearchResult[]>(
-      `/search/series?query=${encodeURIComponent(query)}&limit=8`
+      `/search/series?query=${encodeURIComponent(query)}&limit=8`,
     )
 
     if (!data || !Array.isArray(data)) {
@@ -296,7 +321,9 @@ export class TVDBProvider implements IEpisodeProvider {
   }
 
   async getEpisodes(showExternalId: string): Promise<Episode[]> {
-    const data = await this.apiRequest<TVDBEpisode[]>(`/series/${showExternalId}/episodes/default`)
+    const data = await this.apiRequest<TVDBEpisode[]>(
+      `/series/${showExternalId}/episodes/default`,
+    )
     if (!data || !Array.isArray(data)) {
       return []
     }
@@ -304,11 +331,13 @@ export class TVDBProvider implements IEpisodeProvider {
     return data.map(ep => this.mapTVDBEpisodeToEpisode(showExternalId, ep))
   }
 
-  async getSchedule(date: string): Promise<Episode[]> {
+  async getSchedule(_date: string): Promise<Episode[]> {
     // TVDB doesn't have a direct schedule endpoint like TVMaze
     // This would require iterating all shows or using a different approach
     // For now, return empty array as this provider is supplementary
-    console.debug('[TVDB] Schedule endpoint not implemented (supplementary provider)')
+    console.debug(
+      '[TVDB] Schedule endpoint not implemented (supplementary provider)',
+    )
     return []
   }
 
@@ -325,7 +354,9 @@ export class TVDBProvider implements IEpisodeProvider {
    * Get artwork for an episode (for discussion thread templates).
    */
   async getEpisodeArtwork(episodeId: string): Promise<string | undefined> {
-    const data = await this.apiRequest<{image?: string}>(`/episodes/${episodeId}`)
+    const data = await this.apiRequest<{image?: string}>(
+      `/episodes/${episodeId}`,
+    )
     if (!data?.image) {
       return undefined
     }
@@ -368,30 +399,12 @@ export class TVDBProvider implements IEpisodeProvider {
   }
 
   /**
-   * Map TVDB series detail to internal Show model.
-   */
-  private mapTVDBSeriesDetailToShow(raw: TVDBSeries): Show {
-    const year = raw.firstAired ? Number(raw.firstAired.split('-')[0]) : 0
-
-    return {
-      id: `tvdb-${raw.id}`,
-      externalId: String(raw.id),
-      title: decodeHtmlEntities(raw.name || 'Unknown'),
-      year: Number.isNaN(year) ? 0 : year,
-      imageUrl: this.toHttps(raw.image),
-      summary: raw.overview ? this.stripHtml(raw.overview) : undefined,
-      network: raw.network ?? undefined,
-      status: raw.status?.name ?? undefined,
-      source: 'TVDB',
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    }
-  }
-
-  /**
    * Map TVDB episode to internal Episode model.
    */
-  private mapTVDBEpisodeToEpisode(showExternalId: string, raw: TVDBEpisode): Episode {
+  private mapTVDBEpisodeToEpisode(
+    showExternalId: string,
+    raw: TVDBEpisode,
+  ): Episode {
     let airDateTimeUtc: string | undefined
 
     if (raw.aired) {

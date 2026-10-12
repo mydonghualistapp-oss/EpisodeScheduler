@@ -1,10 +1,3 @@
-/**
- * Service responsible for scheduling episode discussion posts.
- * Evaluates tracked shows, determines when upcoming episodes air,
- * and schedules Reddit posts to be created at the appropriate time.
- */
-import {reddit} from '@devvit/web/server'
-
 import type {
   EpisodeWithStatus,
   ScheduledPostStatusForUI,
@@ -24,7 +17,6 @@ import {createEvent, eventBus} from '../../events/index.ts'
 import {DiscussionFormatter} from '../../formatters/DiscussionFormatter.ts'
 import {TitleFormatter} from '../../formatters/TitleFormatter.ts'
 import {providerRegistry} from '../../providers/ProviderRegistry.ts'
-import {metadataCache} from '../cache/MetadataCache.ts'
 import {EpisodeRepository} from '../../repositories/EpisodeRepository.ts'
 import {
   indexLatestPosts,
@@ -32,18 +24,25 @@ import {
 } from '../../repositories/PostRepository.ts'
 import {ShowRepository} from '../../repositories/ShowRepository.ts'
 import {enrichShowLinksFromAniList} from '../../utils/anilistLinkEnrichment.ts'
+import {extractExternalIdFromShowId} from '../../utils/showUtils.ts'
 import {EpisodeWorker} from '../../workers/EpisodeWorker.ts'
+import {metadataCache} from '../cache/MetadataCache.ts'
+import {ImageUploadService} from '../ImageUploadService.ts'
 import type {RedditPostService} from '../reddit/RedditPostService.ts'
 import {SettingsService} from '../SettingsService.ts'
 import type {StorageService} from '../storage/StorageService.ts'
-
-import {extractExternalIdFromShowId} from '../../utils/showUtils.ts'
+import {decideEpisodeSticky, isStickyDue} from './stickyLifecycle.ts'
 
 const MAX_POSTS_PER_TICK = 5
 
 /** A post stuck in 'posting' longer than this (e.g. a scheduler process
  *  crashed mid-submit) is presumed orphaned and reset so it can be retried. */
 const POSTING_STUCK_MS = 5 * 60_000
+
+/** Storage hash indexing posts currently pinned to Community Highlights:
+ *  field = postId, value = JSON {until, subreddit}. Lets the unpin pass read
+ *  only the handful of live threads instead of scanning every posted record. */
+const STICKY_ACTIVE_KEY = 'sticky:active'
 
 /** Tiny deterministic hash used to skip redundant hub edits between ticks. */
 function simpleHash(input: string): string {
@@ -75,9 +74,6 @@ export class ScheduleService {
   // processScheduleTick calls (track handler background + scheduler cron)
   // from both creating a Reddit hub for the same tracked show.
   private static hubLocks = new Map<string, Promise<void>>()
-
-  // Per-show timestamps for Reddit duplicate auto-scan (once per 60s).
-  private lastRedditDupScan = new Map<string, number>()
 
   constructor(storage: StorageService, settingsService?: SettingsService) {
     this.storage = storage
@@ -200,6 +196,14 @@ export class ScheduleService {
     // Step 4: Execute due posts (if RedditPostService is available)
     if (this.redditPostService) {
       posted = await this.executeDuePosts()
+    }
+
+    // Step 4b: Reconcile the Community Highlights lifecycle — unpin (and
+    // revert the Event flair on) threads whose episode has finished airing, so
+    // only currently-live episodes stay pinned. Best-effort; bounded by the
+    // small "sticky:active" index rather than a full posted-post scan.
+    if (this.redditPostService) {
+      await this.refreshEpisodeHighlights()
     }
 
     // Step 5: Backfill missing links on already-posted threads. Posts created
@@ -409,23 +413,35 @@ export class ScheduleService {
         }
 
         if (this.redditPostService) {
+          // Embed the episode's artwork (falling back to the show poster) as
+          // RichText — new Reddit ignores markdown images in self-posts, so
+          // the image must be uploaded to Reddit's CDN first.
+          const artworkUrl = await this.resolveArtworkUrl(episode, show)
           const redditPostId =
             await this.redditPostService.createDiscussionPost(
               post.subreddit,
               title,
               body,
+              artworkUrl,
+              settings?.markPostsAsSpoiler === true,
             )
           console.log(
             `[ScheduleService] POSTED SUCCESS: id="${post.id}" ` +
-              `redditPostId="${redditPostId}" ${instance}`,
+              `redditPostId="${redditPostId}" ` +
+              `artwork=${artworkUrl ? 'yes' : 'none'} ${instance}`,
           )
 
           post.redditPostId = redditPostId
           post.postedAt = new Date().toISOString()
 
-          // Post-creation steps: sticky comment and flair
-          // These are best-effort: if they fail, the post is still considered
-          // posted but we log the error.
+          // Highlights lifecycle state captured by the best-effort block below,
+          // then persisted with the record.
+          let stickyActive = false
+          let stickyUntil: string | undefined
+
+          // Post-creation steps: sticky comment, flair, and Community
+          // Highlights pin. These are best-effort: if they fail, the post is
+          // still considered posted but we log the error.
           try {
             // Post a sticky comment if enabled
             if (
@@ -438,11 +454,22 @@ export class ScheduleService {
               )
             }
 
-            // Assign flair: the per-show flair wins, otherwise the subreddit
-            // default. Applied to every episode thread.
+            // Decide the pin state for this thread. Backfill (already-aired)
+            // threads are never pinned.
             const trackedForFlair = await this.loadTrackedShow(
               post.trackedShowId,
             )
+            const autoStickyPosts = settings?.autoStickyPosts !== false
+            const sticky = decideEpisodeSticky({
+              episode,
+              trackedShow: trackedForFlair ?? undefined,
+              autoStickyPosts,
+            })
+
+            // Flair: the per-show flair, then the subreddit default — applied
+            // to every episode thread, live or not. Moderators own their own
+            // flair taxonomy, so the app no longer applies a dedicated
+            // "Event" flair while an episode airs.
             const flairId =
               trackedForFlair?.flairTemplateId || settings?.postFlairTemplateId
             if (flairId) {
@@ -458,6 +485,30 @@ export class ScheduleService {
                 `[Schedule] No flair configured for post ${redditPostId} ` +
                   `(tracked=${trackedForFlair?.flairTemplateId ?? 'none'}, ` +
                   `subreddit=${settings?.postFlairTemplateId ?? 'none'})`,
+              )
+            }
+
+            // Pin the thread to a Community Highlight slot (slot 1 by default)
+            // so the newest episode takes the top spot, replacing the previous
+            // episode's pin. Reddit also expires the highlight at the window
+            // end (highlightUntil); the lifecycle pass
+            // (refreshEpisodeHighlights) remains the authoritative cleanup.
+            if (sticky.pin && sticky.untilMs) {
+              await this.redditPostService.setStickyPost(
+                redditPostId,
+                sticky.position,
+                new Date(sticky.untilMs),
+              )
+              stickyActive = true
+              stickyUntil = new Date(sticky.untilMs).toISOString()
+              console.log(
+                `[Schedule] Pinned post ${redditPostId} to Community Highlights ` +
+                  `(slot ${sticky.position}) until ${stickyUntil}`,
+              )
+            } else {
+              console.log(
+                `[Schedule] Not pinning post ${redditPostId} ` +
+                  `(${autoStickyPosts ? 'episode air window already passed / air time unknown' : 'auto-sticky disabled'})`,
               )
             }
           } catch (postProcessErr) {
@@ -479,7 +530,34 @@ export class ScheduleService {
             // posts created before the hub/predecessor existed (missing links)
             // without re-fetching every post body on every tick.
             fresh.bodyHash = simpleHash(body)
+            fresh.stickyActive = stickyActive
+            // Legacy posts may still carry the retired "Event" flair flag;
+            // new posts always start clean.
+            fresh.eventFlairActive = false
+            if (stickyUntil) fresh.stickyUntil = stickyUntil
+            else delete fresh.stickyUntil
             await this.postRepo.save(fresh)
+          }
+
+          // Index the pinned thread so the lifecycle pass can find it later
+          // without scanning every posted record. Stale entries (deleted or
+          // cancelled posts) are pruned when the pass runs.
+          if (stickyActive && stickyUntil) {
+            try {
+              await this.storage.hset(
+                STICKY_ACTIVE_KEY,
+                post.id,
+                JSON.stringify({
+                  until: stickyUntil,
+                  subreddit: post.subreddit,
+                }),
+              )
+            } catch (err) {
+              console.error(
+                `[Schedule] Failed to index pinned post ${post.id}:`,
+                err,
+              )
+            }
           }
 
           await this.postRepo.updateStatus(post.id, 'posted')
@@ -567,27 +645,38 @@ export class ScheduleService {
    * Re-post an episode whose Reddit post was deleted (or needs to be recreated).
    * Resets the storage record and creates a fresh Reddit post.
    */
-  async repostPost(postId: string): Promise<{success: boolean; message?: string}> {
+  async repostPost(
+    postId: string,
+  ): Promise<{success: boolean; message?: string}> {
     const post = await this.postRepo.getById(postId)
     if (!post) return {success: false, message: 'Post not found'}
     if (!this.redditPostService) {
       return {success: false, message: 'Reddit posting is not available'}
     }
     if (!['posted', 'cancelled', 'failed'].includes(post.status)) {
-      return {success: false, message: `Cannot re-post — status is "${post.status}" (use Post Now instead)`}
+      return {
+        success: false,
+        message: `Cannot re-post — status is "${post.status}" (use Post Now instead)`,
+      }
     }
 
-    console.log(`[Repost] Starting repost for postId=${postId} status=${post.status} episodeId=${post.episodeId} trackedShowId=${post.trackedShowId} redditPostId=${post.redditPostId}`)
+    console.log(
+      `[Repost] Starting repost for postId=${postId} status=${post.status} episodeId=${post.episodeId} trackedShowId=${post.trackedShowId} redditPostId=${post.redditPostId}`,
+    )
 
     // Clean up duplicate records for the same episode.
     // When a post is cancelled, the EpisodeWorker may create a new record
     // for the same episode — we end up with 2+ records. Delete extras.
     const allPosts = await this.postRepo.getByTrackedShowId(post.trackedShowId)
     const sameEpisode = allPosts.filter(p => p.episodeId === post.episodeId)
-    console.log(`[Repost] Found ${sameEpisode.length} total record(s) for episode ${post.episodeId}: ${sameEpisode.map(p => `{id=${p.id} status=${p.status} redditPostId=${p.redditPostId}}`).join(', ')}`)
+    console.log(
+      `[Repost] Found ${sameEpisode.length} total record(s) for episode ${post.episodeId}: ${sameEpisode.map(p => `{id=${p.id} status=${p.status} redditPostId=${p.redditPostId}}`).join(', ')}`,
+    )
     for (const other of sameEpisode) {
       if (other.id !== post.id) {
-        console.log(`[Repost] Cleaning up duplicate record ${other.id} (status=${other.status}) for episode ${post.episodeId}`)
+        console.log(
+          `[Repost] Cleaning up duplicate record ${other.id} (status=${other.status}) for episode ${post.episodeId}`,
+        )
         await this.postRepo.delete(other.id)
       }
     }
@@ -601,7 +690,9 @@ export class ScheduleService {
       postedAt: undefined,
       scheduledAt: new Date().toISOString(),
     })
-    console.log(`[Repost] Reset post ${postId} to scheduled, calling postNow...`)
+    console.log(
+      `[Repost] Reset post ${postId} to scheduled, calling postNow...`,
+    )
 
     // Now post it
     const result = await this.postNow(postId)
@@ -615,8 +706,22 @@ export class ScheduleService {
    * live, updates storage to 'posted'. If the post was removed by a mod,
    * marks it as 'cancelled'. Also cleans up orphaned hub records.
    */
-  async reconcileShowPosts(trackedShowId: string, dryRun = false): Promise<{fixed: number; cleaned: number; errors: string[]; issues: string[]}> {
-    if (!this.redditPostService) return {fixed: 0, cleaned: 0, errors: ['Reddit posting not available'], issues: []}
+  async reconcileShowPosts(
+    trackedShowId: string,
+    dryRun = false,
+  ): Promise<{
+    fixed: number
+    cleaned: number
+    errors: string[]
+    issues: string[]
+  }> {
+    if (!this.redditPostService)
+      return {
+        fixed: 0,
+        cleaned: 0,
+        errors: ['Reddit posting not available'],
+        issues: [],
+      }
 
     const posts = await this.postRepo.getByTrackedShowId(trackedShowId)
     const allErrors: string[] = []
@@ -624,7 +729,9 @@ export class ScheduleService {
     let fixed = 0
     let cleaned = 0
 
-    console.log(`[Reconcile] ${dryRun ? 'DRY RUN' : 'EXECUTING'} for ${trackedShowId} (${posts.length} posts)`)
+    console.log(
+      `[Reconcile] ${dryRun ? 'DRY RUN' : 'EXECUTING'} for ${trackedShowId} (${posts.length} posts)`,
+    )
 
     // Phase 1: Fix cancelled/failed posts that are actually live on Reddit
     for (const post of posts) {
@@ -635,22 +742,30 @@ export class ScheduleService {
         // If we can read the post content, it's still live on Reddit
         await this.redditPostService.getPostContent(post.redditPostId)
         // Post is live — fix storage
-        issues.push(`Post ${post.redditPostId} (${post.title ?? 'untitled'}) is live on Reddit but marked as "${post.status}" — will fix to "posted"`)
+        issues.push(
+          `Post ${post.redditPostId} (${post.title ?? 'untitled'}) is live on Reddit but marked as "${post.status}" — will fix to "posted"`,
+        )
         if (!dryRun) {
           const oldStatus = post.status
           await this.postRepo.updateStatus(post.id, 'posted', {
             postedAt: post.postedAt ?? new Date().toISOString(),
           })
-          console.log(`[Reconcile] Fixed post ${post.redditPostId}: status ${oldStatus} -> posted`)
+          console.log(
+            `[Reconcile] Fixed post ${post.redditPostId}: status ${oldStatus} -> posted`,
+          )
         }
         fixed++
       } catch {
         // Post was removed or inaccessible — confirm cancelled status
         if (post.status !== 'cancelled') {
-          issues.push(`Post ${post.redditPostId} (${post.title ?? 'untitled'}) is no longer on Reddit — will mark as "cancelled"`)
+          issues.push(
+            `Post ${post.redditPostId} (${post.title ?? 'untitled'}) is no longer on Reddit — will mark as "cancelled"`,
+          )
           if (!dryRun) {
             await this.postRepo.updateStatus(post.id, 'cancelled')
-            console.log(`[Reconcile] Confirmed post ${post.redditPostId} is removed — status -> cancelled`)
+            console.log(
+              `[Reconcile] Confirmed post ${post.redditPostId} is removed — status -> cancelled`,
+            )
           }
           fixed++
         }
@@ -664,13 +779,16 @@ export class ScheduleService {
       if (!episodePostMap.has(key)) episodePostMap.set(key, [])
       episodePostMap.get(key)!.push(post)
     }
-    for (const [episodeId, epPosts] of episodePostMap) {
+    for (const [_episodeId, epPosts] of episodePostMap) {
       if (epPosts.length <= 1) continue
       // Multiple posts for same episode — find which ones are live
       const livePosts: typeof posts = []
       const deadPosts: typeof posts = []
       for (const p of epPosts) {
-        if (!p.redditPostId) { deadPosts.push(p); continue }
+        if (!p.redditPostId) {
+          deadPosts.push(p)
+          continue
+        }
         try {
           await this.redditPostService.getPostContent(p.redditPostId)
           livePosts.push(p)
@@ -680,13 +798,20 @@ export class ScheduleService {
       }
       // If there's more than one live post, keep the newest and delete the rest
       if (livePosts.length > 1) {
-        livePosts.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        livePosts.sort(
+          (a, b) =>
+            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+        )
         const keep = livePosts[0]!
         const extras = livePosts.slice(1)
         for (const extra of extras) {
-          issues.push(`Duplicate live post ${extra.redditPostId} (${extra.title ?? 'untitled'}) — keeping ${keep.redditPostId}`)
+          issues.push(
+            `Duplicate live post ${extra.redditPostId} (${extra.title ?? 'untitled'}) — keeping ${keep.redditPostId}`,
+          )
           if (!dryRun) {
-            console.log(`[Reconcile] Removing duplicate live post ${extra.redditPostId} (keeping ${keep.redditPostId})`)
+            console.log(
+              `[Reconcile] Removing duplicate live post ${extra.redditPostId} (keeping ${keep.redditPostId})`,
+            )
             await this.postRepo.delete(extra.id)
           }
           cleaned++
@@ -696,10 +821,14 @@ export class ScheduleService {
       for (const dead of deadPosts) {
         if (dead.status === 'posted' && dead.redditPostId) {
           // Was marked posted but Reddit says it's gone
-          issues.push(`Post ${dead.redditPostId} (${dead.title ?? 'untitled'}) is gone from Reddit — will mark as "cancelled"`)
+          issues.push(
+            `Post ${dead.redditPostId} (${dead.title ?? 'untitled'}) is gone from Reddit — will mark as "cancelled"`,
+          )
           if (!dryRun) {
             await this.postRepo.updateStatus(dead.id, 'cancelled')
-            console.log(`[Reconcile] Post ${dead.redditPostId} is gone from Reddit — status -> cancelled`)
+            console.log(
+              `[Reconcile] Post ${dead.redditPostId} is gone from Reddit — status -> cancelled`,
+            )
           }
           fixed++
         }
@@ -719,9 +848,13 @@ export class ScheduleService {
         try {
           await this.redditPostService.getPostContent(currentHub)
         } catch {
-          issues.push(`Hub post ${currentHub} was removed by a mod — will recreate on next sync`)
+          issues.push(
+            `Hub post ${currentHub} was removed by a mod — will recreate on next sync`,
+          )
           if (!dryRun) {
-            console.log(`[Reconcile] Current hub ${currentHub} is removed — will recreate on next sync`)
+            console.log(
+              `[Reconcile] Current hub ${currentHub} is removed — will recreate on next sync`,
+            )
             if (currentHub && !history.includes(currentHub)) {
               history.push(currentHub)
               historyChanged = true
@@ -739,17 +872,27 @@ export class ScheduleService {
           await this.redditPostService.getPostContent(histId)
           cleanHistory.push(histId) // Still exists
         } catch {
-          issues.push(`Old hub ${histId} no longer exists — removing from history`)
+          issues.push(
+            `Old hub ${histId} no longer exists — removing from history`,
+          )
           cleaned++
         }
       }
-      if (!dryRun && (cleanHistory.length !== history.length || historyChanged)) {
+      if (
+        !dryRun &&
+        (cleanHistory.length !== history.length || historyChanged)
+      ) {
         tracked.hubPostHistory = cleanHistory
-        await this.storage.set(`tracked:${trackedShowId}`, JSON.stringify(tracked))
+        await this.storage.set(
+          `tracked:${trackedShowId}`,
+          JSON.stringify(tracked),
+        )
       }
     }
 
-    console.log(`[Reconcile] Done for ${trackedShowId}: fixed=${fixed} cleaned=${cleaned} issues=${issues.length}`)
+    console.log(
+      `[Reconcile] Done for ${trackedShowId}: fixed=${fixed} cleaned=${cleaned} issues=${issues.length}`,
+    )
     return {fixed, cleaned, errors: allErrors, issues}
   }
 
@@ -784,10 +927,7 @@ export class ScheduleService {
         `tracked:${trackedShow.id}`,
         JSON.stringify(trackedShow),
       )
-      await this.storage.set(
-        `show:${show.id}`,
-        JSON.stringify(show),
-      )
+      await this.storage.set(`show:${show.id}`, JSON.stringify(show))
       console.log(
         `[Schedule] Decoded HTML entities in title for "${decodedTitle}"`,
       )
@@ -809,7 +949,9 @@ export class ScheduleService {
         )
         console.log(
           `[Schedule] Auto-set titleSeason=${resolved} for "${show.title}"` +
-            (detected ? ` (from title)` : ` (from season=${trackedShow.season})`),
+            (detected
+              ? ` (from title)`
+              : ` (from season=${trackedShow.season})`),
         )
       }
     }
@@ -828,7 +970,10 @@ export class ScheduleService {
     // AniList external/streaming links — always safe to merge (matches by
     // title, only fills gaps, preserves the original show record).
     if (needsLinks) {
-      const changed = await enrichShowLinksFromAniList(trackedShow, this.storage)
+      const changed = await enrichShowLinksFromAniList(
+        trackedShow,
+        this.storage,
+      )
       if (changed) {
         await this.storage.set(
           `tracked:${trackedShow.id}`,
@@ -923,7 +1068,8 @@ export class ScheduleService {
             ep => ep.seasonNumber === trackedShow.season,
           )
           if (seasonEps.length === 0 && allEps.length > 0) seasonEps = allEps
-          const allAired = seasonEps.length > 0 && seasonEps.every(ep => ep.isAired)
+          const allAired =
+            seasonEps.length > 0 && seasonEps.every(ep => ep.isAired)
           if (allAired) {
             trackedShow.isComplete = true
             trackedShow.updatedAt = new Date()
@@ -1033,7 +1179,9 @@ export class ScheduleService {
           if (!episode) continue
 
           const previousPostUrl = await this.getPreviousPostUrl(fresh, episode)
-          const repairSettings = await this.settingsService.getSettings(fresh.subreddit)
+          const repairSettings = await this.settingsService.getSettings(
+            fresh.subreddit,
+          )
           const rebuilt = this.discussionFormatter.formatBodyFromTemplate(
             fresh.bodyTemplateOverride ||
               repairSettings?.defaultBodyTemplate ||
@@ -1145,435 +1293,6 @@ export class ScheduleService {
   }
 
   /**
-   * Auto-scan for duplicate Reddit posts once per 60 seconds per tracked show.
-   * Deletes any post not linked in the hub body. Works for live, removed,
-   * and hidden posts since the bot is the author and can always delete.
-   */
-  private async autoCleanRedditDuplicates(trackedShows: TrackedShow[]): Promise<void> {
-    if (!this.redditPostService) {
-      console.log('[AutoClean] SKIP: redditPostService is null')
-      return
-    }
-    console.log(`[AutoClean] Running for ${trackedShows.length} tracked shows`)
-    const now = Date.now()
-    const SCAN_INTERVAL_MS = 60_000
-
-    for (const tracked of trackedShows) {
-      if (tracked.isActive === false) continue
-      const lastScan = this.lastRedditDupScan.get(tracked.id) ?? 0
-      if (now - lastScan < SCAN_INTERVAL_MS) {
-        console.log(`[AutoClean] Throttled for "${tracked.show.title}" (last scan ${Math.round((now - lastScan) / 1000)}s ago)`)
-        continue
-      }
-      this.lastRedditDupScan.set(tracked.id, now)
-      console.log(`[AutoClean] Scanning "${tracked.show.title}"...`)
-
-      try {
-        await this.cleanEpisodeDuplicatesForShow(tracked)
-        await this.cleanHubDuplicatesForShow(tracked)
-      } catch (err) {
-        console.error(`[AutoClean] Scan failed for "${tracked.show.title}":`, err)
-      }
-    }
-  }
-
-  /**
-   * Check if a post has significant community engagement.
-   * Posts with real engagement should not be auto-deleted as duplicates.
-   * Threshold: score > 5 OR numberOfComments > 5.
-   */
-  private async hasSignificantEngagement(redditPostId: string): Promise<boolean> {
-    if (!this.redditPostService) return false
-    try {
-      const engagement = await this.redditPostService.getPostEngagement(redditPostId)
-      if (!engagement) return false
-      return engagement.score > 5 || engagement.numberOfComments > 5
-    } catch {
-      return false
-    }
-  }
-
-  /**
-   * Delete any Reddit post not linked in the hub body.
-   * Checks all stored posted records against hub links — the bot is the
-   * author so it can always delete its own posts, even if a mod removed them.
-   */
-  private async cleanEpisodeDuplicatesForShow(tracked: TrackedShow): Promise<void> {
-    if (!this.redditPostService) return
-    const showTitle = tracked.show.title ?? ''
-    console.log(`[AutoClean-Ep] Starting for "${showTitle}" (hubPostId=${tracked.hubPostId ?? 'null'})`)
-
-    // Re-read from storage to get latest hubPostId
-    let hubPostId = tracked.hubPostId ?? null
-    try {
-      const fresh = await this.storage.get(`tracked:${tracked.id}`)
-      if (fresh) {
-        const freshTracked = JSON.parse(fresh) as TrackedShow
-        if (freshTracked.hubPostId) hubPostId = freshTracked.hubPostId
-      }
-    } catch { /* ignore */ }
-    // Normalize hubPostId: strip all t3_ prefixes then add exactly one
-    if (hubPostId) {
-      const bare = hubPostId.replace(/t3_/g, '')
-      hubPostId = `t3_${bare}`
-    }
-    if (!hubPostId) {
-      console.log(`[AutoClean-Ep] SKIP: no hubPostId for "${showTitle}"`)
-      return
-    }
-
-    // Fetch hub body and extract all linked post IDs
-    let hubBody = ''
-    try {
-      const content = await this.redditPostService.getPostContent(hubPostId)
-      hubBody = content.body
-      // DEBUG: show link patterns to diagnose regex issues
-      const redditComLinks = (hubBody.match(/reddit\.com\/comments\/[a-z0-9]+/gi) ?? []).length
-      const t3Links = (hubBody.match(/t3_[a-z0-9]+/gi) ?? []).length
-      const reddItLinks = (hubBody.match(/redd\.it\/[a-z0-9]+/gi) ?? []).length
-      const richTextLinks = (hubBody.match(/"u":\s*"[^"]*comments[^"]*"/gi) ?? []).length
-      const htmlLinks = (hubBody.match(/href="[^"]*comments[^"]*"/gi) ?? []).length
-      console.log(`[AutoClean-Ep] Hub body link patterns for "${showTitle}": reddit.com=${redditComLinks} t3=${t3Links} redd.it=${reddItLinks} richtext=${richTextLinks} html=${htmlLinks} totalChars=${hubBody.length}`)
-      // Show a sample row from the middle to see actual link format
-      const sampleIdx = hubBody.indexOf('| 1 |')
-      if (sampleIdx >= 0) console.log(`[AutoClean-Ep] Hub sample row for "${showTitle}": ${hubBody.slice(sampleIdx, sampleIdx + 300).replace(/\n/g, '\\n')}`)
-      else if (hubBody.length > 500) console.log(`[AutoClean-Ep] Hub body mid-section for "${showTitle}": ${hubBody.slice(500, 800).replace(/\n/g, '\\n')}`)
-    } catch (err) {
-      console.log(`[AutoClean-Ep] SKIP: can't read hub ${hubPostId} for "${showTitle}": ${err}`)
-      return // Can't read hub — skip
-    }
-
-    // Extract post IDs from hub links — cover all Reddit URL formats
-    const linkedIds = new Set<string>()
-    // Standard: reddit.com/comments/XXXXX or r/sub/comments/XXXXX
-    for (const m of hubBody.matchAll(/(?:reddit\.com|r\.[a-z]+)\/comments\/([a-z0-9]+)/gi)) {
-      if (m[1]) linkedIds.add(m[1].toLowerCase())
-    }
-    // Rich text format: t3_XXXXX
-    for (const m of hubBody.matchAll(/t3_([a-z0-9]+)/gi)) {
-      if (m[1]) linkedIds.add(m[1].toLowerCase())
-    }
-    // Short links: redd.it/XXXXX
-    for (const m of hubBody.matchAll(/redd\.it\/([a-z0-9]+)/gi)) {
-      if (m[1]) linkedIds.add(m[1].toLowerCase())
-    }
-    // The hub itself should not be treated as a duplicate
-    linkedIds.add(hubPostId.replace('t3_', '').toLowerCase())
-    console.log(`[AutoClean-Ep] Hub body length=${hubBody.length} for "${showTitle}" — extracted ${linkedIds.size} linked IDs from body`)
-
-    // Get all posted records from storage
-    const allPosts = await this.postRepo.getByTrackedShowId(tracked.id)
-    const postedRecords = allPosts.filter(
-      p => p.status === 'posted' && p.redditPostId,
-    )
-    // CRITICAL: Build a set of ALL stored reddit IDs — never delete a post that has a storage record
-    const storedRedditIds = new Set<string>()
-    for (const p of postedRecords) {
-      if (p.redditPostId) storedRedditIds.add(p.redditPostId.replace('t3_', '').toLowerCase())
-    }
-
-    if (postedRecords.length === 0) return
-
-    // SAFETY GUARD: If hub has fewer linked posts than half of our stored posts,
-    // something is wrong (hub body malformed, regex missed, or hub is outdated).
-    // Only count links that are NOT the hub itself.
-    const linkedEpisodeIds = new Set(linkedIds)
-    linkedEpisodeIds.delete(hubPostId.replace('t3_', '').toLowerCase())
-    if (linkedEpisodeIds.size < Math.floor(postedRecords.length / 2)) {
-      console.log(`[AutoClean] SAFETY: Hub has ${linkedEpisodeIds.size} linked posts but we have ${postedRecords.length} stored posts — hub may be stale or malformed. Skipping episode cleanup for "${showTitle}"`)
-      return
-    }
-    console.log(`[AutoClean-Ep] Comparing ${postedRecords.length} stored posts vs ${linkedEpisodeIds.size} hub links for "${showTitle}"`)
-
-    // Delete any stored post whose Reddit ID is NOT linked in the hub
-    let deleted = 0
-    let kept = 0
-    let skippedEngaged = 0
-    for (const post of postedRecords) {
-      const redditId = post.redditPostId!.replace('t3_', '').toLowerCase()
-      if (linkedIds.has(redditId)) {
-        kept++
-        continue // Linked in hub — keep it
-      }
-
-      // FRESHNESS GUARD: Don't delete posts that were just created.
-      // The hub sync runs BEFORE executeDuePosts in the scheduler tick,
-      // so a newly-posted thread won't be linked in the hub yet.
-      // Give it 5 minutes for the next hub sync to link it.
-      const postedAt = post.postedAt ? new Date(post.postedAt).getTime() : 0
-      if (postedAt && Date.now() - postedAt < 5 * 60 * 1000) {
-        kept++
-        console.log(`[AutoClean] SKIP: ${post.redditPostId} for "${post.title}" — posted ${Math.round((Date.now() - postedAt) / 1000)}s ago, waiting for hub sync`)
-        continue
-      }
-
-      // ENGAGEMENT GUARD: If the post has real community engagement,
-      // it's not a phantom duplicate — don't auto-delete it.
-      const engaged = await this.hasSignificantEngagement(post.redditPostId!)
-      if (engaged) {
-        console.log(`[AutoClean] SKIP: ${post.redditPostId} for "${post.title}" has significant engagement — keeping despite missing hub link`)
-        skippedEngaged++
-        continue
-      }
-
-      // Not linked — delete from Reddit and cancel in storage
-      try {
-        await this.redditPostService.deletePost(post.redditPostId!)
-        await this.postRepo.updateStatus(post.id, 'cancelled')
-        deleted++
-        console.log(`[AutoClean] Deleted orphaned post ${post.redditPostId} for "${post.title}" (not linked in hub)`)
-      } catch {
-        // Best-effort
-      }
-    }
-
-    // Layer 2: Search Reddit for episode posts that have no storage record
-    // (phantom duplicates from race conditions in older versions).
-    try {
-      console.log(`[AutoClean-Ep] Starting Reddit search for phantom duplicates of "${showTitle}" in r/${tracked.subreddit}`)
-      const subreddit = await reddit.getSubredditByName(tracked.subreddit)
-      const botUsername = 'episodescheduler'
-      console.log(`[AutoClean-Ep] Search params: subreddit=${tracked.subreddit}, botUsername=${botUsername}`)
-      // Try multiple query formats — Devvit search API may not support all Reddit search syntax
-      const queries = [
-        `author:${botUsername} "${showTitle}" "Episode Discussion"`,
-        `"${showTitle}" "Episode Discussion"`,
-        `"${showTitle}" Episode Discussion`,
-      ]
-      let searchCount = 0
-      let foundAny = false
-      for (const query of queries) {
-        if (foundAny) break
-        console.log(`[AutoClean-Ep] Trying query: ${query}`)
-        const searchResults = await (subreddit as any).searchPosts({
-          query,
-          sort: 'new',
-          limit: 100,
-        })
-        for await (const post of searchResults) {
-          searchCount++
-          foundAny = true
-          const postId: string = (post as any).id ?? ''
-          const author: string = (post as any).authorName ?? ''
-          const title: string = (post as any).title ?? ''
-          // Normalize: strip all t3_ prefixes (search API may double-prefix)
-          const cleanId = postId.replace(/^t3_t3_/, '').replace(/^t3_/, '').toLowerCase()
-          console.log(`[AutoClean-Ep] Found post: t3_${cleanId} by u/${author} "${title}"`)
-          if (!title.includes('Episode Discussion')) continue
-          if (title.includes('Discussion Hub')) continue
-          // Skip author filter — getCurrentUsername() returns wrong value in cron context
-          // Title match + hub link check is sufficient to identify our own posts
-          const redditId = cleanId
-          if (linkedIds.has(redditId)) continue // Linked in hub — keep it
-          if (storedRedditIds.has(redditId)) continue // Has storage record — keep it
-          // ENGAGEMENT GUARD: Don't delete posts with real community engagement
-          const engaged = await this.hasSignificantEngagement(cleanId)
-          if (engaged) {
-            console.log(`[AutoClean] SKIP: phantom t3_${cleanId}: "${title}" has engagement — keeping`)
-            continue
-          }
-          // Not linked — this is a phantom duplicate, delete it
-          try {
-            await this.redditPostService.deletePost(cleanId)
-            deleted++
-            console.log(`[AutoClean] Deleted phantom episode post t3_${cleanId}: "${title}" (not linked in hub)`)
-          } catch {
-            // Best-effort
-          }
-        }
-      }
-      console.log(`[AutoClean-Ep] Reddit search found ${searchCount} post(s) for "${showTitle}"`)
-    } catch (err) {
-      console.log(`[AutoClean-Ep] Reddit search failed for "${showTitle}": ${err instanceof Error ? err.message : err}`)
-    }
-
-    console.log(`[AutoClean-Ep] Storage layer complete for "${showTitle}": ${kept} kept (linked), ${skippedEngaged} skipped (engaged), ${deleted} deleted (orphans)`)
-    if (deleted > 0)
-      console.log(`[AutoClean] Removed ${deleted} orphaned episode post(s) total for "${showTitle}"`)
-    else
-      console.log(`[AutoClean-Ep] No orphaned episode posts found for "${showTitle}"`)
-  }
-
-  /**
-   * Find Discussion Hub posts on Reddit that aren't the current hub and
-   * delete them. The bot is the author, so it can always delete.
-   */
-  private async cleanHubDuplicatesForShow(tracked: TrackedShow): Promise<void> {
-    if (!this.redditPostService) return
-    const showTitle = tracked.show.title ?? ''
-
-    let hubPostId = tracked.hubPostId ?? null
-    let hubHistory: string[] = []
-    try {
-      const fresh = await this.storage.get(`tracked:${tracked.id}`)
-      if (fresh) {
-        const freshTracked = JSON.parse(fresh) as TrackedShow
-        if (freshTracked.hubPostId) hubPostId = freshTracked.hubPostId
-        if (freshTracked.hubPostHistory) hubHistory = freshTracked.hubPostHistory
-      }
-    } catch { /* ignore */ }
-    // Normalize hubPostId: strip all t3_ prefixes then add exactly one
-    if (hubPostId) {
-      const bare = hubPostId.replace(/t3_/g, '')
-      hubPostId = `t3_${bare}`
-    }
-    if (!hubPostId) return
-
-    let deleted = 0
-    console.log(`[AutoClean-Hub] Starting for "${showTitle}" (current hub=${hubPostId}, history=${hubHistory.length} old hubs)`)
-
-    // 1. Delete any historical hub IDs that are no longer current.
-    //    These are stored in hubPostHistory — we know the exact IDs so
-    //    we can delete them even if a mod removed them from the sub.
-    //    SAFETY: Verify the current hub is still accessible before
-    //    deleting old ones (prevents deleting the only copy).
-    try {
-      // SAFETY: Verify current hub is accessible before deleting old ones
-      console.log(`[AutoClean-Hub] Verifying current hub ${hubPostId} is accessible...`)
-      await this.redditPostService.getPostContent(hubPostId)
-    } catch {
-      // Current hub was removed (by mod or otherwise).
-      // Still clean up history — those old hubs are also likely gone.
-      // Reset hubPostId so the next sync creates a fresh hub.
-      console.log(`[AutoClean-Hub] Current hub ${hubPostId} is not accessible — will recreate on next sync`)
-      if (hubHistory.length > 0) {
-        for (const oldId of hubHistory) {
-          if (oldId === hubPostId) continue
-          try {
-            await this.redditPostService.deletePost(oldId)
-          } catch { /* best-effort */ }
-        }
-      }
-      try {
-        const fresh = await this.storage.get(`tracked:${tracked.id}`)
-        if (fresh) {
-          const trackedShow = JSON.parse(fresh) as TrackedShow
-          trackedShow.hubPostId = undefined as unknown as string
-          trackedShow.hubPostHistory = []
-          trackedShow.hubBodyHash = undefined as unknown as string
-          await this.saveTrackedShow(trackedShow)
-        }
-      } catch { /* ignore */ }
-      return
-    }
-    for (const oldId of hubHistory) {
-      if (oldId === hubPostId) continue // safety: skip if somehow current
-      try {
-        await this.redditPostService.deletePost(oldId)
-        deleted++
-        console.log(`[AutoClean] Deleted historical hub ${oldId}`)
-      } catch {
-        // Best-effort: post may already be deleted or inaccessible
-      }
-    }
-    // Clear the history only after successful deletion attempts
-    if (hubHistory.length > 0) {
-      try {
-        const fresh = await this.storage.get(`tracked:${tracked.id}`)
-        if (fresh) {
-          const trackedShow = JSON.parse(fresh) as TrackedShow
-          trackedShow.hubPostHistory = []
-          await this.saveTrackedShow(trackedShow)
-        }
-      } catch { /* ignore */ }
-    }
-
-    // 2. Search Reddit for all hub posts — collect them all first,
-    //    then compare engagement to decide which to keep.
-    const hubCandidates: { id: string; title: string; score: number; comments: number }[] = []
-    try {
-      const sub = await reddit.getSubredditByName(tracked.subreddit)
-      const searchResults = await sub.searchPosts({
-        query: `title:"${showTitle}" "Discussion Hub"`,
-        sort: 'new',
-        limit: 20,
-      })
-
-      for await (const post of searchResults) {
-        const postId: string = (post as any).id ?? ''
-        const title: string = (post as any).title ?? ''
-        if (!title.includes('Discussion Hub')) continue
-        hubCandidates.push({ id: postId, title, score: 0, comments: 0 })
-      }
-    } catch (searchErr) {
-      console.log(`[AutoClean-Hub] Reddit search failed for hubs: ${searchErr instanceof Error ? searchErr.message : String(searchErr)}`)
-    }
-
-    // Also include the current hub and any history IDs as candidates
-    const currentHubId = hubPostId.replace('t3_', '')
-    if (!hubCandidates.find(c => c.id === currentHubId || c.id === `t3_${currentHubId}`)) {
-      hubCandidates.push({ id: currentHubId, title: 'current hub', score: 0, comments: 0 })
-    }
-    for (const oldId of hubHistory) {
-      const cleanId = oldId.replace('t3_', '')
-      if (!hubCandidates.find(c => c.id === cleanId || c.id === `t3_${cleanId}`)) {
-        hubCandidates.push({ id: cleanId, title: 'historical hub', score: 0, comments: 0 })
-      }
-    }
-
-    if (hubCandidates.length <= 1) return // No duplicates found
-
-    // Fetch engagement for each hub candidate to decide which to keep
-    for (const candidate of hubCandidates) {
-      try {
-        const engagement = await this.redditPostService.getPostEngagement(candidate.id)
-        if (engagement) {
-          candidate.score = engagement.score
-          candidate.comments = engagement.numberOfComments
-        }
-      } catch { /* ignore */ }
-    }
-
-    // Sort by engagement: highest score wins, ties broken by comments
-    hubCandidates.sort((a, b) => b.score - a.score || b.comments - a.comments)
-    const bestHub = hubCandidates[0]!
-    console.log(`[AutoClean] Hub dedup: keeping t3_${bestHub.id} (score=${bestHub.score}, comments=${bestHub.comments}) as the primary hub for "${showTitle}"`)
-
-    // Update tracked show to point to the best hub if it changed
-    if (bestHub.id !== currentHubId) {
-      console.log(`[AutoClean] Hub score-swap: t3_${bestHub.id} (${bestHub.score}▲ ${bestHub.comments}💬) beats current t3_${currentHubId}`)
-      try {
-        const fresh = await this.storage.get(`tracked:${tracked.id}`)
-        if (fresh) {
-          const trackedShow = JSON.parse(fresh) as TrackedShow
-          // Move old hub to history
-          if (trackedShow.hubPostId) {
-            if (!trackedShow.hubPostHistory) trackedShow.hubPostHistory = []
-            trackedShow.hubPostHistory.push(trackedShow.hubPostId)
-          }
-          trackedShow.hubPostId = `t3_${bestHub.id}`
-          await this.saveTrackedShow(trackedShow)
-          hubPostId = `t3_${bestHub.id}`
-        }
-      } catch { /* ignore */ }
-    }
-
-    // Delete all non-best hubs
-    for (const candidate of hubCandidates) {
-      if (candidate.id === bestHub.id) continue // Keep the best one
-
-      const ENGAGEMENT_THRESHOLD = 5
-      if (candidate.score > ENGAGEMENT_THRESHOLD || candidate.comments > ENGAGEMENT_THRESHOLD) {
-        console.log(`[AutoClean] SKIP: hub t3_${candidate.id} has engagement (${candidate.score}▲ ${candidate.comments}💬) — not auto-deleted`)
-        continue
-      }
-
-      try {
-        await this.redditPostService.deletePost(candidate.id)
-        deleted++
-        console.log(`[AutoClean] Deleted duplicate hub t3_${candidate.id}: "${candidate.title}" (${candidate.score}▲ ${candidate.comments}💬)`)
-      } catch {
-        // Best-effort
-      }
-    }
-
-    if (deleted > 0)
-      console.log(`[AutoClean] Removed ${deleted} duplicate hub post(s) for "${showTitle}"`)
-    else
-      console.log(`[AutoClean-Hub] No duplicate hubs found for "${showTitle}"`)
-  }
-
-  /**
    * Create (once) or update (repeatedly) a show's Discussion Hub post.
    *
    * The hub is a single Reddit post that lists every episode of the tracked
@@ -1596,7 +1315,7 @@ export class ScheduleService {
     }
     const promise = this._syncHubPostInner(trackedShow)
     ScheduleService.hubLocks.set(trackedShow.id, promise)
-    promise.finally(() => ScheduleService.hubLocks.delete(trackedShow.id))
+    void promise.finally(() => ScheduleService.hubLocks.delete(trackedShow.id))
     return promise
   }
 
@@ -1613,10 +1332,40 @@ export class ScheduleService {
         if (fresh.hubPostId) {
           trackedShow.hubPostId = fresh.hubPostId
           trackedShow.hubBodyHash = fresh.hubBodyHash
+          trackedShow.hubPinned = fresh.hubPinned
         }
       }
     } catch {
       // ignore — proceed with the in-memory copy
+    }
+
+    // Community Highlights: moderators who want to keep their own pinned posts
+    // can turn hub auto-sticky off. When disabled, release an existing hub pin
+    // exactly once (tracked via hubPinned) instead of calling Reddit every
+    // tick. Runs before the body-hash early return below so the release still
+    // happens when the hub body hasn't changed.
+    let autoStickyHub = true
+    try {
+      const hubSettings = await this.settingsService.getSettings(
+        trackedShow.subreddit,
+      )
+      autoStickyHub = hubSettings.autoStickyHub !== false
+    } catch {
+      // default to enabled
+    }
+    if (!autoStickyHub && trackedShow.hubPostId && trackedShow.hubPinned) {
+      try {
+        await this.redditPostService.unstickyPost(trackedShow.hubPostId)
+        console.log(
+          `[Schedule] Hub auto-sticky disabled — unpinned hub ${trackedShow.hubPostId}`,
+        )
+      } catch (err) {
+        console.error(
+          `[Schedule] Hub unpin failed: ${err instanceof Error ? err.message : String(err)}`,
+        )
+      }
+      trackedShow.hubPinned = false
+      await this.saveTrackedShow(trackedShow)
     }
 
     try {
@@ -1671,7 +1420,8 @@ export class ScheduleService {
       const rawTitle = trackedShow.show.title?.trim()
       const rawId = trackedShow.show.id
       const showTitle =
-        decodeHtmlEntities(rawTitle) || (rawId && !rawId.includes('undefined') ? rawId : 'Show')
+        decodeHtmlEntities(rawTitle) ||
+        (rawId && !rawId.includes('undefined') ? rawId : 'Show')
       // Include the season number in the hub title unless the show title already
       // contains one (e.g. "5th Season", "Season 2", trailing "2").
       // Only append season when it's > 1 (Season 1 is the default and
@@ -1680,7 +1430,9 @@ export class ScheduleService {
       const titleAlreadyHasSeason = !!detectSeasonFromTitle(showTitle)
       const hasExplicitSeason = trackedShow.titleSeason != null
       const seasonLabel =
-        displaySeason && !titleAlreadyHasSeason && (hasExplicitSeason || displaySeason > 1)
+        displaySeason &&
+        !titleAlreadyHasSeason &&
+        (hasExplicitSeason || displaySeason > 1)
           ? ` Season ${displaySeason}`
           : ''
       const title = `${showTitle}${seasonLabel} | Episode Discussion Hub`
@@ -1708,7 +1460,9 @@ export class ScheduleService {
                 trackedShow.hubBodyHash = hash
                 await this.saveTrackedShow(trackedShow)
               }
-              console.log(`[Schedule] Hub already exists (concurrent create): "${title}" -> ${hubPostId}`)
+              console.log(
+                `[Schedule] Hub already exists (concurrent create): "${title}" -> ${hubPostId}`,
+              )
               return
             }
           }
@@ -1732,30 +1486,41 @@ export class ScheduleService {
               if (fresh.hubPostId) {
                 trackedShow.hubPostId = fresh.hubPostId
                 trackedShow.hubBodyHash = fresh.hubBodyHash
-                console.log(`[Schedule] Hub claim lost — using concurrent hub: "${fresh.hubPostId}"`)
+                console.log(
+                  `[Schedule] Hub claim lost — using concurrent hub: "${fresh.hubPostId}"`,
+                )
                 return
               }
             }
-          } catch { /* ignore */ }
+          } catch {
+            /* ignore */
+          }
           // Fallback: still proceed with creation (better to have 2 hubs than 0)
         }
 
+        const hubSettings = await this.settingsService.getSettings(
+          trackedShow.subreddit,
+        )
         hubPostId = await this.redditPostService.createDiscussionPost(
           trackedShow.subreddit,
           title,
           body,
+          undefined,
+          hubSettings.markPostsAsSpoiler === true,
         )
         // Post-creation dedup: a concurrent tick (background block vs.
         // scheduler cron) may have raced us and already saved a hubPostId.
         // Re-read storage — if a different hub exists, delete ours.
         try {
-          const afterCreate = await this.storage.get(`tracked:${trackedShow.id}`)
+          const afterCreate = await this.storage.get(
+            `tracked:${trackedShow.id}`,
+          )
           if (afterCreate) {
             const race = JSON.parse(afterCreate) as TrackedShow
             if (race.hubPostId && race.hubPostId !== hubPostId) {
               console.log(
                 `[Schedule] Duplicate hub detected — removing our ` +
-                `"${hubPostId}" in favour of "${race.hubPostId}"`,
+                  `"${hubPostId}" in favour of "${race.hubPostId}"`,
               )
               try {
                 await this.redditPostService.deletePost(hubPostId)
@@ -1792,8 +1557,11 @@ export class ScheduleService {
           await this.redditPostService.editPost(hubPostId, body)
           console.log(`[Schedule] Hub updated: "${title}" -> ${hubPostId}`)
         } catch (editErr) {
-          const errMsg = editErr instanceof Error ? editErr.message : String(editErr)
-          console.log(`[Schedule] Hub edit failed for ${hubPostId}: ${errMsg} — will recreate`)
+          const errMsg =
+            editErr instanceof Error ? editErr.message : String(editErr)
+          console.log(
+            `[Schedule] Hub edit failed for ${hubPostId}: ${errMsg} — will recreate`,
+          )
           // Add old hub to history so auto-clean can delete it
           if (!trackedShow.hubPostHistory) trackedShow.hubPostHistory = []
           if (!trackedShow.hubPostHistory.includes(hubPostId)) {
@@ -1810,14 +1578,15 @@ export class ScheduleService {
       trackedShow.hubBodyHash = hash
       await this.saveTrackedShow(trackedShow)
 
-      // The hub is the subreddit's anchor post: ALWAYS sticky (the only one)
-      // and always locked so there are no comments under it — it's a pure
-      // navigation index. Runs on every create/edit (best-effort).
-      await this.ensureHubPinned(hubPostId)
+      // The hub is the subreddit's anchor post: pinned (unless auto-sticky is
+      // disabled) and always locked so there are no comments under it — it's a
+      // pure navigation index. Runs on every create/edit (best-effort).
+      await this.ensureHubPinned(hubPostId, trackedShow, autoStickyHub)
 
-      // Flair: the per-show flair wins, otherwise the subreddit default.
-      // Applied to the hub so it matches every episode thread (best-effort —
-      // a flair failure never fails the hub sync).
+      // Flair: the per-show flair, then the subreddit default (best-effort —
+      // a flair failure never fails the hub sync). Moderators own their own
+      // flair taxonomy, so the app no longer applies a dedicated
+      // "Megathread" flair.
       try {
         const settings = await this.settingsService.getSettings(
           trackedShow.subreddit,
@@ -1849,15 +1618,31 @@ export class ScheduleService {
     }
   }
 
-  /** Best-effort: make the hub post sticky and locked. Never fails the sync. */
-  private async ensureHubPinned(hubPostId: string): Promise<void> {
+  /** Best-effort: pin (unless disabled) and lock the hub. Never fails the sync. */
+  private async ensureHubPinned(
+    hubPostId: string,
+    trackedShow?: TrackedShow,
+    autoStickyHub = true,
+  ): Promise<void> {
     if (!this.redditPostService) return
-    try {
-      await this.redditPostService.setStickyPost(hubPostId)
-    } catch (err) {
-      console.error(
-        `[Schedule] Hub stickying failed: ${err instanceof Error ? err.message : String(err)}`,
-      )
+    if (autoStickyHub) {
+      // While a live episode is pinned, the hub yields slot 1 so the newest
+      // episode keeps the top Community Highlight.
+      const position: 1 | 2 =
+        trackedShow && (await this.subredditHasLivePin(trackedShow.subreddit))
+          ? 2
+          : 1
+      try {
+        await this.redditPostService.setStickyPost(hubPostId, position)
+        if (trackedShow && !trackedShow.hubPinned) {
+          trackedShow.hubPinned = true
+          await this.saveTrackedShow(trackedShow)
+        }
+      } catch (err) {
+        console.error(
+          `[Schedule] Hub stickying failed: ${err instanceof Error ? err.message : String(err)}`,
+        )
+      }
     }
     try {
       await this.redditPostService.lockPost(hubPostId)
@@ -1866,6 +1651,160 @@ export class ScheduleService {
         `[Schedule] Hub locking failed: ${err instanceof Error ? err.message : String(err)}`,
       )
     }
+  }
+
+  /**
+   * Pick the best available artwork for an episode and upload it to Reddit's
+   * CDN so the RichText builder can embed it (new Reddit ignores markdown
+   * images in self-posts). Falls back from episode artwork to the show poster.
+   * Returns undefined when nothing usable is available or the upload does not
+   * produce a Reddit-hosted URL (embedding an external URL can fail submit).
+   * Never throws — a post without artwork is better than no post.
+   */
+  private async resolveArtworkUrl(
+    episode: Episode,
+    show: Show | null,
+  ): Promise<string | undefined> {
+    const candidate =
+      episode.originalImageUrl ||
+      episode.imageUrl ||
+      show?.originalImageUrl ||
+      show?.imageUrl
+    if (!candidate) return undefined
+    try {
+      const uploaded = await new ImageUploadService(
+        this.storage,
+      ).uploadIfExternal(candidate)
+      if (!uploaded) return undefined
+      // Only Reddit-hosted media is safe to embed as RichText.
+      if (
+        !uploaded.includes('redd.it') &&
+        !uploaded.includes('redditmedia.com') &&
+        !uploaded.startsWith('data:') &&
+        !uploaded.startsWith('/')
+      ) {
+        console.warn(
+          `[Schedule] Artwork for episode ${episode.id} is not Reddit-hosted ` +
+            `after upload (${uploaded.slice(0, 60)}) — omitting image`,
+        )
+        return undefined
+      }
+      return uploaded
+    } catch (err) {
+      console.error(
+        `[Schedule] Artwork upload failed for episode ${episode.id}:`,
+        err,
+      )
+      return undefined
+    }
+  }
+
+  /** True when this subreddit currently has a live episode pinned. */
+  private async subredditHasLivePin(subreddit: string): Promise<boolean> {
+    try {
+      const entries = await this.storage.hgetall(STICKY_ACTIVE_KEY)
+      const now = Date.now()
+      for (const value of Object.values(entries)) {
+        try {
+          const parsed = JSON.parse(value) as {
+            until?: string
+            subreddit?: string
+          }
+          if (parsed.subreddit !== subreddit) continue
+          const until = parsed.until ? new Date(parsed.until).getTime() : NaN
+          if (Number.isNaN(until) || until > now) return true
+        } catch {
+          // ignore malformed index entry
+        }
+      }
+    } catch {
+      // index unreadable — treat as no live pin
+    }
+    return false
+  }
+
+  /**
+   * Reconcile the Community Highlights lifecycle for pinned episode threads.
+   *
+   * Reads only the small `sticky:active` index (not every posted record). For
+   * each entry whose `until` has passed, the thread is unpinned and — when it
+   * carried the Event flair — reverted to the show's regular flair, so only
+   * the currently-live episode stays pinned. Best-effort; never throws.
+   */
+  private async refreshEpisodeHighlights(): Promise<void> {
+    if (!this.redditPostService) return
+    let entries: Record<string, string>
+    try {
+      entries = await this.storage.hgetall(STICKY_ACTIVE_KEY)
+    } catch (err) {
+      console.error('[Schedule] Highlights index read failed:', err)
+      return
+    }
+    const fields = Object.keys(entries)
+    if (fields.length === 0) return
+
+    const now = Date.now()
+    const due = fields.filter(id => {
+      try {
+        const parsed = JSON.parse(entries[id]!) as {until?: string}
+        return isStickyDue(parsed.until, now)
+      } catch {
+        return true // malformed → clean it up
+      }
+    })
+    if (due.length === 0) return
+
+    for (const id of due) {
+      const post = await this.postRepo.getById(id)
+      if (post?.redditPostId) {
+        try {
+          await this.redditPostService.unstickyPost(post.redditPostId)
+        } catch (err) {
+          console.error(
+            `[Schedule] Highlights unpin failed for ${post.redditPostId}: ` +
+              (err instanceof Error ? err.message : String(err)),
+          )
+        }
+        // Revert the Event flair to the show's regular flair (or clear it).
+        if (post.eventFlairActive) {
+          try {
+            const tracked = await this.loadTrackedShow(post.trackedShowId)
+            const settings = await this.settingsService.getSettings(
+              post.subreddit,
+            )
+            const regularFlairId =
+              tracked?.flairTemplateId || settings.postFlairTemplateId
+            if (regularFlairId) {
+              await this.redditPostService.assignPostFlair(
+                post.redditPostId,
+                regularFlairId,
+              )
+            } else {
+              await this.redditPostService.removePostFlair(
+                post.subreddit,
+                post.redditPostId,
+              )
+            }
+          } catch (err) {
+            console.error(
+              `[Schedule] Highlights flair revert failed for ${post.redditPostId}: ` +
+                (err instanceof Error ? err.message : String(err)),
+            )
+          }
+        }
+      }
+      if (post) {
+        post.stickyActive = false
+        post.eventFlairActive = false
+        delete post.stickyUntil
+        await this.postRepo.save(post)
+      }
+      await this.storage.hdel(STICKY_ACTIVE_KEY, [id])
+    }
+
+    console.log(
+      `[Schedule] Highlights: unpinned ${due.length} finished episode thread(s)`,
+    )
   }
 
   /** Persist a TrackedShow back to storage (used after hub fields change). */

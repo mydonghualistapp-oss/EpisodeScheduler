@@ -83,12 +83,15 @@ export function openEpisodeActionsSheet(
     items.push(
       `<button class="ep-actions-item" data-action="edit">${ICONS.edit}<span>Edit</span></button>`,
     )
-  }  // Only show Re-post when the Reddit post was deleted or failed — not on healthy posted threads
-    if (opts.onRepost && ['cancelled', 'failed'].includes(opts.postStatus ?? '')) {
-      items.push(
-        `<button class="ep-actions-item" data-action="repost">${ICONS.repost}<span>Re-post</span></button>`,
-      )
-    }
+  } // Only show Re-post when the Reddit post was deleted or failed — not on healthy posted threads
+  if (
+    opts.onRepost &&
+    ['cancelled', 'failed'].includes(opts.postStatus ?? '')
+  ) {
+    items.push(
+      `<button class="ep-actions-item" data-action="repost">${ICONS.repost}<span>Re-post</span></button>`,
+    )
+  }
   if (opts.hasPost && opts.onDelete) {
     items.push(
       `<button class="ep-actions-item ep-actions-delete" data-action="delete">${ICONS.delete}<span>Delete</span></button>`,

@@ -118,12 +118,18 @@ export class PostRepository {
   ): Promise<{posts: ScheduledPost[]; nextCursor: string | null}> {
     const all = await this.getByTrackedShowId(trackedShowId)
     // Sort by scheduledAt descending (most recent first)
-    all.sort((a, b) => new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime())
+    all.sort(
+      (a, b) =>
+        new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime(),
+    )
     const startIdx = opts.cursor
       ? all.findIndex(p => p.id === opts.cursor) + 1
       : 0
     const sliced = all.slice(startIdx, startIdx + opts.limit)
-    const nextCursor = startIdx + opts.limit < all.length ? sliced[sliced.length - 1]?.id ?? null : null
+    const nextCursor =
+      startIdx + opts.limit < all.length
+        ? (sliced[sliced.length - 1]?.id ?? null)
+        : null
     return {posts: sliced, nextCursor}
   }
 
@@ -137,7 +143,10 @@ export class PostRepository {
       ? all.findIndex(p => p.id === opts.cursor) + 1
       : 0
     const sliced = all.slice(startIdx, startIdx + opts.limit)
-    const nextCursor = startIdx + opts.limit < all.length ? sliced[sliced.length - 1]?.id ?? null : null
+    const nextCursor =
+      startIdx + opts.limit < all.length
+        ? (sliced[sliced.length - 1]?.id ?? null)
+        : null
     return {posts: sliced, nextCursor}
   }
 
@@ -169,7 +178,12 @@ export class PostRepository {
     }
     // Atomic-ish claim: only transition if status is still 'scheduled'.
     // If a concurrent instance already claimed it, updateStatus returns null.
-    const claimed = await this.updateStatus(id, 'posting', undefined, 'scheduled')
+    const claimed = await this.updateStatus(
+      id,
+      'posting',
+      undefined,
+      'scheduled',
+    )
     if (!claimed) return null
     // Return the fresh record (with status='posting') so callers see the
     // latest state rather than stale data from before the transition.

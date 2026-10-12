@@ -36,7 +36,9 @@ export function resolveSeasonSettings(
     flairTemplateId: seasonConfig?.flairTemplateId ?? tracked.flairTemplateId,
     flairText: seasonConfig?.flairText ?? tracked.flairText,
     backfillAiredEpisodes:
-      seasonConfig?.backfillAiredEpisodes ?? tracked.backfillAiredEpisodes ?? false,
+      seasonConfig?.backfillAiredEpisodes ??
+      tracked.backfillAiredEpisodes ??
+      false,
     spoilerSynopsis:
       seasonConfig?.spoilerSynopsis ?? tracked.spoilerSynopsis ?? false,
     isActive: seasonConfig?.isActive ?? tracked.isActive,
@@ -45,7 +47,10 @@ export function resolveSeasonSettings(
 }
 
 /** Check if a specific season is being tracked. */
-export function isSeasonTracked(tracked: TrackedShow, seasonNumber: number): boolean {
+export function isSeasonTracked(
+  tracked: TrackedShow,
+  seasonNumber: number,
+): boolean {
   // Root-level season always tracked
   if (tracked.season === seasonNumber) return true
   // Check trackedSeasons map

@@ -5,8 +5,9 @@
  * providerRegistry by registering/unregistering mock providers. Uses an
  * in-memory Map to mock StorageService.
  */
-import {describe, it, beforeEach, afterEach} from 'node:test'
+
 import assert from 'node:assert/strict'
+import {afterEach, beforeEach, describe, it} from 'node:test'
 
 import type {Episode} from '../../../shared/models/Episode.ts'
 import type {Show} from '../../../shared/models/Show.ts'
@@ -15,8 +16,8 @@ import {providerRegistry} from '../../providers/ProviderRegistry.ts'
 import type {IEpisodeProvider} from '../../providers/types.ts'
 
 import {CalendarResolver} from './CalendarResolver.ts'
-import {computeFingerprint} from './types.ts'
 import type {ResolvedCalendar} from './types.ts'
+import {computeFingerprint} from './types.ts'
 
 // ── In-memory mock StorageService ──────────────────────────
 
@@ -53,10 +54,18 @@ function createMockProvider(
       callCount++
       return episodesFn()
     },
-    async getShow() { return null },
-    async searchShows() { return [] },
-    async getSchedule() { return [] },
-    async isAvailable() { return true },
+    async getShow() {
+      return null
+    },
+    async searchShows() {
+      return []
+    },
+    async getSchedule() {
+      return []
+    },
+    async isAvailable() {
+      return true
+    },
   }
   return {
     provider,
@@ -190,23 +199,25 @@ describe('CalendarResolver', () => {
   it('returns cached calendar with 0 provider calls when cache is fresh', async () => {
     const cached: ResolvedCalendar = {
       showId: 'tvmaze-123',
-      entries: [{
-        seasonNumber: 2,
-        episodeNumber: 1,
-        title: 'Ep 1',
-        externalId: '101',
-        airDate: '2026-09-01',
-        isAired: true,
-        dateSource: 'TVMaze',
-        timeSource: 'TVMaze(airstamp)',
-        resolutionConfidence: 'high',
-        airTime: '21:00',
-        timezone: 'America/New_York',
-        airDateTimeUtc: '2026-09-02T01:00:00.000Z',
-      }],
+      entries: [
+        {
+          seasonNumber: 2,
+          episodeNumber: 1,
+          title: 'Ep 1',
+          externalId: '101',
+          airDate: '2026-09-01',
+          isAired: true,
+          dateSource: 'TVMaze',
+          timeSource: 'TVMaze(airstamp)',
+          resolutionConfidence: 'high',
+          airTime: '21:00',
+          timezone: 'America/New_York',
+          airDateTimeUtc: '2026-09-02T01:00:00.000Z',
+        },
+      ],
       resolutionStatus: 'complete',
-      dateSource: {'S2E1': 'TVMaze'},
-      timeSource: {'S2E1': 'TVMaze(airstamp)'},
+      dateSource: {S2E1: 'TVMaze'},
+      timeSource: {S2E1: 'TVMaze(airstamp)'},
       weeklyAirSlot: undefined,
       resolvedAt: new Date().toISOString(), // fresh
       providersConsulted: ['TVMaze'],
@@ -215,7 +226,10 @@ describe('CalendarResolver', () => {
     }
     await storage.set('calendar:tvmaze-123', JSON.stringify(cached))
 
-    const {provider, getCallCount} = createMockProvider('TVMaze', makeTVMazeEpisodes)
+    const {provider, getCallCount} = createMockProvider(
+      'TVMaze',
+      makeTVMazeEpisodes,
+    )
     providerRegistry.register(provider)
 
     const tracked = makeTrackedShow()
@@ -265,8 +279,8 @@ describe('CalendarResolver', () => {
         airDateTimeUtc: ep.airDateTimeUtc,
       })),
       resolutionStatus: 'complete',
-      dateSource: {'S2E1': 'TVMaze', 'S2E2': 'TVMaze'},
-      timeSource: {'S2E1': 'TVMaze(airstamp)', 'S2E2': 'TVMaze(airstamp)'},
+      dateSource: {S2E1: 'TVMaze', S2E2: 'TVMaze'},
+      timeSource: {S2E1: 'TVMaze(airstamp)', S2E2: 'TVMaze(airstamp)'},
       weeklyAirSlot: undefined,
       resolvedAt: oldResolved,
       providersConsulted: ['TVMaze'],
@@ -275,21 +289,34 @@ describe('CalendarResolver', () => {
     }
     await storage.set('calendar:tvmaze-123', JSON.stringify(cached))
 
-    const {provider, getCallCount} = createMockProvider('TVMaze', () => episodes)
+    const {provider, getCallCount} = createMockProvider(
+      'TVMaze',
+      () => episodes,
+    )
     providerRegistry.register(provider)
 
     const tracked = makeTrackedShow()
     const result = await resolver.resolveCalendar(tracked)
 
-    assert.equal(getCallCount(), 1, 'provider should be called exactly once (Tier 2)')
+    assert.equal(
+      getCallCount(),
+      1,
+      'provider should be called exactly once (Tier 2)',
+    )
     assert.ok(result, 'should return a calendar')
     // resolvedAt should have been updated (touched)
-    const stored = JSON.parse(storage.raw('calendar:tvmaze-123')!) as ResolvedCalendar
+    const stored = JSON.parse(
+      storage.raw('calendar:tvmaze-123')!,
+    ) as ResolvedCalendar
     assert.ok(
       new Date(stored.resolvedAt).getTime() > new Date(oldResolved).getTime(),
       'resolvedAt should be newer than the old value',
     )
-    assert.equal(stored.resolutionStatus, 'complete', 'status should still be complete')
+    assert.equal(
+      stored.resolutionStatus,
+      'complete',
+      'status should still be complete',
+    )
   })
 
   // ── Test 3: TVMaze airstamp changes → full resolution ──
@@ -329,8 +356,8 @@ describe('CalendarResolver', () => {
         airDateTimeUtc: ep.airDateTimeUtc,
       })),
       resolutionStatus: 'complete',
-      dateSource: {'S2E1': 'TVMaze', 'S2E2': 'TVMaze'},
-      timeSource: {'S2E1': 'TVMaze(airstamp)', 'S2E2': 'TVMaze(airstamp)'},
+      dateSource: {S2E1: 'TVMaze', S2E2: 'TVMaze'},
+      timeSource: {S2E1: 'TVMaze(airstamp)', S2E2: 'TVMaze(airstamp)'},
       weeklyAirSlot: undefined,
       resolvedAt: oldResolved,
       providersConsulted: ['TVMaze'],
@@ -354,7 +381,10 @@ describe('CalendarResolver', () => {
       }),
     ]
 
-    const {provider, getCallCount} = createMockProvider('TVMaze', () => changedEpisodes)
+    const {provider, getCallCount} = createMockProvider(
+      'TVMaze',
+      () => changedEpisodes,
+    )
     providerRegistry.register(provider)
 
     const tracked = makeTrackedShow()
@@ -415,9 +445,17 @@ describe('CalendarResolver', () => {
         airDateTimeUtc: '2026-08-17T09:00:00.000Z',
       })),
       resolutionStatus: 'complete',
-      dateSource: {'S1E1': 'SIMKL', 'S1E2': 'SIMKL'},
-      timeSource: {'S1E1': 'AnimeSchedule(weeklyAirSlot)', 'S1E2': 'AnimeSchedule(weeklyAirSlot)'},
-      weeklyAirSlot: {weekday: 5, time: '18:00', timezone: 'Asia/Tokyo', lastValidatedAt: new Date().toISOString()},
+      dateSource: {S1E1: 'SIMKL', S1E2: 'SIMKL'},
+      timeSource: {
+        S1E1: 'AnimeSchedule(weeklyAirSlot)',
+        S1E2: 'AnimeSchedule(weeklyAirSlot)',
+      },
+      weeklyAirSlot: {
+        weekday: 5,
+        time: '18:00',
+        timezone: 'Asia/Tokyo',
+        lastValidatedAt: new Date().toISOString(),
+      },
       resolvedAt: oldResolved,
       providersConsulted: ['SIMKL'],
       warnings: [],
@@ -438,7 +476,10 @@ describe('CalendarResolver', () => {
       episodes[1]!,
     ]
 
-    const {provider, getCallCount} = createMockProvider('SIMKL', () => changedEpisodes)
+    const {provider, getCallCount} = createMockProvider(
+      'SIMKL',
+      () => changedEpisodes,
+    )
     providerRegistry.register(provider)
 
     const tracked = makeTrackedShow({
@@ -447,7 +488,12 @@ describe('CalendarResolver', () => {
         id: 'simkl-3152178',
         source: 'SIMKL',
         externalId: '3152178',
-        weeklyAirSlot: {weekday: 5, time: '18:00', timezone: 'Asia/Tokyo', lastValidatedAt: new Date().toISOString()},
+        weeklyAirSlot: {
+          weekday: 5,
+          time: '18:00',
+          timezone: 'Asia/Tokyo',
+          lastValidatedAt: new Date().toISOString(),
+        },
       }),
       season: 1,
     })
@@ -464,7 +510,9 @@ describe('CalendarResolver', () => {
       'SIMKL timestamp change should NOT affect fingerprint (time is stripped from snapshot)',
     )
     // Cache should be touched, not fully resolved
-    const stored = JSON.parse(storage.raw('calendar:simkl-3152178')!) as ResolvedCalendar
+    const stored = JSON.parse(
+      storage.raw('calendar:simkl-3152178')!,
+    ) as ResolvedCalendar
     assert.ok(
       new Date(stored.resolvedAt).getTime() > new Date(oldResolved).getTime(),
       'resolvedAt should be touched',
@@ -489,8 +537,18 @@ describe('CalendarResolver', () => {
     }
     const fingerprint = computeFingerprint(snapshot)
 
-    const oldSlot = {weekday: 5, time: '18:00', timezone: 'Asia/Tokyo', lastValidatedAt: new Date().toISOString()}
-    const newSlot = {weekday: 6, time: '19:30', timezone: 'Asia/Tokyo', lastValidatedAt: new Date().toISOString()}
+    const oldSlot = {
+      weekday: 5,
+      time: '18:00',
+      timezone: 'Asia/Tokyo',
+      lastValidatedAt: new Date().toISOString(),
+    }
+    const newSlot = {
+      weekday: 6,
+      time: '19:30',
+      timezone: 'Asia/Tokyo',
+      lastValidatedAt: new Date().toISOString(),
+    }
 
     const cached: ResolvedCalendar = {
       showId: 'simkl-3152178',
@@ -509,8 +567,11 @@ describe('CalendarResolver', () => {
         airDateTimeUtc: '2026-08-17T09:00:00.000Z',
       })),
       resolutionStatus: 'complete',
-      dateSource: {'S1E1': 'SIMKL', 'S1E2': 'SIMKL'},
-      timeSource: {'S1E1': 'AnimeSchedule(weeklyAirSlot)', 'S1E2': 'AnimeSchedule(weeklyAirSlot)'},
+      dateSource: {S1E1: 'SIMKL', S1E2: 'SIMKL'},
+      timeSource: {
+        S1E1: 'AnimeSchedule(weeklyAirSlot)',
+        S1E2: 'AnimeSchedule(weeklyAirSlot)',
+      },
       weeklyAirSlot: oldSlot,
       resolvedAt: oldResolved,
       providersConsulted: ['SIMKL'],
@@ -539,7 +600,11 @@ describe('CalendarResolver', () => {
     assert.equal(getCallCount(), 1, 'provider should be called')
     assert.ok(result, 'should return a calendar')
     // Full resolution should have occurred because slot changed
-    assert.equal(result.resolutionStatus, 'complete', 'status should be complete')
+    assert.equal(
+      result.resolutionStatus,
+      'complete',
+      'status should be complete',
+    )
     // The resolved calendar should reflect the new slot's time
     const ep1 = result.entries.find(e => e.episodeNumber === 1)
     assert.ok(ep1, 'should have ep1')
@@ -582,9 +647,17 @@ describe('CalendarResolver', () => {
         airDateTimeUtc: '2026-08-17T09:00:00.000Z',
       })),
       resolutionStatus: 'complete',
-      dateSource: {'S1E1': 'SIMKL', 'S1E2': 'SIMKL'},
-      timeSource: {'S1E1': 'AnimeSchedule(weeklyAirSlot)', 'S1E2': 'AnimeSchedule(weeklyAirSlot)'},
-      weeklyAirSlot: {weekday: 5, time: '18:00', timezone: 'Asia/Tokyo', lastValidatedAt: new Date().toISOString()},
+      dateSource: {S1E1: 'SIMKL', S1E2: 'SIMKL'},
+      timeSource: {
+        S1E1: 'AnimeSchedule(weeklyAirSlot)',
+        S1E2: 'AnimeSchedule(weeklyAirSlot)',
+      },
+      weeklyAirSlot: {
+        weekday: 5,
+        time: '18:00',
+        timezone: 'Asia/Tokyo',
+        lastValidatedAt: new Date().toISOString(),
+      },
       resolvedAt: oldResolved,
       providersConsulted: ['SIMKL'],
       warnings: [],
@@ -615,7 +688,11 @@ describe('CalendarResolver', () => {
     const ep1 = result.entries.find(e => e.episodeNumber === 1)
     assert.ok(ep1, 'should have ep1')
     assert.equal(ep1.timeSource, 'none', 'timeSource should be none (no slot)')
-    assert.equal(ep1.airTime, undefined, 'airTime should be undefined (no slot)')
+    assert.equal(
+      ep1.airTime,
+      undefined,
+      'airTime should be undefined (no slot)',
+    )
   })
 
   // ── Test 7: Provider failure + cache exists → stale copy returned ──
@@ -623,23 +700,25 @@ describe('CalendarResolver', () => {
   it('returns stale cache copy when provider fails but cache exists', async () => {
     const cached: ResolvedCalendar = {
       showId: 'tvmaze-123',
-      entries: [{
-        seasonNumber: 2,
-        episodeNumber: 1,
-        title: 'Ep 1',
-        externalId: '101',
-        airDate: '2026-09-01',
-        isAired: true,
-        dateSource: 'TVMaze',
-        timeSource: 'TVMaze(airstamp)',
-        resolutionConfidence: 'high',
-        airTime: '21:00',
-        timezone: 'America/New_York',
-        airDateTimeUtc: '2026-09-02T01:00:00.000Z',
-      }],
+      entries: [
+        {
+          seasonNumber: 2,
+          episodeNumber: 1,
+          title: 'Ep 1',
+          externalId: '101',
+          airDate: '2026-09-01',
+          isAired: true,
+          dateSource: 'TVMaze',
+          timeSource: 'TVMaze(airstamp)',
+          resolutionConfidence: 'high',
+          airTime: '21:00',
+          timezone: 'America/New_York',
+          airDateTimeUtc: '2026-09-02T01:00:00.000Z',
+        },
+      ],
       resolutionStatus: 'complete',
-      dateSource: {'S2E1': 'TVMaze'},
-      timeSource: {'S2E1': 'TVMaze(airstamp)'},
+      dateSource: {S2E1: 'TVMaze'},
+      timeSource: {S2E1: 'TVMaze(airstamp)'},
       weeklyAirSlot: undefined,
       resolvedAt: new Date(Date.now() - 10 * 3600_000).toISOString(), // expired
       providersConsulted: ['TVMaze'],
@@ -651,7 +730,9 @@ describe('CalendarResolver', () => {
     // Provider that always fails
     const failingProvider: IEpisodeProvider = {
       name: 'TVMaze',
-      getEpisodes: async () => { throw new Error('API unavailable') },
+      getEpisodes: async () => {
+        throw new Error('API unavailable')
+      },
       getShow: async () => null,
       searchShows: async () => [],
       getSchedule: async () => [],
@@ -667,7 +748,9 @@ describe('CalendarResolver', () => {
     assert.equal(result.entries[0]!.title, 'Ep 1', 'should return cached entry')
 
     // Critical: the Redis cache should still have the ORIGINAL (complete) version
-    const stored = JSON.parse(storage.raw('calendar:tvmaze-123')!) as ResolvedCalendar
+    const stored = JSON.parse(
+      storage.raw('calendar:tvmaze-123')!,
+    ) as ResolvedCalendar
     assert.equal(
       stored.resolutionStatus,
       'complete',
@@ -680,7 +763,9 @@ describe('CalendarResolver', () => {
   it('returns null when provider fails and no cache exists', async () => {
     const failingProvider: IEpisodeProvider = {
       name: 'TVMaze',
-      getEpisodes: async () => { throw new Error('Network error') },
+      getEpisodes: async () => {
+        throw new Error('Network error')
+      },
       getShow: async () => null,
       searchShows: async () => [],
       getSchedule: async () => [],
@@ -704,7 +789,10 @@ describe('CalendarResolver', () => {
   it('deduplicates concurrent resolution requests for the same show', async () => {
     const episodes = makeTVMazeEpisodes()
 
-    const {provider, getCallCount} = createMockProvider('TVMaze', () => episodes)
+    const {provider, getCallCount} = createMockProvider(
+      'TVMaze',
+      () => episodes,
+    )
     providerRegistry.register(provider)
 
     const tracked = makeTrackedShow()
@@ -717,7 +805,11 @@ describe('CalendarResolver', () => {
 
     assert.ok(result1, 'first result should not be null')
     assert.ok(result2, 'second result should not be null')
-    assert.equal(getCallCount(), 1, 'provider should only be called once (lock dedup)')
+    assert.equal(
+      getCallCount(),
+      1,
+      'provider should only be called once (lock dedup)',
+    )
     // Both should get the same calendar data
     assert.equal(
       result1!.entries.length,
@@ -729,16 +821,22 @@ describe('CalendarResolver', () => {
   // ── Test 10: Valid fallback supplements primary ──
 
   it('uses valid fallback when primary returns 1 episode', async () => {
-    const oldResolved = new Date(Date.now() - 10 * 3600_000).toISOString()
+    const _oldResolved = new Date(Date.now() - 10 * 3600_000).toISOString()
 
     // Primary (TVMaze) returns only 1 episode — suspiciously incomplete
     const primaryEpisodes = [makeTVMazeEpisodes()[0]!]
-    const {provider: primaryProvider} = createMockProvider('TVMaze', () => primaryEpisodes)
+    const {provider: primaryProvider} = createMockProvider(
+      'TVMaze',
+      () => primaryEpisodes,
+    )
     providerRegistry.register(primaryProvider)
 
     // Fallback (TVDB) returns more episodes in the same season
     const fallbackEpisodes = makeTVMazeEpisodes()
-    const {provider: fallbackProvider} = createMockProvider('TVDB', () => fallbackEpisodes)
+    const {provider: fallbackProvider} = createMockProvider(
+      'TVDB',
+      () => fallbackEpisodes,
+    )
     providerRegistry.register(fallbackProvider)
 
     const tracked = makeTrackedShow()
@@ -763,7 +861,10 @@ describe('CalendarResolver', () => {
   it('keeps primary list when fallback is invalid', async () => {
     // Primary returns 1 episode
     const primaryEpisodes = [makeTVMazeEpisodes()[0]!]
-    const {provider: primaryProvider} = createMockProvider('TVMaze', () => primaryEpisodes)
+    const {provider: primaryProvider} = createMockProvider(
+      'TVMaze',
+      () => primaryEpisodes,
+    )
     providerRegistry.register(primaryProvider)
 
     // Fallback returns 0 episodes — invalid
@@ -775,7 +876,11 @@ describe('CalendarResolver', () => {
 
     assert.ok(result, 'should return a calendar')
     // Should keep primary's 1 episode
-    assert.equal(result!.entries.length, 1, 'should keep primary list (1 episode)')
+    assert.equal(
+      result!.entries.length,
+      1,
+      'should keep primary list (1 episode)',
+    )
     assert.equal(
       result!.entries[0]!.externalId,
       '101',
@@ -788,7 +893,10 @@ describe('CalendarResolver', () => {
   it('rejects fallback when it has no episodes in the tracked season', async () => {
     // Primary returns 1 episode in season 2
     const primaryEpisodes = [makeTVMazeEpisodes()[0]!]
-    const {provider: primaryProvider} = createMockProvider('TVMaze', () => primaryEpisodes)
+    const {provider: primaryProvider} = createMockProvider(
+      'TVMaze',
+      () => primaryEpisodes,
+    )
     providerRegistry.register(primaryProvider)
 
     // Fallback has episodes but none in season 2 (tracked season)
@@ -806,7 +914,10 @@ describe('CalendarResolver', () => {
         title: 'S1 Ep 2',
       }),
     ]
-    const {provider: fallbackProvider} = createMockProvider('TVDB', () => fallbackEpisodes)
+    const {provider: fallbackProvider} = createMockProvider(
+      'TVDB',
+      () => fallbackEpisodes,
+    )
     providerRegistry.register(fallbackProvider)
 
     const tracked = makeTrackedShow() // tracked season = 2
@@ -814,7 +925,11 @@ describe('CalendarResolver', () => {
 
     assert.ok(result, 'should return a calendar')
     // Should keep primary's 1 episode (fallback has no season 2 episodes)
-    assert.equal(result!.entries.length, 1, 'should keep primary (fallback has no matching season)')
+    assert.equal(
+      result!.entries.length,
+      1,
+      'should keep primary (fallback has no matching season)',
+    )
   })
 
   // ── Test 13: Force refresh bypasses cache ──
@@ -822,17 +937,19 @@ describe('CalendarResolver', () => {
   it('force refresh bypasses cache and resolves from provider', async () => {
     const cached: ResolvedCalendar = {
       showId: 'tvmaze-123',
-      entries: [{
-        seasonNumber: 2,
-        episodeNumber: 1,
-        title: 'Old Cached Entry',
-        externalId: '101',
-        airDate: '2026-09-01',
-        isAired: true,
-        dateSource: 'TVMaze',
-        timeSource: 'TVMaze(airstamp)',
-        resolutionConfidence: 'high',
-      }],
+      entries: [
+        {
+          seasonNumber: 2,
+          episodeNumber: 1,
+          title: 'Old Cached Entry',
+          externalId: '101',
+          airDate: '2026-09-01',
+          isAired: true,
+          dateSource: 'TVMaze',
+          timeSource: 'TVMaze(airstamp)',
+          resolutionConfidence: 'high',
+        },
+      ],
       resolutionStatus: 'complete',
       dateSource: {},
       timeSource: {},
@@ -844,13 +961,20 @@ describe('CalendarResolver', () => {
     await storage.set('calendar:tvmaze-123', JSON.stringify(cached))
 
     const episodes = makeTVMazeEpisodes()
-    const {provider, getCallCount} = createMockProvider('TVMaze', () => episodes)
+    const {provider, getCallCount} = createMockProvider(
+      'TVMaze',
+      () => episodes,
+    )
     providerRegistry.register(provider)
 
     const tracked = makeTrackedShow()
     const result = await resolver.resolveCalendar(tracked, true) // forceRefresh=true
 
-    assert.equal(getCallCount(), 1, 'provider should be called even though cache is fresh')
+    assert.equal(
+      getCallCount(),
+      1,
+      'provider should be called even though cache is fresh',
+    )
     assert.ok(result, 'should return a calendar')
     // Should have fresh data, not old cached
     assert.equal(
@@ -891,11 +1015,23 @@ describe('CalendarResolver', () => {
     assert.equal(ep.externalId, '205', 'externalId passed through')
     assert.equal(ep.airDate, '2026-09-03', 'airDate passed through')
     assert.equal(ep.airTime, '21:00', 'airTime passed through')
-    assert.equal(ep.airDateTimeUtc, '2026-09-04T01:00:00.000Z', 'airDateTimeUtc passed through')
+    assert.equal(
+      ep.airDateTimeUtc,
+      '2026-09-04T01:00:00.000Z',
+      'airDateTimeUtc passed through',
+    )
     assert.equal(ep.isAired, false, 'isAired passed through')
     assert.equal(ep.runtime, 51, 'runtime passed through')
-    assert.equal(ep.summary, 'A furious Eddie plots his revenge.', 'summary passed through')
-    assert.equal(ep.imageUrl, 'https://example.com/ep.jpg', 'imageUrl passed through')
+    assert.equal(
+      ep.summary,
+      'A furious Eddie plots his revenge.',
+      'summary passed through',
+    )
+    assert.equal(
+      ep.imageUrl,
+      'https://example.com/ep.jpg',
+      'imageUrl passed through',
+    )
   })
 
   // ── Test 15: computeFingerprint is deterministic ──
@@ -904,8 +1040,22 @@ describe('CalendarResolver', () => {
     const snapshot = {
       provider: 'TVMaze',
       episodes: [
-        {externalId: '101', seasonNumber: 2, episodeNumber: 1, airDate: '2026-09-01', isAired: true, airstamp: '2026-09-02T01:00:00Z', airtime: '21:00'},
-        {externalId: '102', seasonNumber: 2, episodeNumber: 2, airDate: '2026-09-08', isAired: false},
+        {
+          externalId: '101',
+          seasonNumber: 2,
+          episodeNumber: 1,
+          airDate: '2026-09-01',
+          isAired: true,
+          airstamp: '2026-09-02T01:00:00Z',
+          airtime: '21:00',
+        },
+        {
+          externalId: '102',
+          seasonNumber: 2,
+          episodeNumber: 2,
+          airDate: '2026-09-08',
+          isAired: false,
+        },
       ],
     }
     const fp1 = computeFingerprint(snapshot)
@@ -917,13 +1067,27 @@ describe('CalendarResolver', () => {
     const snapshot1 = {
       provider: 'TVMaze',
       episodes: [
-        {externalId: '101', seasonNumber: 2, episodeNumber: 1, airDate: '2026-09-01', isAired: true, airstamp: '2026-09-02T01:00:00Z'},
+        {
+          externalId: '101',
+          seasonNumber: 2,
+          episodeNumber: 1,
+          airDate: '2026-09-01',
+          isAired: true,
+          airstamp: '2026-09-02T01:00:00Z',
+        },
       ],
     }
     const snapshot2 = {
       provider: 'TVMaze',
       episodes: [
-        {externalId: '101', seasonNumber: 2, episodeNumber: 1, airDate: '2026-09-01', isAired: true, airstamp: '2026-09-02T02:00:00Z'}, // airstamp changed
+        {
+          externalId: '101',
+          seasonNumber: 2,
+          episodeNumber: 1,
+          airDate: '2026-09-01',
+          isAired: true,
+          airstamp: '2026-09-02T02:00:00Z',
+        }, // airstamp changed
       ],
     }
     assert.notEqual(
@@ -942,13 +1106,25 @@ describe('CalendarResolver', () => {
     const snapshot1 = {
       provider: 'SIMKL',
       episodes: [
-        {externalId: 's101', seasonNumber: 1, episodeNumber: 1, airDate: '2026-08-17', isAired: true},
+        {
+          externalId: 's101',
+          seasonNumber: 1,
+          episodeNumber: 1,
+          airDate: '2026-08-17',
+          isAired: true,
+        },
       ],
     }
     const snapshot2 = {
       provider: 'SIMKL',
       episodes: [
-        {externalId: 's101', seasonNumber: 1, episodeNumber: 1, airDate: '2026-08-17', isAired: true},
+        {
+          externalId: 's101',
+          seasonNumber: 1,
+          episodeNumber: 1,
+          airDate: '2026-08-17',
+          isAired: true,
+        },
       ],
     }
     assert.equal(

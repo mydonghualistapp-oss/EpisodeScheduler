@@ -42,9 +42,7 @@ export function detectSeasonFromTitle(title: string): number | undefined {
   if (!title) return undefined
 
   // Ordinal + Season — "5th Season", "2nd Season", "3rd Season"
-  const ordinalSeason = title.match(
-    /\b(\d{1,2})(?:st|nd|rd|th)\s+Season\b/i,
-  )
+  const ordinalSeason = title.match(/\b(\d{1,2})(?:st|nd|rd|th)\s+Season\b/i)
   if (ordinalSeason) {
     const n = Number(ordinalSeason[1])
     if (plausible(n)) return n

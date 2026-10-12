@@ -79,8 +79,23 @@ export interface TrackedShow {
    *  (searchPosts won't find removed posts, but we know the IDs). */
   hubPostHistory?: string[]
 
+  /** Per-show override for the Community Highlight slot that live episode
+   *  threads are pinned to (1-4). Falls back to slot 1. */
+  stickyPosition?: 1 | 2 | 3 | 4
+
+  /** Per-show override for how long a live episode thread stays pinned, in
+   *  minutes measured from air time. When unset, the episode's runtime plus a
+   *  15-minute buffer is used. Set to 0 to opt this show out of pinning. */
+  stickyDurationMinutes?: number
+
   /** Hash of the last hub body written, to avoid redundant edits every tick. */
   hubBodyHash?: string
+
+  /** True while the Discussion Hub is currently pinned to Community
+   *  Highlights by the app. Lets the scheduler release the pin exactly once
+   *  when hub auto-sticky is turned off, instead of calling Reddit every
+   *  tick. */
+  hubPinned?: boolean
 
   /**
    * When true, the show has been marked as complete (all episodes aired,
@@ -100,18 +115,21 @@ export interface TrackedShow {
    * `postLeadTimeMinutes`, etc. serve as defaults for any season not
    * present in this map.
    */
-  trackedSeasons?: Record<string, {
-    season: number
-    titleSeason?: number
-    postLeadTimeMinutes?: number
-    titleTemplate?: string
-    flairTemplateId?: string
-    flairText?: string
-    backfillAiredEpisodes?: boolean
-    spoilerSynopsis?: boolean
-    isActive?: boolean
-    isComplete?: boolean
-  }>
+  trackedSeasons?: Record<
+    string,
+    {
+      season: number
+      titleSeason?: number
+      postLeadTimeMinutes?: number
+      titleTemplate?: string
+      flairTemplateId?: string
+      flairText?: string
+      backfillAiredEpisodes?: boolean
+      spoilerSynopsis?: boolean
+      isActive?: boolean
+      isComplete?: boolean
+    }
+  >
 
   /** When tracking was first started. */
   createdAt: Date

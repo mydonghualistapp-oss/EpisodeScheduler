@@ -1,15 +1,13 @@
-import {confirmDialog, showAppToast} from '../components/ConfirmDialog.ts'
-import {useApiClient} from '../hooks/useApiClient.ts'
-import type {ApiClient} from '../services/apiClient.ts'
 import type {SearchShowsResult} from '../../shared/api.ts'
-import {TEST_SUBREDDIT} from '../../shared/api.ts'
 import {detectSeasonFromTitle} from '../../shared/utils/seasonDetection.ts'
-import {EditPostDialog, renderRedditMarkdown} from '../components/EditPostDialog.ts'
+import {confirmDialog, showAppToast} from '../components/ConfirmDialog.ts'
+import {EditPostDialog} from '../components/EditPostDialog.ts'
 import {openEpisodeActionsSheet} from '../components/EpisodeActionsSheet.ts'
 import {Icons} from '../components/Icons.ts'
 import type {TrackConfig} from '../components/TrackConfigDialog.ts'
 import {TrackConfigDialog} from '../components/TrackConfigDialog.ts'
-import {navigateToRedditPost, navigateToUrl} from '../utils/navigation.ts'
+import type {ApiClient} from '../services/apiClient.ts'
+import {navigateToRedditPost} from '../utils/navigation.ts'
 import {TimezoneSelectorUtils} from '../utils/TimezoneSelectorUtils.ts'
 
 export class ShowDetailPage {
@@ -119,6 +117,8 @@ export class ShowDetailPage {
                 backfillAiredEpisodes: config.backfillAiredEpisodes,
                 spoilerSynopsis: config.spoilerSynopsis,
                 titleSeason: config.titleSeason ?? null,
+                stickyPosition: config.stickyPosition ?? null,
+                stickyDurationMinutes: config.stickyDurationMinutes ?? null,
               },
             )
             if (ok) {
@@ -141,6 +141,8 @@ export class ShowDetailPage {
             backfillAiredEpisodes: settings.backfillAiredEpisodes,
             spoilerSynopsis: settings.spoilerSynopsis,
             titleSeason: settings.titleSeason,
+            stickyPosition: settings.stickyPosition ?? undefined,
+            stickyDurationMinutes: settings.stickyDurationMinutes ?? undefined,
           },
         )
         dialog.open()
@@ -272,7 +274,9 @@ export class ShowDetailPage {
   /** Reconcile storage with Reddit reality — scan first, show modal, then clean. */
   private reconcileShow(): void {
     if (!this.currentTrackedId) return
-    const btn = this.container.querySelector('#btn-reconcile') as HTMLButtonElement | null
+    const btn = this.container.querySelector(
+      '#btn-reconcile',
+    ) as HTMLButtonElement | null
     if (btn) {
       btn.disabled = true
       btn.textContent = 'Scanning...'
@@ -292,13 +296,18 @@ export class ShowDetailPage {
       .finally(() => {
         if (btn) {
           btn.disabled = false
-          btn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:4px;"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>Clean Up'
+          btn.innerHTML =
+            '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:4px;"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>Clean Up'
         }
       })
   }
 
   /** Show modal with reconciliation findings and confirm button. */
-  private showReconcileModal(fixed: number, cleaned: number, issues: string[]): void {
+  private showReconcileModal(
+    fixed: number,
+    cleaned: number,
+    issues: string[],
+  ): void {
     const overlay = document.getElementById('stats-modal-overlay')!
     overlay.innerHTML = `
       <div class="stats-modal" style="max-width:460px;">
@@ -307,20 +316,28 @@ export class ShowDetailPage {
           <button class="stats-modal-close" id="btn-close-reconcile">✕</button>
         </div>
         <div class="stats-modal-body">
-          ${fixed === 0 && cleaned === 0 ? `
+          ${
+            fixed === 0 && cleaned === 0
+              ? `
             <div style="text-align:center;padding:16px 0;">
               <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-bottom:8px;"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
               <div style="font-size:14px;font-weight:600;margin-bottom:4px;">All Clean</div>
               <div style="font-size:13px;color:var(--text-secondary);">No issues found. Storage is in sync with Reddit.</div>
             </div>
-          ` : `
+          `
+              : `
             <div style="margin-bottom:12px;">
               <div style="font-size:14px;color:var(--text-secondary);margin-bottom:8px;">Found <strong>${fixed}</strong> post(s) with wrong status and <strong>${cleaned}</strong> orphan(s) to clean.</div>
             </div>
-            ${issues.length > 0 ? `<div style="font-size:13px;font-family:var(--font-mono);background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);padding:8px 10px;max-height:200px;overflow-y:auto;margin-bottom:12px;">
+            ${
+              issues.length > 0
+                ? `<div style="font-size:13px;font-family:var(--font-mono);background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);padding:8px 10px;max-height:200px;overflow-y:auto;margin-bottom:12px;">
               ${issues.map(i => `<div style="padding:2px 0;color:var(--text-secondary);">• ${i}</div>`).join('')}
-            </div>` : ''}
-          `}
+            </div>`
+                : ''
+            }
+          `
+          }
           <div style="display:flex;gap:8px;justify-content:flex-end;">
             <button class="btn" id="btn-cancel-reconcile">${fixed === 0 && cleaned === 0 ? 'Close' : 'Cancel'}</button>
             ${fixed > 0 || cleaned > 0 ? `<button class="btn btn-primary" id="btn-confirm-reconcile">Clean Now</button>` : ''}
@@ -329,22 +346,30 @@ export class ShowDetailPage {
       </div>
     `
     overlay.style.display = 'flex'
-    overlay.querySelector('#btn-close-reconcile')?.addEventListener('click', () => {
-      overlay.style.display = 'none'
-    })
-    overlay.querySelector('#btn-cancel-reconcile')?.addEventListener('click', () => {
-      overlay.style.display = 'none'
-    })
-    overlay.querySelector('#btn-confirm-reconcile')?.addEventListener('click', () => {
-      overlay.style.display = 'none'
-      this.executeReconcile()
-    })
+    overlay
+      .querySelector('#btn-close-reconcile')
+      ?.addEventListener('click', () => {
+        overlay.style.display = 'none'
+      })
+    overlay
+      .querySelector('#btn-cancel-reconcile')
+      ?.addEventListener('click', () => {
+        overlay.style.display = 'none'
+      })
+    overlay
+      .querySelector('#btn-confirm-reconcile')
+      ?.addEventListener('click', () => {
+        overlay.style.display = 'none'
+        this.executeReconcile()
+      })
   }
 
   /** Execute the actual reconciliation after user confirms. */
   private executeReconcile(): void {
     if (!this.currentTrackedId) return
-    const btn = this.container.querySelector('#btn-reconcile') as HTMLButtonElement | null
+    const btn = this.container.querySelector(
+      '#btn-reconcile',
+    ) as HTMLButtonElement | null
     if (btn) {
       btn.disabled = true
       btn.textContent = 'Cleaning...'
@@ -356,7 +381,10 @@ export class ShowDetailPage {
           const {fixed, cleaned} = result.data
           alert(`Done! Fixed ${fixed} post(s), cleaned ${cleaned} orphan(s).`)
           if (this.currentTrackedId && this.titleEl) {
-            void this.loadShow(this.currentTrackedId, this.titleEl.textContent ?? '')
+            void this.loadShow(
+              this.currentTrackedId,
+              this.titleEl.textContent ?? '',
+            )
           }
         } else {
           alert(`Clean up failed: ${result.error ?? 'unknown error'}`)
@@ -366,7 +394,8 @@ export class ShowDetailPage {
       .finally(() => {
         if (btn) {
           btn.disabled = false
-          btn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:4px;"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>Clean Up'
+          btn.innerHTML =
+            '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:4px;"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>Clean Up'
         }
       })
   }
@@ -480,7 +509,10 @@ export class ShowDetailPage {
   }
 
   /** Load engagement stats from the API and render them. */
-  private async loadStats(trackedId: string, titleSeason?: number | null): Promise<void> {
+  private async loadStats(
+    trackedId: string,
+    titleSeason?: number | null,
+  ): Promise<void> {
     if (!this.statsEl) return
     const season = titleSeason ?? undefined
     const stats = await this.apiClient.getEpisodeStats(trackedId, season)
@@ -491,10 +523,13 @@ export class ShowDetailPage {
   }
 
   // SVG icon constants for stats (14×14 viewBox, currentColor fill)
+  // biome-ignore lint/correctness/noUnusedPrivateClassMembers: consumed via `const {SVG} = ShowDetailPage` in openStatsModal
   private static readonly SVG = {
     fire: '<svg class="stats-icon stats-icon-fire" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12c2-2.96 0-7-1-8 0 3.038-1.773 4.741-3 6-1.226 1.26-2 3.24-2 5a6 6 0 1 0 12 0c0-1.532-1.056-3.94-2-5-1.786 3-2.791 3-4 2z"/></svg>',
-    comment: '<svg class="stats-icon stats-icon-comment" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
-    upvote: '<svg class="stats-icon stats-icon-upvote" viewBox="0 0 24 24" fill="currentColor"><path d="M12 4l-8 8h5v8h6v-8h5z"/></svg>',
+    comment:
+      '<svg class="stats-icon stats-icon-comment" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+    upvote:
+      '<svg class="stats-icon stats-icon-upvote" viewBox="0 0 24 24" fill="currentColor"><path d="M12 4l-8 8h5v8h6v-8h5z"/></svg>',
     star: '<svg class="stats-icon stats-icon-star" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87L18.18 22 12 18.27 5.82 22 7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>',
   }
 
@@ -505,7 +540,9 @@ export class ShowDetailPage {
     this.cachedStats = stats
     this.statsEl.innerHTML = `<button class="btn stats-toggle-btn" id="btn-show-stats"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:4px;"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>Community Statistics</button>`
     this.statsEl.style.display = 'block'
-    this.statsEl.querySelector('#btn-show-stats')?.addEventListener('click', () => this.openStatsModal())
+    this.statsEl
+      .querySelector('#btn-show-stats')
+      ?.addEventListener('click', () => this.openStatsModal())
   }
 
   private openStatsModal(): void {
@@ -521,16 +558,20 @@ export class ShowDetailPage {
       : ''
     const topScore = Math.max(...s.episodes.map(e => e.score), 0)
     const topComments = Math.max(...s.episodes.map(e => e.numberOfComments), 0)
-    const episodeRows = s.episodes.map(e => {
-      const label = `S${pad2(s.seasonNumber)}E${pad2(e.episodeNumber)}`
-      const isTop = (e.score === topScore && topScore > 0) || (e.numberOfComments === topComments && topComments > 0)
-      return `<div class="stats-episode-row${isTop ? ' stats-top' : ''}">
+    const episodeRows = s.episodes
+      .map(e => {
+        const label = `S${pad2(s.seasonNumber)}E${pad2(e.episodeNumber)}`
+        const isTop =
+          (e.score === topScore && topScore > 0) ||
+          (e.numberOfComments === topComments && topComments > 0)
+        return `<div class="stats-episode-row${isTop ? ' stats-top' : ''}">
         <span class="stats-ep-label">${label}</span>
         <span class="stats-ep-score">${SVG.upvote} ${this.formatNum(e.score)}</span>
         <span class="stats-ep-comments">${SVG.comment} ${this.formatNum(e.numberOfComments)}</span>
         ${isTop ? `<span class="stats-star">${SVG.star}</span>` : ''}
       </div>`
-    }).join('')
+      })
+      .join('')
 
     const overlay = document.getElementById('stats-modal-overlay')!
     overlay.innerHTML = `
@@ -561,7 +602,7 @@ export class ShowDetailPage {
     overlay.querySelector('#btn-close-stats')?.addEventListener('click', () => {
       overlay.style.display = 'none'
     })
-    overlay.addEventListener('click', (e) => {
+    overlay.addEventListener('click', e => {
       if (e.target === overlay) overlay.style.display = 'none'
     })
   }
@@ -604,9 +645,7 @@ export class ShowDetailPage {
         titleSeason ?? detectedSeason ?? episodes[0].seasonNumber
       const hasExplicitSeason = titleSeason != null || detectedSeason != null
       this.subtitleEl.textContent =
-        hasExplicitSeason || displaySeason > 1
-          ? `Season ${displaySeason}`
-          : ''
+        hasExplicitSeason || displaySeason > 1 ? `Season ${displaySeason}` : ''
     }
     if (!this.gridEl) return
     const STATUS_ICONS: Record<string, string> = {
@@ -693,9 +732,10 @@ export class ShowDetailPage {
           ? `<div class="ep-grid-error">${this.esc(ep.errorMessage)}</div>`
           : ''
         const dupCount = ep.duplicateCount ?? 0
-        const dupBadge = dupCount > 1
-          ? `<span class="ep-grid-dup-badge" title="${dupCount} posts for this episode — click to clean up" data-episode-id="${ep.episodeId}" data-tracked-id="${ep.trackedShowId}">${dupCount}× Duplicate</span>`
-          : ''
+        const dupBadge =
+          dupCount > 1
+            ? `<span class="ep-grid-dup-badge" title="${dupCount} posts for this episode — click to clean up" data-episode-id="${ep.episodeId}" data-tracked-id="${ep.trackedShowId}">${dupCount}× Duplicate</span>`
+            : ''
         // Compute the post go-live time (air time minus lead time) for display
         let postTimeHtml = ''
         const leadMin = settings?.postLeadTimeMinutes ?? 0
@@ -719,7 +759,9 @@ export class ShowDetailPage {
               const dir = leadMin > 0 ? 'before' : 'after'
               postTimeHtml = `<span class="ep-grid-post-time">Post: ${postTime} (${leadStr} ${dir})</span>`
             }
-          } catch { /* ignore */ }
+          } catch {
+            /* ignore */
+          }
         }
         // Format air time in the show's broadcast timezone (e.g. 12:00 PM EDT)
         const showTz = settings?.timezone ?? null
@@ -727,7 +769,7 @@ export class ShowDetailPage {
         if (ep.airDateTimeUtc && showTz) {
           try {
             const dt = new Date(ep.airDateTimeUtc)
-            airTimeDisplay = ` ${dt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: showTz, timeZoneName: 'short' })}`
+            airTimeDisplay = ` ${dt.toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit', timeZone: showTz, timeZoneName: 'short'})}`
           } catch {
             airTimeDisplay = ep.airTime ? ` ${ep.airTime}` : ''
           }
@@ -735,7 +777,7 @@ export class ShowDetailPage {
           // No show timezone known — fall back to UTC
           try {
             const dt = new Date(ep.airDateTimeUtc)
-            airTimeDisplay = ` ${dt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'UTC', timeZoneName: 'short' })}`
+            airTimeDisplay = ` ${dt.toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit', timeZone: 'UTC', timeZoneName: 'short'})}`
           } catch {
             airTimeDisplay = ep.airTime ? ` ${ep.airTime}` : ''
           }
@@ -830,14 +872,19 @@ export class ShowDetailPage {
           danger: true,
         }).then(ok => {
           if (!ok) return
-          void this.apiClient.cleanDuplicates(episodeId, trackedId).then(deleted => {
-            if (deleted > 0) {
-              showAppToast(`Removed ${deleted} duplicate post(s)`)
-              void this.loadShow(this.currentTrackedId!, this.titleEl?.textContent ?? '')
-            } else {
-              showAppToast('No duplicates found')
-            }
-          })
+          void this.apiClient
+            .cleanDuplicates(episodeId, trackedId)
+            .then(deleted => {
+              if (deleted > 0) {
+                showAppToast(`Removed ${deleted} duplicate post(s)`)
+                void this.loadShow(
+                  this.currentTrackedId!,
+                  this.titleEl?.textContent ?? '',
+                )
+              } else {
+                showAppToast('No duplicates found')
+              }
+            })
         })
       })
     })

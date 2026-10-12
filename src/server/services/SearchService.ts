@@ -138,10 +138,7 @@ export class SearchService {
     )
 
     // Score every result by text relevance to the query, not just provider confidence.
-    const scored = [
-      ...tvmazeResult.results,
-      ...animeResult.results,
-    ].map(r => ({
+    const scored = [...tvmazeResult.results, ...animeResult.results].map(r => ({
       result: r,
       textScore: scoreTitleRelevance(query, r.show.title),
     }))
@@ -210,7 +207,8 @@ export class SearchService {
     return {
       shows: merged.map(r => r.show),
       providerStatus: {
-        total: tvmazeResult.providerStatus.total + animeResult.providerStatus.total,
+        total:
+          tvmazeResult.providerStatus.total + animeResult.providerStatus.total,
         succeeded:
           tvmazeResult.providerStatus.succeeded +
           animeResult.providerStatus.succeeded,

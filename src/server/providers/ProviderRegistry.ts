@@ -32,7 +32,7 @@ export class ProviderRegistry {
    * Search across all registered providers, returning merged results.
    * Results are deduplicated by normalized title and sorted by confidence.
    * Returns provider status info so the UI can show partial failures.
-   */  async searchAll(query: string): Promise<{
+   */ async searchAll(query: string): Promise<{
     results: ProviderSearchResult[]
     providerStatus: {total: number; succeeded: number; failed: number}
   }> {
@@ -61,7 +61,7 @@ export class ProviderRegistry {
             status === 'canceled/ended' ||
             status === 'finished'
           )
-          continue
+            continue
 
           const normalized = result.show.title.toLowerCase().trim()
           if (!seenTitles.has(normalized)) {
@@ -148,7 +148,10 @@ export class ProviderRegistry {
           return provider
         }
       } catch (err) {
-        console.warn(`[ProviderRegistry] ${provider.name} availability check failed:`, err)
+        console.warn(
+          `[ProviderRegistry] ${provider.name} availability check failed:`,
+          err,
+        )
       }
     }
     return null

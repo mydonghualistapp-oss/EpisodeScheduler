@@ -64,31 +64,39 @@ export class SearchCache {
     // Tier 1: Cache hit — return immediately
     const entry = this.cache.get(key) as SearchCacheEntry<T> | undefined
     if (entry && entry.expiresAt > Date.now()) {
-      console.log(`[SearchCache] Cache hit for "${key}" — serving cached results`)
+      console.log(
+        `[SearchCache] Cache hit for "${key}" — serving cached results`,
+      )
       return entry.value
     }
 
     // Tier 2: In-flight dedup — another caller is already computing this key
     const existing = this.inflight.get(key)
     if (existing) {
-      console.log(`[SearchCache] Concurrent request for "${key}" — reusing in-flight lookup`)
+      console.log(
+        `[SearchCache] Concurrent request for "${key}" — reusing in-flight lookup`,
+      )
       return existing as Promise<T>
     }
 
     // Tier 3: Compute, cache, and clean up in-flight lock
-    console.log(`[SearchCache] Cache miss for "${key}" — fetching from providers`)
-    const promise = compute().then(value => {
-      this.cache.set(key, {
-        value,
-        expiresAt: Date.now() + (ttlMs ?? this.defaultTtlMs),
+    console.log(
+      `[SearchCache] Cache miss for "${key}" — fetching from providers`,
+    )
+    const promise = compute()
+      .then(value => {
+        this.cache.set(key, {
+          value,
+          expiresAt: Date.now() + (ttlMs ?? this.defaultTtlMs),
+        })
+        this.inflight.delete(key)
+        return value
       })
-      this.inflight.delete(key)
-      return value
-    }).catch(err => {
-      // On failure, remove the in-flight lock so the next caller can retry
-      this.inflight.delete(key)
-      throw err
-    })
+      .catch(err => {
+        // On failure, remove the in-flight lock so the next caller can retry
+        this.inflight.delete(key)
+        throw err
+      })
     this.inflight.set(key, promise)
     return promise
   }

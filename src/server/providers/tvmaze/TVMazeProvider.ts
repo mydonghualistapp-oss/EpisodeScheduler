@@ -8,14 +8,17 @@
 
 import {TVMAZE_BASE_URL} from '../../../shared/constants/index.ts'
 import type {Episode} from '../../../shared/models/Episode.ts'
-import {decodeHtmlEntities} from '../../../shared/utils/decodeHtmlEntities.ts'
 import type {Show} from '../../../shared/models/Show.ts'
+import {decodeHtmlEntities} from '../../../shared/utils/decodeHtmlEntities.ts'
 import type {IEpisodeProvider, ProviderSearchResult} from '../types.ts'
 
 /** Module-level cache for SIMKL air-time slots per show external ID.
  * Populated by SyncWorker enrichment; used by getEpisodes() to avoid
  * hitting SIMKL on every tick. */
-export const simklAirSlotCache = new Map<string, {time: string; timezone: string}>()
+export const simklAirSlotCache = new Map<
+  string,
+  {time: string; timezone: string}
+>()
 
 /** Shared cooldown map from simklTvEnrichment — tracks shows SIMKL doesn't have. */
 import {noMatchCooldown} from '../../utils/simklTvEnrichment.ts'
@@ -225,7 +228,10 @@ export class TVMazeProvider implements IEpisodeProvider {
         {signal: AbortSignal.timeout(10_000)},
       )
       if (!response.ok) return null
-      return (await response.json()) as {type: string; person?: {name?: string}}[]
+      return (await response.json()) as {
+        type: string
+        person?: {name?: string}
+      }[]
     } catch (err) {
       console.error(
         `[TVMaze] Crew fetch failed for show ${showExternalId}: ` +
@@ -286,7 +292,7 @@ export class TVMazeProvider implements IEpisodeProvider {
     }
     const timeZone = this.getShowTimezone(rawShow)
 
-    let episodes = rawEpisodes.map(e =>
+    const episodes = rawEpisodes.map(e =>
       this.mapTVMazeEpisodeToEpisode(showExternalId, e, timeZone),
     )
 
@@ -298,49 +304,94 @@ export class TVMazeProvider implements IEpisodeProvider {
       let time24 = cached?.time
       let simklTz = cached?.timezone
       if (time24 && simklTz) {
-        console.log(`[TVMaze] Using cached SIMKL slot: ${rawShow?.name ?? showExternalId} → ${time24} ${simklTz}`)
+        console.log(
+          `[TVMaze] Using cached SIMKL slot: ${rawShow?.name ?? showExternalId} → ${time24} ${simklTz}`,
+        )
       } else if (rawShow) {
         // Check if SIMKL had no match for this show — skip if still in cooldown.
         const cooldownUntil = noMatchCooldown.get(showExternalId)
         if (cooldownUntil && Date.now() < cooldownUntil) {
-          console.log(`[TVMaze] SIMKL no-match cooldown active for ${rawShow.name} — using TVMaze times`)
+          console.log(
+            `[TVMaze] SIMKL no-match cooldown active for ${rawShow.name} — using TVMaze times`,
+          )
         } else {
-        // Fallback: fetch from SIMKL if no cached slot (first enrichment)
-        const simkl = (await import('../ProviderRegistry.ts')).providerRegistry.getProvider('SIMKL') as unknown as {clientId: string} | null
-        if (simkl && trackSimklRequest()) {
-          const showTitle = rawShow.name
-          const showYear = rawShow.premiered ? parseInt(rawShow.premiered) : undefined
-          const searchUrl = `https://api.simkl.com/search/tv?client_id=${encodeURIComponent(simkl.clientId)}&q=${encodeURIComponent(showTitle)}`
-          const searchRsp = await fetch(searchUrl, {signal: AbortSignal.timeout(8_000)})
-          if (searchRsp.ok) {
-            const results = await searchRsp.json() as Array<{title: string; year: number; ids: {simkl_id: number}}>
-            const match = results.find(r => r.title?.toLowerCase() === showTitle.toLowerCase() && (showYear ? r.year === showYear : true)) ?? results.find(r => r.title?.toLowerCase() === showTitle.toLowerCase()) ?? results[0]
-            if (match?.ids?.simkl_id && trackSimklRequest()) {
-              const detailRsp = await fetch(`https://api.simkl.com/tv/${match.ids.simkl_id}?client_id=${encodeURIComponent(simkl.clientId)}`, {signal: AbortSignal.timeout(8_000)})
-              if (detailRsp.ok) {
-                const detail = await detailRsp.json() as {airs?: {time?: string; timezone?: string}}
-                if (detail.airs?.time && detail.airs?.timezone) {
-                  const DAYS: Record<string, number> = {sunday:0,monday:1,tuesday:2,wednesday:3,thursday:4,friday:5,saturday:6}
-                  const m = detail.airs.time.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i)
-                  if (m && m[1] && m[2] && m[3]) {
-                    let h = parseInt(m[1], 10)
-                    if (m[3].toUpperCase() === 'AM' && h === 12) h = 0
-                    else if (m[3].toUpperCase() === 'PM' && h !== 12) h += 12
-                    time24 = `${String(h).padStart(2,'0')}:${m[2]}`
-                    simklTz = detail.airs.timezone
-                    simklAirSlotCache.set(showExternalId, {time: time24, timezone: simklTz})
+          // Fallback: fetch from SIMKL if no cached slot (first enrichment)
+          const simkl = (
+            await import('../ProviderRegistry.ts')
+          ).providerRegistry.getProvider('SIMKL') as unknown as {
+            clientId: string
+          } | null
+          if (simkl && trackSimklRequest()) {
+            const showTitle = rawShow.name
+            const showYear = rawShow.premiered
+              ? parseInt(rawShow.premiered, 10)
+              : undefined
+            const searchUrl = `https://api.simkl.com/search/tv?client_id=${encodeURIComponent(simkl.clientId)}&q=${encodeURIComponent(showTitle)}`
+            const searchRsp = await fetch(searchUrl, {
+              signal: AbortSignal.timeout(8_000),
+            })
+            if (searchRsp.ok) {
+              const results = (await searchRsp.json()) as Array<{
+                title: string
+                year: number
+                ids: {simkl_id: number}
+              }>
+              const match =
+                results.find(
+                  r =>
+                    r.title?.toLowerCase() === showTitle.toLowerCase() &&
+                    (showYear ? r.year === showYear : true),
+                ) ??
+                results.find(
+                  r => r.title?.toLowerCase() === showTitle.toLowerCase(),
+                ) ??
+                results[0]
+              if (match?.ids?.simkl_id && trackSimklRequest()) {
+                const detailRsp = await fetch(
+                  `https://api.simkl.com/tv/${match.ids.simkl_id}?client_id=${encodeURIComponent(simkl.clientId)}`,
+                  {signal: AbortSignal.timeout(8_000)},
+                )
+                if (detailRsp.ok) {
+                  const detail = (await detailRsp.json()) as {
+                    airs?: {time?: string; timezone?: string}
+                  }
+                  if (detail.airs?.time && detail.airs?.timezone) {
+                    const _DAYS: Record<string, number> = {
+                      sunday: 0,
+                      monday: 1,
+                      tuesday: 2,
+                      wednesday: 3,
+                      thursday: 4,
+                      friday: 5,
+                      saturday: 6,
+                    }
+                    const m = detail.airs.time
+                      .trim()
+                      .match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i)
+                    if (m?.[1] && m[2] && m[3]) {
+                      let h = parseInt(m[1], 10)
+                      if (m[3].toUpperCase() === 'AM' && h === 12) h = 0
+                      else if (m[3].toUpperCase() === 'PM' && h !== 12) h += 12
+                      time24 = `${String(h).padStart(2, '0')}:${m[2]}`
+                      simklTz = detail.airs.timezone
+                      simklAirSlotCache.set(showExternalId, {
+                        time: time24,
+                        timezone: simklTz,
+                      })
+                    }
                   }
                 }
               }
             }
           }
-        }
         } // end SIMKL no-match cooldown else
       }
       // Apply the air time to episodes
       if (time24 && simklTz) {
         const showTitleLog = rawShow?.name ?? showExternalId
-        console.log(`[TVMaze] SIMKL override: ${showTitleLog} → ${time24} ${simklTz}`)
+        console.log(
+          `[TVMaze] SIMKL override: ${showTitleLog} → ${time24} ${simklTz}`,
+        )
         for (const ep of episodes) {
           if (ep.airDate) {
             const utcIso = this.zonedTimeToUtcIso(ep.airDate, time24, simklTz)
@@ -352,7 +403,9 @@ export class TVMazeProvider implements IEpisodeProvider {
           }
         }
       }
-    } catch { /* non-fatal — keep TVMaze times */ }
+    } catch {
+      /* non-fatal — keep TVMaze times */
+    }
 
     return episodes
   }

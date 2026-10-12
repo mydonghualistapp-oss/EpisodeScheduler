@@ -163,9 +163,9 @@ export function computeFingerprint(snapshot: ProviderCalendarSnapshot): string {
   for (const ep of sorted) {
     parts.push(
       `${ep.externalId}:${ep.seasonNumber}:${ep.episodeNumber}:${ep.airDate}:${ep.isAired}` +
-      (ep.airstamp ? `:a=${ep.airstamp}` : '') +
-      (ep.airtime ? `:t=${ep.airtime}` : '') +
-      (ep.airingStatus ? `:s=${ep.airingStatus}` : ''),
+        (ep.airstamp ? `:a=${ep.airstamp}` : '') +
+        (ep.airtime ? `:t=${ep.airtime}` : '') +
+        (ep.airingStatus ? `:s=${ep.airingStatus}` : ''),
     )
   }
 
@@ -186,7 +186,11 @@ export function computeFingerprint(snapshot: ProviderCalendarSnapshot): string {
  * Devvit Redis doesn't support key-level TTL — staleness is
  * checked in application code against resolvedAt.
  */
-export function getCacheTtlMs(show: Show, nextEpisodeAirDate?: string, isComplete?: boolean): number {
+export function getCacheTtlMs(
+  _show: Show,
+  nextEpisodeAirDate?: string,
+  isComplete?: boolean,
+): number {
   // Completed shows: 7 days — calendar is frozen, nothing new to discover.
   if (isComplete) return 7 * 24 * 3600_000
 
@@ -208,9 +212,13 @@ export function getCacheTtlMs(show: Show, nextEpisodeAirDate?: string, isComplet
  */
 export function getFallbackProvider(primaryName: string): string | null {
   switch (primaryName) {
-    case 'SIMKL': return 'AnimeSchedule'
-    case 'TVMaze': return 'TVDB'
-    case 'TVDB': return 'SIMKL'
-    default: return null
+    case 'SIMKL':
+      return 'AnimeSchedule'
+    case 'TVMaze':
+      return 'TVDB'
+    case 'TVDB':
+      return 'SIMKL'
+    default:
+      return null
   }
 }

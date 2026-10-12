@@ -8,8 +8,9 @@
  * 4. Cooldown expiry permits requests again (via daily counter reset)
  * 5. Existing calendar cache remains usable during cooldown
  */
-import {describe, it, beforeEach, afterEach} from 'node:test'
+
 import assert from 'node:assert/strict'
+import {afterEach, beforeEach, describe, it} from 'node:test'
 
 // We need to access the module-level daily counter.
 // Import the provider and trackSimklRequest to verify behavior.
@@ -19,7 +20,7 @@ import {SIMKLProvider, trackSimklRequest} from './SIMKLProvider.ts'
 
 /** Reset the daily counter by calling trackSimklRequest enough times
  *  to trigger a new-day reset. The counter resets when the date changes. */
-function resetDailyCounter(): void {
+function _resetDailyCounter(): void {
   // The counter resets when dailyRequestDate changes.
   // We can't directly set it, but we can call trackSimklRequest() in a
   // tight loop — once the counter exceeds the limit, it returns false.
@@ -29,10 +30,10 @@ function resetDailyCounter(): void {
 
 /** Create a mock Response for testing. */
 function mockResponse(status: number, body?: unknown): Response {
-  return new Response(
-    body ? JSON.stringify(body) : null,
-    {status, headers: {'Content-Type': 'application/json'}},
-  ) as Response
+  return new Response(body ? JSON.stringify(body) : null, {
+    status,
+    headers: {'Content-Type': 'application/json'},
+  }) as Response
 }
 
 // ── Test suite ───────────────────────────────────────────
@@ -71,13 +72,21 @@ describe('SIMKLProvider rate-limit protection', () => {
     assert.equal(fetchCallCount, 1, 'search should make 1 fetch call')
 
     // Daily counter is now past the limit — trackSimklRequest() returns false
-    assert.equal(trackSimklRequest(), false, 'trackSimklRequest should return false after 429')
+    assert.equal(
+      trackSimklRequest(),
+      false,
+      'trackSimklRequest should return false after 429',
+    )
 
     // Calendar path (getEpisodes) should NOT make any HTTP request
     fetchCallCount = 0
     const episodes = await provider.getEpisodes('12345')
     assert.equal(episodes.length, 0, 'getEpisodes should return empty')
-    assert.equal(fetchCallCount, 0, 'getEpisodes should make 0 fetch calls (blocked by daily counter)')
+    assert.equal(
+      fetchCallCount,
+      0,
+      'getEpisodes should make 0 fetch calls (blocked by daily counter)',
+    )
   })
 
   // ── Test 2: 429 from calendar protects search requests ──
@@ -100,13 +109,21 @@ describe('SIMKLProvider rate-limit protection', () => {
     assert.equal(episodes.length, 0, 'getEpisodes should return empty on 429')
 
     // Daily counter is now past the limit
-    assert.equal(trackSimklRequest(), false, 'trackSimklRequest should return false after 429')
+    assert.equal(
+      trackSimklRequest(),
+      false,
+      'trackSimklRequest should return false after 429',
+    )
 
     // Search should NOT make any HTTP request
     fetchCallCount = 0
     const searchResult = await provider.searchShows('test')
     assert.equal(searchResult.length, 0, 'search should return empty')
-    assert.equal(fetchCallCount, 0, 'search should make 0 fetch calls (blocked by daily counter)')
+    assert.equal(
+      fetchCallCount,
+      0,
+      'search should make 0 fetch calls (blocked by daily counter)',
+    )
   })
 
   // ── Test 3: Daily cap applies across all operations ──
@@ -122,7 +139,9 @@ describe('SIMKLProvider rate-limit protection', () => {
     // The daily counter may already be exhausted by previous tests (same day).
     // Ensure it's past the limit. If trackSimklRequest() already returns false,
     // the counter is exhausted. If not, exhaust it now.
-    while (trackSimklRequest()) { /* exhaust */ }
+    while (trackSimklRequest()) {
+      /* exhaust */
+    }
 
     // Now all three operations should be blocked
     fetchCallCount = 0
@@ -151,7 +170,11 @@ describe('SIMKLProvider rate-limit protection', () => {
     assert.equal(show, null, 'getShow should return null on 429')
 
     // Daily counter is now past the limit
-    assert.equal(trackSimklRequest(), false, 'trackSimklRequest should return false')
+    assert.equal(
+      trackSimklRequest(),
+      false,
+      'trackSimklRequest should return false',
+    )
 
     // Subsequent calls should all be blocked
     fetchCallCount = 0

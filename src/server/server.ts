@@ -8,9 +8,9 @@ import type {
 import {
   Endpoint,
   EndpointMethod,
-  TEST_SUBREDDIT,
   type ErrorRsp,
   type PublicCountdownItem,
+  TEST_SUBREDDIT,
 } from '../shared/api.ts'
 import {decodeHtmlEntities} from '../shared/utils/decodeHtmlEntities.ts'
 import {
@@ -30,7 +30,6 @@ import {
   handleTriggerSchedule,
   requireModerator,
 } from './api/v1/schedule.ts'
-import {handleGetEpisodeStats} from './api/v1/stats.ts'
 import {
   handleGetFlairs,
   handleGetSettings,
@@ -41,6 +40,7 @@ import {
   handleDeleteHubPost,
   handleDeleteShow,
   handleEditHubPost,
+  handleGetAppInfo,
   handleGetHubContent,
   handleGetSeasons,
   handleGetShowSettings,
@@ -55,20 +55,21 @@ import {
   handleUntrackShow,
   handleUpdateShowSettings,
 } from './api/v1/shows.ts'
+import {handleGetEpisodeStats} from './api/v1/stats.ts'
 import {registerNotificationHandlers} from './events/handlers/NotificationHandler.ts'
 import {SchedulerJob} from './jobs/SchedulerJob.ts'
+import {EpisodeRepository} from './repositories/EpisodeRepository.ts'
 import {
   indexLatestPosts,
   PostRepository,
 } from './repositories/PostRepository.ts'
+import {LogService, patchConsole} from './services/LogService.ts'
 import {RedditPostService} from './services/reddit/RedditPostService.ts'
 import {StorageService} from './services/storage/StorageService.ts'
-import {LogService, patchConsole} from './services/LogService.ts'
 import {devTelemetry} from './services/telemetry/DevTelemetry.ts'
-import {generateRequestId, writeJson as writeJsonUtil} from './utils/httpUtils.ts'
+import {generateRequestId} from './utils/httpUtils.ts'
 import {rateLimitMiddleware} from './utils/rateLimit.ts'
 import {handleDevCleanup} from './workers/DevCleanupAction.ts'
-import {EpisodeRepository} from './repositories/EpisodeRepository.ts'
 
 type AnyRsp = UiResponse | TriggerResponse | ErrorRsp
 
@@ -104,9 +105,21 @@ async function startSchedulerOnce(): Promise<void> {
 }
 
 // ── Rate limiters for expensive endpoints ──────────────
-const searchRateLimit = rateLimitMiddleware({name: 'search', limit: 20, windowSeconds: 60})
-const syncAllRateLimit = rateLimitMiddleware({name: 'sync-all', limit: 5, windowSeconds: 300})
-const trackRateLimit = rateLimitMiddleware({name: 'track', limit: 10, windowSeconds: 60})
+const searchRateLimit = rateLimitMiddleware({
+  name: 'search',
+  limit: 20,
+  windowSeconds: 60,
+})
+const syncAllRateLimit = rateLimitMiddleware({
+  name: 'sync-all',
+  limit: 5,
+  windowSeconds: 300,
+})
+const trackRateLimit = rateLimitMiddleware({
+  name: 'track',
+  limit: 10,
+  windowSeconds: 60,
+})
 
 export async function onReq(
   reqMsg: IncomingMessage,
@@ -122,7 +135,9 @@ export async function onReq(
     // an HTTP handler, not at module load time.
     await startSchedulerOnce()
     const reqId = generateRequestId()
-    console.log(`[req:${reqId}] ${reqMsg.method ?? 'GET'} ${(reqMsg.url ?? '').split('?')[0]}`)
+    console.log(
+      `[req:${reqId}] ${reqMsg.method ?? 'GET'} ${(reqMsg.url ?? '').split('?')[0]}`,
+    )
     await route(reqMsg, rspMsg, reqId)
   } catch (err) {
     const msg = `server error; ${err instanceof Error ? err.stack : err}`
@@ -134,7 +149,7 @@ export async function onReq(
 async function route(
   reqMsg: IncomingMessage,
   rspMsg: ServerResponse,
-  reqId?: string,
+  _reqId?: string,
 ): Promise<void> {
   const reqUrl = reqMsg.url ?? ''
   const pathOnly = reqUrl.split('?')[0] ?? ''
@@ -163,7 +178,14 @@ async function route(
   if (endpoint === Endpoint.SearchShows) {
     const rl = searchRateLimit(reqUrl, reqMsg.headers)
     if (!rl.allowed) {
-      writeJson(429, {error: `Rate limited — retry in ${Math.ceil(rl.retryAfterMs / 1000)}s`, status: 429}, rspMsg)
+      writeJson(
+        429,
+        {
+          error: `Rate limited — retry in ${Math.ceil(rl.retryAfterMs / 1000)}s`,
+          status: 429,
+        },
+        rspMsg,
+      )
       return
     }
     await handleSearchShows(reqMsg, rspMsg)
@@ -172,7 +194,14 @@ async function route(
   if (endpoint === Endpoint.TrackShow) {
     const rl = trackRateLimit(reqUrl, reqMsg.headers)
     if (!rl.allowed) {
-      writeJson(429, {error: `Rate limited — retry in ${Math.ceil(rl.retryAfterMs / 1000)}s`, status: 429}, rspMsg)
+      writeJson(
+        429,
+        {
+          error: `Rate limited — retry in ${Math.ceil(rl.retryAfterMs / 1000)}s`,
+          status: 429,
+        },
+        rspMsg,
+      )
       return
     }
     await handleTrackShow(reqMsg, rspMsg)
@@ -198,6 +227,12 @@ async function route(
   // GET /api/v1/subreddit — returns the current installed subreddit name
   if (pathOnly === '/api/v1/subreddit') {
     await handleGetSubreddit(reqMsg, rspMsg)
+    return
+  }
+
+  // GET /api/v1/app-info — the app version installed in this community
+  if (pathOnly === '/api/v1/app-info') {
+    handleGetAppInfo(reqMsg, rspMsg)
     return
   }
 
@@ -359,7 +394,14 @@ async function route(
   if (endpoint === Endpoint.SyncAll) {
     const rl = syncAllRateLimit(reqUrl, reqMsg.headers)
     if (!rl.allowed) {
-      writeJson(429, {error: `Rate limited — retry in ${Math.ceil(rl.retryAfterMs / 1000)}s`, status: 429}, rspMsg)
+      writeJson(
+        429,
+        {
+          error: `Rate limited — retry in ${Math.ceil(rl.retryAfterMs / 1000)}s`,
+          status: 429,
+        },
+        rspMsg,
+      )
       return
     }
     await handleSyncAll(rspMsg)
@@ -448,10 +490,19 @@ async function route(
       const subreddit = await reddit.getCurrentSubreddit().catch(() => null)
       const subName = subreddit?.name ?? ''
       if (subName && subName !== TEST_SUBREDDIT) {
-        writeJson(403, {error: 'Dev cleanup is only available in r/' + TEST_SUBREDDIT, status: 403}, rspMsg)
+        writeJson(
+          403,
+          {
+            error: `Dev cleanup is only available in r/${TEST_SUBREDDIT}`,
+            status: 403,
+          },
+          rspMsg,
+        )
         return
       }
-    } catch { /* proceed in dev */ }
+    } catch {
+      /* proceed in dev */
+    }
     await handleDevCleanup(reqMsg, rspMsg)
     return
   }
@@ -569,7 +620,9 @@ async function handleDashboardSummary(rspMsg: ServerResponse): Promise<void> {
           lastSyncCount: scheduler.lastSyncCount,
           lastSyncError: scheduler.lastSyncError,
         },
-        redditHealth: await (await import('./services/reddit/RedditHealth.ts')).getRedditHealth(),
+        redditHealth: await (
+          await import('./services/reddit/RedditHealth.ts')
+        ).getRedditHealth(),
         trackedShowsCount: (await storage.hkeys('tracked:all')).length,
       },
     }
@@ -756,7 +809,10 @@ async function handleGetLogs(
       since: since ?? undefined,
     })
 
-    const payload = {success: true as const, data: entries} as unknown as Parameters<typeof writeJson>[1]
+    const payload = {
+      success: true as const,
+      data: entries,
+    } as unknown as Parameters<typeof writeJson>[1]
     writeJson(200, payload, rspMsg)
   } catch (err) {
     const msg = `Log fetch failed: ${err instanceof Error ? err.message : String(err)}`
@@ -836,11 +892,13 @@ async function handleImageProxy(
       const parsed = new URL(targetUrl)
       if (parsed.protocol === 'https:') {
         isAllowed = ALLOWED_HOSTS.some(
-          h => parsed.hostname === h || parsed.hostname.endsWith('.' + h),
+          h => parsed.hostname === h || parsed.hostname.endsWith(`.${h}`),
         )
       }
     }
-  } catch { /* invalid URL — rejected */ }
+  } catch {
+    /* invalid URL — rejected */
+  }
 
   if (!isAllowed) {
     console.warn(`[image-proxy] Rejected: ${targetUrl ?? '(no url)'}`)
@@ -885,24 +943,6 @@ async function routeMenuNewPost(): Promise<UiResponse> {
 
 async function routeAppInstall(): Promise<TriggerResponse> {
   await reddit.submitCustomPost({title: context.appSlug})
-  // Auto-create "Megathread" and "Event" flair templates if they don't exist
-  try {
-    const {RedditPostService} = await import('./services/reddit/RedditPostService.ts')
-    const rss = new RedditPostService(reddit as any)
-    const flairs = await rss.ensureRequiredFlairs(context.subredditName)
-    // Persist the IDs into settings so the scheduler can use them
-    const {SettingsService} = await import('./services/SettingsService.ts')
-    const {StorageService} = await import('./services/storage/StorageService.ts')
-    const ss = new SettingsService(new StorageService())
-    const update: Record<string, string> = {}
-    if (flairs.megathreadId) update.megathreadFlairTemplateId = flairs.megathreadId
-    if (flairs.eventId) update.eventFlairTemplateId = flairs.eventId
-    if (Object.keys(update).length > 0) {
-      await ss.updateSettings(context.subredditName, update)
-    }
-  } catch (err) {
-    console.warn('[Install] Flair auto-create failed:', err)
-  }
   return {}
 }
 

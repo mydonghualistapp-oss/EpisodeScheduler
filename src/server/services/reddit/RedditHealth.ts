@@ -88,6 +88,11 @@ export async function getRedditHealth(): Promise<{
       consecutiveFailures: state.consecutiveFailures,
     }
   } catch {
-    return {isHealthy: true, lastCheckAt: null, lastError: null, consecutiveFailures: 0}
+    return {
+      isHealthy: true,
+      lastCheckAt: null,
+      lastError: null,
+      consecutiveFailures: 0,
+    }
   }
 }

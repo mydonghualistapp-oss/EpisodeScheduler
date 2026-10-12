@@ -240,7 +240,7 @@ export class EpisodeRepository {
 
   /**
    * Get upcoming (not yet aired) episodes for a show, ordered by air date.
-   * 
+   *
    * An episode is considered "upcoming" when:
    *   1. isAired is false, AND
    *   2. its enriched airDateTimeUtc (if available) hasn't passed yet,

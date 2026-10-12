@@ -14,9 +14,8 @@ export function decodeHtmlEntities(text: string): string {
     text
       // Numeric character references: &#39; or &#x27;
       .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)))
-      .replace(
-        /&#x([0-9a-fA-F]+);/g,
-        (_, hex) => String.fromCharCode(parseInt(hex, 16)),
+      .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) =>
+        String.fromCharCode(parseInt(hex, 16)),
       )
       // Named character references (common subset)
       .replace(/&amp;/g, '&')

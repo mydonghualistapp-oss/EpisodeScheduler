@@ -30,6 +30,12 @@ export interface TrackConfig {
   spoilerSynopsis: boolean
   /** Optional season number shown in post titles (franchise season override). */
   titleSeason?: number | null
+  /** Community Highlight slot (1-4) live episode threads are pinned to.
+   *  null/undefined = use the global default (slot 1). */
+  stickyPosition?: number | null
+  /** Minutes after air time before the thread is unpinned. null/undefined =
+   *  episode runtime + 15 min; 0 = never pin this show. */
+  stickyDurationMinutes?: number | null
   scheduleOverride?: ScheduleOverride
 }
 
@@ -141,6 +147,16 @@ export class TrackConfigDialog {
       ) as HTMLTextAreaElement | null
       if (bodyTextarea && this.initial.bodyTemplateOverride)
         bodyTextarea.value = this.initial.bodyTemplateOverride
+      const slotSelect = this.overlay.querySelector(
+        '#track-sticky-slot',
+      ) as HTMLSelectElement | null
+      if (slotSelect && this.initial.stickyPosition != null)
+        slotSelect.value = String(this.initial.stickyPosition)
+      const durationInput = this.overlay.querySelector(
+        '#track-sticky-duration',
+      ) as HTMLInputElement | null
+      if (durationInput && this.initial.stickyDurationMinutes != null)
+        durationInput.value = String(this.initial.stickyDurationMinutes)
     }
 
     // Load the subreddit's link-flair templates into the flair select so the
@@ -172,7 +188,9 @@ export class TrackConfigDialog {
     })()
 
     // Wire up the body template reset button
-    const bodyResetBtn = this.overlay.querySelector('#track-body-reset') as HTMLButtonElement | null
+    const bodyResetBtn = this.overlay.querySelector(
+      '#track-body-reset',
+    ) as HTMLButtonElement | null
     bodyResetBtn?.addEventListener('click', async () => {
       const bodyTextarea = this.overlay?.querySelector(
         '#track-body-template',
@@ -180,7 +198,10 @@ export class TrackConfigDialog {
       if (!bodyTextarea) return
       try {
         const rsp = await fetch('/api/v1/settings')
-        const data = (await rsp.json()) as {success: boolean; data?: {defaultBodyTemplate?: string}}
+        const data = (await rsp.json()) as {
+          success: boolean
+          data?: {defaultBodyTemplate?: string}
+        }
         if (data.success && data.data?.defaultBodyTemplate) {
           bodyTextarea.value = data.data.defaultBodyTemplate
         } else {
@@ -315,6 +336,19 @@ export class TrackConfigDialog {
         ) as HTMLTextAreaElement | null
         const bodyTemplateOverride = bodyTemplateEl?.value.trim() ?? ''
 
+        // Per-show Community Highlights overrides. Empty = use global default.
+        const slotRaw = (
+          this.overlay!.querySelector('#track-sticky-slot') as HTMLSelectElement
+        ).value
+        const stickyPosition = slotRaw ? Number(slotRaw) : null
+        const durationRaw = (
+          this.overlay!.querySelector(
+            '#track-sticky-duration',
+          ) as HTMLInputElement
+        ).value.trim()
+        const stickyDurationMinutes =
+          durationRaw === '' ? null : Math.max(0, Number(durationRaw) || 0)
+
         const config: TrackConfig = {
           subreddit,
           titleTemplate: titleInput.value.trim() || DEFAULT_TEMPLATE,
@@ -329,6 +363,8 @@ export class TrackConfigDialog {
             this.overlay!.querySelector('#track-spoiler') as HTMLInputElement
           ).checked,
           titleSeason,
+          stickyPosition,
+          stickyDurationMinutes,
           scheduleOverride,
         }
         console.log(
@@ -344,24 +380,8 @@ export class TrackConfigDialog {
     if (e.key === 'Escape') this.cancel()
   }
 
-  private formatDate(isoDate: string): string {
-    try {
-      return new Date(isoDate).toLocaleDateString('en-US', {
-        weekday: 'short',
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric',
-      })
-    } catch {
-      return isoDate
-    }
-  }
-
   /** Format a UTC ISO timestamp in a given timezone with short label. */
-  private formatTimeInTz(
-    utcIso: string,
-    tz: string,
-  ): string {
+  private formatTimeInTz(utcIso: string, tz: string): string {
     try {
       const d = new Date(utcIso)
       const time = d.toLocaleTimeString('en-US', {
@@ -434,17 +454,14 @@ export class TrackConfigDialog {
       // Air time in the show's broadcast timezone (when different from user)
       if (showTz && showTz !== userTz) {
         const showTime = this.formatTimeInTz(ep.airDateTimeUtc, showTz)
-        airTimeLines +=
-          `<span class="track-dialog-episode-date" style="display:block;">Air time: ${showTime}</span>`
+        airTimeLines += `<span class="track-dialog-episode-date" style="display:block;">Air time: ${showTime}</span>`
       }
       // Air time in the user's local timezone
       const localTime = this.formatTimeInTz(ep.airDateTimeUtc, userTz)
-      airTimeLines +=
-        `<span class="track-dialog-episode-date" style="display:block;">Your time: ${localTime}</span>`
+      airTimeLines += `<span class="track-dialog-episode-date" style="display:block;">Your time: ${localTime}</span>`
     } else if (ep.airTime) {
       // Fallback: raw airTime from provider (no timezone conversion possible)
-      airTimeLines =
-        `<span class="track-dialog-episode-date" style="display:block;">Air time: ${ep.airTime} (provider's local time)</span>`
+      airTimeLines = `<span class="track-dialog-episode-date" style="display:block;">Air time: ${ep.airTime} (provider's local time)</span>`
     }
 
     // Determine the air time source label.
@@ -453,13 +470,11 @@ export class TrackConfigDialog {
     const sourceLabel = ep.airTimeSource ?? this.show.source ?? 'provider'
 
     // Format the air date nicely (handle full ISO strings from SIMKL)
-    const displayDate = ep.airDate.length > 10
-      ? ep.airDate.slice(0, 10)
-      : ep.airDate
+    const displayDate =
+      ep.airDate.length > 10 ? ep.airDate.slice(0, 10) : ep.airDate
 
     // Post go-live preview
-    const postTimeHtml =
-      `<div id="track-post-time-preview" style="margin-top:8px;padding:8px 10px;background:var(--bg-elevated, rgba(255,255,255,0.05));border:1px solid var(--border, #333);border-radius:4px;font-size:12px;"></div>`
+    const postTimeHtml = `<div id="track-post-time-preview" style="margin-top:8px;padding:8px 10px;background:var(--bg-elevated, rgba(255,255,255,0.05));border:1px solid var(--border, #333);border-radius:4px;font-size:12px;"></div>`
 
     return `
       <div class="track-dialog-section">
@@ -525,7 +540,9 @@ export class TrackConfigDialog {
     const m = absLead % 60
     const leadStr = h > 0 ? (m > 0 ? `${h}h ${m}m` : `${h}h`) : `${m}m`
     const when =
-      leadMinutes > 0 ? `${leadStr} before air time` : `${leadStr} after air time`
+      leadMinutes > 0
+        ? `${leadStr} before air time`
+        : `${leadStr} after air time`
     previewEl.style.display = ''
     previewEl.textContent = `Post goes live at ${time} ${label} (UTC${offset}) — ${when}`
   }
@@ -618,6 +635,28 @@ export class TrackConfigDialog {
               <span class="track-dialog-hint">
                 Applied to every episode thread and the Discussion Hub. The Hub
                 is always auto-locked (no comments) — episode threads are never locked.
+              </span>
+            </div>
+            <div class="form-group">
+              <label for="track-sticky-slot" class="track-dialog-label">Community Highlight slot</label>
+              <select id="track-sticky-slot" class="form-input">
+                <option value="">Default (slot 1)</option>
+                <option value="1">1 — top spot</option>
+                <option value="2">2</option>
+                <option value="3">3</option>
+                <option value="4">4</option>
+              </select>
+              <span class="track-dialog-hint">
+                Where live/upcoming episode threads are pinned. The Discussion
+                Hub yields the top spot while an episode is live.
+              </span>
+            </div>
+            <div class="form-group">
+              <label for="track-sticky-duration" class="track-dialog-label">Pin duration (minutes after air time)</label>
+              <input type="number" id="track-sticky-duration" class="form-input" min="0" step="15" placeholder="Default — episode runtime + 15 min" />
+              <span class="track-dialog-hint">
+                How long the thread stays pinned. Leave blank for the default,
+                or set <code>0</code> to never pin this show.
               </span>
             </div>
           </div>

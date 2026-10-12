@@ -3,25 +3,21 @@
  * GET /api/v1/stats/episode-stats?trackedId=...&season=...
  */
 import type {IncomingMessage, ServerResponse} from 'node:http'
-import type {
-  EpisodeStats,
-  EpisodeStatsRsp,
-  SeasonStats,
-} from '../../../shared/api.ts'
-import {readJson, writeJson} from '../../utils/httpUtils.ts'
-import {PostRepository, indexLatestPosts} from '../../repositories/PostRepository.ts'
+import type {EpisodeStats, SeasonStats} from '../../../shared/api.ts'
+import {
+  indexLatestPosts,
+  PostRepository,
+} from '../../repositories/PostRepository.ts'
 import {RedditPostService} from '../../services/reddit/RedditPostService.ts'
 import {StorageService} from '../../services/storage/StorageService.ts'
+import {writeJson} from '../../utils/httpUtils.ts'
 
 const storage = new StorageService()
 
 /** In-memory cache: trackedShowId → {seasonNumber → {fetchedAt, stats}}.
  *  Stats are cached for 5 minutes to avoid hammering the Reddit API on
  *  repeated page loads. */
-const statsCache = new Map<
-  string,
-  {fetchedAt: number; data: SeasonStats}
->()
+const statsCache = new Map<string, {fetchedAt: number; data: SeasonStats}>()
 
 const CACHE_TTL_MS = 5 * 60 * 1000 // 5 minutes
 
@@ -122,21 +118,27 @@ export async function handleGetEpisodeStats(
     // Aggregate stats
     const totalScore = stats.reduce((sum, s) => sum + s.score, 0)
     const totalComments = stats.reduce((sum, s) => sum + s.numberOfComments, 0)
-    const averageScore = stats.length > 0 ? Math.round(totalScore / stats.length) : 0
-    const averageComments = stats.length > 0 ? Math.round(totalComments / stats.length) : 0
+    const averageScore =
+      stats.length > 0 ? Math.round(totalScore / stats.length) : 0
+    const averageComments =
+      stats.length > 0 ? Math.round(totalComments / stats.length) : 0
 
     let mostEngagingEpisode: SeasonStats['mostEngagingEpisode']
     let mostDiscussedEpisode: SeasonStats['mostDiscussedEpisode']
 
     if (stats.length > 0) {
-      const topByScore = stats.reduce((best, s) => s.score > best.score ? s : best)
+      const topByScore = stats.reduce((best, s) =>
+        s.score > best.score ? s : best,
+      )
       mostEngagingEpisode = {
         episodeNumber: topByScore.episodeNumber,
         title: topByScore.title,
         score: topByScore.score,
       }
 
-      const topByComments = stats.reduce((best, s) => s.numberOfComments > best.numberOfComments ? s : best)
+      const topByComments = stats.reduce((best, s) =>
+        s.numberOfComments > best.numberOfComments ? s : best,
+      )
       mostDiscussedEpisode = {
         episodeNumber: topByComments.episodeNumber,
         title: topByComments.title,
@@ -145,7 +147,8 @@ export async function handleGetEpisodeStats(
     }
 
     // Determine the season number from the results
-    const resultSeason = season ?? (stats.length > 0 ? stats[0]!.seasonNumber : 0)
+    const resultSeason =
+      season ?? (stats.length > 0 ? stats[0]!.seasonNumber : 0)
 
     // Count total episodes in this season (posted + scheduled + pending)
     const totalInSeason = allPosts.filter(p => {

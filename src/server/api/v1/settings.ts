@@ -7,15 +7,14 @@
  */
 import type {IncomingMessage, ServerResponse} from 'node:http'
 import {reddit} from '@devvit/web/server'
-import type {PartialJsonValue} from '@devvit/web/shared'
 import type {
   AppSettingsPayload,
   GetSettingsRsp,
   UpdateSettingsRsp,
 } from '../../../shared/api.ts'
-import {readJson, writeJson} from '../../utils/httpUtils.ts'
 import {SettingsService} from '../../services/SettingsService.ts'
 import {StorageService} from '../../services/storage/StorageService.ts'
+import {writeJson} from '../../utils/httpUtils.ts'
 
 const storage = new StorageService()
 const settingsService = new SettingsService(storage)
@@ -62,10 +61,11 @@ export async function handleGetSettings(
       defaultTitleTemplate: settings.defaultTitleTemplate,
       defaultBodyTemplate: settings.defaultBodyTemplate ?? '',
       stickyCommentEnabled: settings.stickyCommentEnabled,
+      autoStickyPosts: settings.autoStickyPosts !== false,
+      autoStickyHub: settings.autoStickyHub !== false,
       postFlairText: settings.postFlairText,
       postFlairTemplateId: settings.postFlairTemplateId,
-      megathreadFlairTemplateId: settings.megathreadFlairTemplateId,
-      eventFlairTemplateId: settings.eventFlairTemplateId,
+      markPostsAsSpoiler: settings.markPostsAsSpoiler === true,
     }
 
     const rsp: GetSettingsRsp = {success: true, data}
@@ -107,10 +107,11 @@ export async function handleUpdateSettings(
       defaultTitleTemplate: updated.defaultTitleTemplate,
       defaultBodyTemplate: updated.defaultBodyTemplate ?? '',
       stickyCommentEnabled: updated.stickyCommentEnabled,
+      autoStickyPosts: updated.autoStickyPosts !== false,
+      autoStickyHub: updated.autoStickyHub !== false,
       postFlairText: updated.postFlairText,
       postFlairTemplateId: updated.postFlairTemplateId,
-      megathreadFlairTemplateId: updated.megathreadFlairTemplateId,
-      eventFlairTemplateId: updated.eventFlairTemplateId,
+      markPostsAsSpoiler: updated.markPostsAsSpoiler === true,
     }
 
     const rsp: UpdateSettingsRsp = {success: true, data}
@@ -122,5 +123,3 @@ export async function handleUpdateSettings(
     writeJson(500, rsp, rspMsg)
   }
 }
-
-

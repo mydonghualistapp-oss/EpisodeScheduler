@@ -32,7 +32,9 @@ export function trackSimklRequest(): boolean {
   }
   dailyRequestCount++
   if (dailyRequestCount > DAILY_REQUEST_LIMIT) {
-    console.warn(`[SIMKL] Daily request limit reached (${dailyRequestCount}/${DAILY_REQUEST_LIMIT}) — skipping`) 
+    console.warn(
+      `[SIMKL] Daily request limit reached (${dailyRequestCount}/${DAILY_REQUEST_LIMIT}) — skipping`,
+    )
     return false
   }
   return true
@@ -219,7 +221,9 @@ export class SIMKLProvider implements IEpisodeProvider {
       signal: AbortSignal.timeout(10_000),
     })
     if (r.status === 429) {
-      console.warn('[SIMKL] Rate limited on getShow (429) — daily counter set to limit')
+      console.warn(
+        '[SIMKL] Rate limited on getShow (429) — daily counter set to limit',
+      )
       dailyRequestCount = DAILY_REQUEST_LIMIT + 1
       return null
     }
@@ -250,7 +254,9 @@ export class SIMKLProvider implements IEpisodeProvider {
       signal: AbortSignal.timeout(15_000),
     })
     if (r.status === 429) {
-      console.warn(`[SIMKL] Rate limited on getEpisodes (429) for ${showExternalId} — daily counter set to limit`)
+      console.warn(
+        `[SIMKL] Rate limited on getEpisodes (429) for ${showExternalId} — daily counter set to limit`,
+      )
       dailyRequestCount = DAILY_REQUEST_LIMIT + 1
       return []
     }

@@ -32,6 +32,11 @@ The dashboard is your command center. It shows a summary bar with counts for:
 - **Failed** — posts that errored out (retry them from the show detail page)
 - **Shows** — total number of shows you're tracking
 
+The Dashboard header also shows the **app version installed in your community**.
+Reddit does not update installed apps automatically — if a newer release
+exists, a moderator applies it from the App Directory (your subreddit's Apps
+settings → Episode Scheduler → Update).
+
 Use the search bar to find shows, and click any tracked show to open its episode detail view.
 
 ![Dashboard](https://raw.githubusercontent.com/mydonghualistapp-oss/EpisodeScheduler/main/screenshots/EpisodeSchedulerDashboard.PNG)
@@ -58,6 +63,7 @@ When you find a show, click **+ Track**. The dialog lets you configure:
 - **Lead Time** — how early before airing the post goes live (default: at air time)
 - **Backfill already-aired episodes** — optionally create threads for episodes that already aired before tracking
 - **Post flair** — applied to every episode thread and the Discussion Hub
+- **Community Highlight slot & pin duration** — override where live episode threads are pinned (default slot 1) and how long they stay pinned (default: episode runtime + 15 min; `0` = never pin this show)
 - **Override schedule** — manually set the air date/time if the provider data is wrong
 
 > The subreddit is read-only in this dialog — discussion threads are always posted to the subreddit the app is installed in.
@@ -110,14 +116,21 @@ Every episode gets a formatted discussion thread containing:
 
 ### Sticky Post Lifecycle
 
-Discussion threads and hubs use Reddit's Community Highlights with an automatic sticky/flair lifecycle:
+Discussion threads and hubs use Reddit's Community Highlights with an automatic pin lifecycle:
 
-- **Discussion Hub** — always stickied with "Megathread" flair, serves as the season index
-- **Upcoming episodes** — stickied with "Event" flair while the episode airs
-- **After airing** — flair switches to the show's regular post flair and the post is unstickied so only currently-live episodes stay in highlights
-- **Backfill (past) episodes** — never sticky, use the regular flair from the start
+- **New episode threads** — pinned to the **first** highlight slot (slot 1) when they go live, so the newest episode takes the top spot and replaces the previous episode's pin.
+- **After airing** — once the episode's runtime (plus a 15-minute buffer) elapses, the thread is unpinned, so only currently-live episodes stay in highlights.
+- **Backfill (past) episodes** — never pinned, use the regular flair from the start
+- **Discussion Hub** — pinned (slot 2 while an episode is live, slot 1 otherwise) and locked as the season index
 
-The app auto-creates "Megathread" and "Event" flair templates on install. If they already exist, they're reused.
+Every post uses the flair **you** choose — the per-show flair, falling back to the subreddit default. The app never creates or applies dedicated "Megathread"/"Event" flairs.
+
+Both behaviors are controlled from **Settings → Community Highlights**:
+
+- **Pin new episode threads** (`autoStickyPosts`, default on)
+- **Pin the Discussion Hub** (`autoStickyHub`, default on) — turn this off to keep your own pinned posts; the app releases its hub pin
+
+The highlight slot and pin duration can also be overridden **per show** in the show's **Edit Settings** dialog.
 
 ### Duplicate Cleanup
 
@@ -171,8 +184,9 @@ The **Settings** page lets you configure global defaults:
 | **Default Time Zone** | Time zone for displaying air times in discussion posts |
 | **Default Post Lead Time** | How early to create posts before air time |
 | **Default Post Flair** | Flair template applied to all discussion posts |
-| **Megathread Flair** | Flair template for Discussion Hub posts (auto-created if missing) |
-| **Event Flair** | Flair template for currently-airing episode posts (auto-created if missing) |
+| **Mark Posts as Spoiler** | Label every app-created post (episode threads and Discussion Hubs) as a spoiler |
+| **Pin Episode Threads** | Automatically pin live/upcoming episode threads to the first Community Highlight slot |
+| **Pin Discussion Hub** | Keep each show's Discussion Hub pinned; disable to keep your own pinned posts |
 | **Notifications** | Modmail alerts for failed posts, schedule changes, and provider outages |
 
 Per-show settings (lead time, flair, season override) are configured when you track a show or via the show detail page.

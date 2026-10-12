@@ -56,7 +56,7 @@ export async function logAudit(
     // Use timestamp as the hash field — lexicographic order = chronological order.
     // Append milliseconds to avoid collisions when multiple actions happen in the
     // same second (e.g. track + sync in rapid succession).
-    const field = full.timestamp + '.' + String(Date.now() % 10000).padStart(4, '0')
+    const field = `${full.timestamp}.${String(Date.now() % 10000).padStart(4, '0')}`
     await redis.hSet(key, {[field]: JSON.stringify(full)})
 
     // Evict oldest entries if we exceed MAX_ENTRIES

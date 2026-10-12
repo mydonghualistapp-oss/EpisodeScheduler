@@ -30,7 +30,9 @@ export async function exportData(
 ): Promise<ExportData> {
   // Settings
   const settingsRaw = await storage.get(`settings:${subreddit}`)
-  const settings: AppSettings | null = settingsRaw ? JSON.parse(settingsRaw) : null
+  const settings: AppSettings | null = settingsRaw
+    ? JSON.parse(settingsRaw)
+    : null
 
   // Tracked shows
   const trackedIds = await storage.hkeys('tracked:all')
@@ -52,7 +54,16 @@ export async function exportData(
 
   // Scheduled posts for these tracked shows
   const trackedIdSet = new Set(trackedShows.map(t => t.id))
-  const allStatuses = ['pending', 'scheduled', 'posting', 'posted', 'retrying', 'failed', 'cancelled', 'archived'] as const
+  const allStatuses = [
+    'pending',
+    'scheduled',
+    'posting',
+    'posted',
+    'retrying',
+    'failed',
+    'cancelled',
+    'archived',
+  ] as const
   const scheduledPosts: ScheduledPost[] = []
   for (const status of allStatuses) {
     const ids = await storage.hkeys(`scheduled:status:${status}`)
@@ -108,7 +119,11 @@ export async function importData(
   // Import episodes
   for (const [showId, eps] of Object.entries(data.episodes)) {
     for (const ep of eps) {
-      await storage.hset(`episodes:${showId}`, ep.externalId, JSON.stringify(ep))
+      await storage.hset(
+        `episodes:${showId}`,
+        ep.externalId,
+        JSON.stringify(ep),
+      )
       episodesImported++
     }
   }
@@ -120,5 +135,11 @@ export async function importData(
     postsImported++
   }
 
-  return {imported: {shows: showsImported, episodes: episodesImported, posts: postsImported}}
+  return {
+    imported: {
+      shows: showsImported,
+      episodes: episodesImported,
+      posts: postsImported,
+    },
+  }
 }

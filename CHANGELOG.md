@@ -6,6 +6,93 @@ episode discussion threads on Reddit) are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.0.71] - 2026-10-11
+
+This release fixes episode threads never being pinned to Community Highlights,
+makes hub pinning optional, and hands flair choices fully back to moderators.
+
+### Removed
+
+- **Dedicated "Megathread" and "Event" flairs** — the app no longer creates
+  these flair templates on install, no longer applies them to Discussion Hubs
+  and live episode threads, and their settings are gone from the Settings page.
+  Every post now uses the flair moderators choose (the per-show flair, falling
+  back to the subreddit default). Posts that already carry the old Event flair
+  still get it reverted to the regular flair when the episode window ends.
+
+### Fixed
+
+- **SIMKL "Data source" line removed** — episode threads and Discussion Hubs
+  no longer print the `*[Data source](https://simkl.com/tv/…)*` attribution
+  line. Hubs drop it on their next sync; already-posted episode threads keep
+  the old body until recreated.
+- **Hub intro no longer renders as oversized heading text** — the hub body
+  builder dropped its blank lines (`.filter(Boolean)`), so markdown read the
+  intro paragraph directly followed by `---` as a setext heading (rendered
+  large/bold by Reddit); the footer lines also merged into the last legend
+  bullet. Blank lines between blocks are preserved now, and the data-source
+  line gets its own paragraph.
+- **Episode threads are now pinned to the first highlight slot** — the sticky
+  lifecycle documented since v0.0.18 was never wired up: the scheduler only
+  ever pinned the Discussion Hub, so new episode threads (e.g. episode 6) never
+  reached Community Highlights. Live/upcoming threads are now pinned to slot 1
+  (the top spot), replacing the previous episode's pin.
+- **Unpinning was broken** — `unstickyPost` called `Post.sticky(false)`, which
+  sends `{state: true}` and re-pinned the post instead of removing it. It now
+  calls `Post.unsticky()`. `setStickyPost` passes a real highlight slot (1-4)
+  instead of a boolean.
+- **Episode artwork** — discussion threads now embed the episode still (or the
+  show poster as a fallback): the artwork is uploaded to Reddit's CDN and passed
+  to the RichText builder. The create call previously omitted the artwork
+  argument entirely, so posts rendered without an image.
+
+### Added
+
+- **Spoiler option** — new *Mark posts as spoiler* toggle in Settings: every
+  app-created post (episode threads and Discussion Hubs) is submitted as a
+  spoiler. Off by default.
+- **Installed-version badge** — the sidebar footer shows the app version
+  running in the community (e.g. "v0.0.71 · r/kdramas"), read from the Devvit
+  request context, so moderators can tell whether their community is behind the
+  latest release. Hidden when the platform reports no version (local dev).
+- **Post-airing unpin lifecycle** — once an episode's runtime (plus a 15-minute
+  buffer) elapses, its thread is unpinned, so only currently-live episodes stay
+  pinned. Backfill (already-aired) episodes are never pinned.
+- **Community Highlights settings** — two new toggles on the General Settings
+  page: *Pin new episode threads* (`autoStickyPosts`, default on) and *Pin the
+  Discussion Hub* (`autoStickyHub`, default on). Turning hub pinning off
+  releases an existing hub pin, so moderators can keep their own pinned posts.
+- **Per-show sticky overrides** — each show's *Edit Settings* dialog now lets
+  moderators choose the Community Highlight slot (1-4) live episode threads are
+  pinned to and the pin duration in minutes after air time (blank = runtime +
+  15 min; `0` = never pin that show).
+- **Installed-version report** — `npm run check:installs` lists every
+  community's installed app version after a publish and flags outdated ones,
+  since Reddit does not update installed communities automatically. Communities
+  where another mod installed the app live in
+  `scripts/installed-communities.json`; installs made from this account are
+  discovered automatically.
+
+### Changed
+
+- **Discussion Hub links the episode title** — in the hub table the episode
+  title itself is now the link to its thread (`[Episode Title](url)`), and the
+  Discussion column shows just a ✅. The previous format hid the link behind a
+  small "Thread" label in the far-right column, which mobile readers kept
+  missing. Rows without a live thread keep their plain title and status
+  (🕐 Scheduled/Pending, ⚠️ Delayed, ⏳ Not covered).
+- **Community Highlights now use Reddit's native highlight API** — pinning is
+  done with `post.highlight()` and `subreddit.reorderHighlightedPosts()` (new
+  in devvit 0.14.7) instead of the legacy `post.sticky(slot)` call, so a newly
+  pinned episode thread reliably lands in the requested slot — slot 1 by
+  default — instead of just being appended to the highlights. Episode pins also
+  carry an expiry Reddit enforces itself; the scheduler's lifecycle pass
+  remains the authoritative cleanup.
+- **Devvit SDK 0.14.7** — `devvit` and all `@devvit/*` packages updated from
+  0.14.1; no breaking changes in that range. Notable additions: a Community
+  Highlights API in 0.14.7 (`post.highlight()` / `post.unhighlight()`) and
+  app-created cron jobs surviving deployments in 0.14.6.
+
 ## [0.0.70] - 2026-08-31
 
 This release adds episode override support from AnimeSchedule, fixes the
