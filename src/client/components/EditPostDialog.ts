@@ -19,6 +19,7 @@
  * so the episode view can refresh.
  */
 import type {ApiClient} from '../services/apiClient.ts'
+import {fileToDataUrl} from '../utils/imageUpload.ts'
 import {showAppToast} from './ConfirmDialog.ts'
 
 export interface EditPostDialogOptions {
@@ -31,7 +32,11 @@ export interface EditPostDialogOptions {
    *  not a ScheduledPost and is loaded by trackedId instead). */
   loadContent?: () => Promise<{title: string; body: string} | null>
   /** Overrides the default content saver (e.g. the Discussion Hub flow). */
-  saveContent?: (body: string) => Promise<{success: boolean; error?: string}>
+  saveContent?: (
+    body: string,
+    imageUrl?: string,
+    imageData?: string,
+  ) => Promise<{success: boolean; error?: string}>
   /** Dialog title / aria-label. Defaults to "Edit Discussion Post". */
   dialogTitle?: string
   /** Called after a successful save so the caller can refresh its view. */
@@ -49,6 +54,8 @@ export class EditPostDialog {
   private loadContent: () => Promise<{title: string; body: string} | null>
   private saveContent: (
     body: string,
+    imageUrl?: string,
+    imageData?: string,
   ) => Promise<{success: boolean; error?: string}>
   private onSaved: () => void
   private dialogTitle: string
@@ -62,7 +69,8 @@ export class EditPostDialog {
       (() => this.apiClient.getPostContent(this.postId ?? ''))
     this.saveContent =
       options.saveContent ??
-      ((body: string) => this.apiClient.editPost(this.postId ?? '', body))
+      ((body: string, imageUrl?: string, imageData?: string) =>
+        this.apiClient.editPost(this.postId ?? '', body, imageUrl, imageData))
     this.onSaved = options.onSaved
     this.dialogTitle = options.dialogTitle ?? 'Edit Discussion Post'
   }
@@ -143,6 +151,20 @@ export class EditPostDialog {
         <textarea id="edit-post-body" class="form-input edit-post-body-input" rows="12" spellcheck="false">${this.escapeHtml(body)}</textarea>
         <span class="track-dialog-hint">Reddit Markdown is preserved exactly — line breaks, links and formatting are submitted as-is.</span>
       </div>
+      ${
+        this.postId
+          ? `<div class="form-group">
+        <label for="edit-post-image-file" class="track-dialog-label">Add a picture (optional)</label>
+        <input type="file" id="edit-post-image-file" accept="image/*" class="form-input edit-post-image-file" />
+        <div class="edit-post-image-picked" id="edit-post-image-picked" hidden>
+          <span id="edit-post-image-name"></span>
+          <button type="button" class="btn btn-sm" id="edit-post-image-remove">Remove</button>
+        </div>
+        <input type="url" id="edit-post-image" class="form-input" placeholder="…or paste an image URL" style="margin-top:6px;" />
+        <span class="track-dialog-hint">Upload an image from your device (JPEG, PNG, WEBP or GIF) or paste a URL — it is uploaded to Reddit and embedded below the episode artwork. Leave both empty to keep the post's images unchanged.</span>
+      </div>`
+          : ''
+      }
       <button class="btn" id="edit-post-preview-btn" type="button">Preview</button>
       <div class="edit-post-preview" id="edit-post-preview" hidden></div>
       <div class="edit-post-error" id="edit-post-error" hidden></div>
@@ -180,6 +202,23 @@ export class EditPostDialog {
     const cancelBtn = this.overlay.querySelector(
       '#edit-post-cancel',
     ) as HTMLButtonElement | null
+    const imageInput = this.overlay.querySelector(
+      '#edit-post-image',
+    ) as HTMLInputElement | null
+    const imageFileInput = this.overlay.querySelector(
+      '#edit-post-image-file',
+    ) as HTMLInputElement | null
+    const imagePickedEl = this.overlay.querySelector(
+      '#edit-post-image-picked',
+    ) as HTMLElement | null
+    const imageNameEl = this.overlay.querySelector(
+      '#edit-post-image-name',
+    ) as HTMLElement | null
+    const imageRemoveBtn = this.overlay.querySelector(
+      '#edit-post-image-remove',
+    ) as HTMLButtonElement | null
+    /** Base64 data URL of a file the moderator picked this session. */
+    let pendingImageData: string | undefined
 
     const showError = (message: string): void => {
       if (!errorEl) return
@@ -189,6 +228,38 @@ export class EditPostDialog {
     const hideError = (): void => {
       if (errorEl) errorEl.hidden = true
     }
+
+    const clearPickedFile = (): void => {
+      pendingImageData = undefined
+      if (imageFileInput) imageFileInput.value = ''
+      if (imagePickedEl) imagePickedEl.hidden = true
+    }
+
+    imageFileInput?.addEventListener('change', async () => {
+      const file = imageFileInput.files?.[0]
+      if (!file) return
+      try {
+        pendingImageData = await fileToDataUrl(file)
+        if (imageNameEl) {
+          const kb = Math.max(1, Math.round(file.size / 1024))
+          imageNameEl.textContent = `Selected: ${file.name} (${kb} KB)`
+        }
+        if (imagePickedEl) imagePickedEl.hidden = false
+        // A chosen file wins over a typed URL on save.
+        if (imageInput) imageInput.value = ''
+        hideError()
+      } catch (err) {
+        clearPickedFile()
+        showError(err instanceof Error ? err.message : String(err))
+      }
+    })
+
+    imageRemoveBtn?.addEventListener('click', () => clearPickedFile())
+
+    imageInput?.addEventListener('input', () => {
+      // Typing a URL replaces a picked file (they are mutually exclusive).
+      if (imageInput.value.trim() && pendingImageData) clearPickedFile()
+    })
 
     // Preview toggle — renders a lightweight, dependency-free Markdown preview.
     previewBtn?.addEventListener('click', () => {
@@ -219,7 +290,11 @@ export class EditPostDialog {
       saveBtn.disabled = true
       saveBtn.textContent = 'Saving...'
 
-      const result = await this.saveContent(newBody)
+      const result = await this.saveContent(
+        newBody,
+        imageInput?.value.trim() || undefined,
+        pendingImageData,
+      )
       if (result.success) {
         showAppToast('Post updated.')
         this.close()

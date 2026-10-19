@@ -6,6 +6,42 @@ episode discussion threads on Reddit) are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.0.73] - 2026-10-19
+
+This release makes episode-thread images survive the edit flow: edited posts
+keep their artwork and moderator-added pictures, and the black "image was
+probably deleted" placeholder can no longer appear below them.
+
+### Added
+
+- **Edit Discussion Post dialog** — moderators can edit a thread's body from
+  the episode grid (⋮ → Edit). Reddit markdown round-trips exactly as typed,
+  and an optional picture (file picker or image URL) is uploaded to Reddit's
+  CDN and embedded below the episode artwork. Published post titles are
+  read-only — Reddit does not allow renaming an already-published post, so a
+  requested title change is rejected up front instead of half-applying.
+
+### Fixed
+
+- **Post images no longer break or duplicate on edit** — the edit flow now
+  recovers every image the live post carries from Reddit's serializations
+  (captioned CDN-URL lines, bare `preview.redd.it` lines, and Devvit's
+  `![img](<mediaId> "caption")` form) and re-registers each one with a byte
+  round-trip: the image is downloaded (`i.redd.it/<mediaId>.<ext>`) and
+  re-uploaded as fresh media. Reddit never re-registers a URL its own
+  serialization produced — such attempts created `*Processing img …*` entries
+  that rendered as the black "image was probably deleted" box below the two
+  real pictures (the "black image below the pictures" reports).
+- **No duplicate "Episode Artwork" on save** — a media-id artwork line counts
+  as the artwork during recovery, so the missing-artwork fallback no longer
+  embeds a second copy of it above/below the real one.
+- **Dead media is dropped instead of embedded** — an image whose bytes cannot
+  be fetched (a media entry that never finished processing) is removed from
+  the submitted document, so a broken edit heals the post rather than adding
+  another placeholder.
+- **Fresh uploads embed as-is** — a picture uploaded in the same request is
+  marked fresh and embedded directly, without a redundant re-upload.
+
 ## [0.0.71] - 2026-10-11
 
 This release fixes episode threads never being pinned to Community Highlights,

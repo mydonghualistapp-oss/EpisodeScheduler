@@ -57,6 +57,10 @@ export interface CalendarEntry {
   /** Image URL, if available. */
   imageUrl?: string
 
+  /** Full-resolution image URL (e.g. TVMaze `original`), used for post
+   *  artwork. Without this, posts fall back to the medium thumbnail. */
+  originalImageUrl?: string
+
   // ── Source tracking (for debugging) ─────────────────────
 
   /** Which provider provided the calendar DATE. */

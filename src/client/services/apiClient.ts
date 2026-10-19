@@ -93,6 +93,8 @@ export class ApiClient {
       flairText: string
       backfillAiredEpisodes: boolean
       spoilerSynopsis: boolean
+      extraImageUrl: string
+      extraImageData: string
       titleSeason: number | null
       stickyPosition: number | null
       stickyDurationMinutes: number | null
@@ -410,13 +412,20 @@ export class ApiClient {
   async editPost(
     postId: string,
     newBody: string,
+    imageUrl?: string,
+    imageData?: string,
   ): Promise<{success: boolean; error?: string}> {
     try {
       const rsp = await this.request<{success: boolean}>(
         'api/v1/schedule/edit',
         {
           method: 'POST',
-          body: JSON.stringify({postId, newBody}),
+          body: JSON.stringify({
+            postId,
+            newBody,
+            imageUrl: imageUrl || undefined,
+            imageData: imageData || undefined,
+          }),
         },
       )
       return {success: rsp.success}
@@ -560,6 +569,7 @@ export class ApiClient {
     flairText: string | null
     backfillAiredEpisodes: boolean
     spoilerSynopsis: boolean
+    extraImageUrl: string | null
     stickyPosition: number | null
     stickyDurationMinutes: number | null
     isComplete: boolean
@@ -589,12 +599,14 @@ export class ApiClient {
       flairText: string | null
       backfillAiredEpisodes: boolean
       spoilerSynopsis: boolean
+      extraImageUrl?: string | null
+      extraImageData?: string | null
       stickyPosition?: number | null
       stickyDurationMinutes?: number | null
       isComplete?: boolean
       titleSeason?: number | null
     },
-  ): Promise<boolean> {
+  ): Promise<{success: boolean; error?: string}> {
     try {
       const rsp = await this.request<{success: boolean}>(
         'api/v1/shows/settings',
@@ -603,9 +615,21 @@ export class ApiClient {
           body: JSON.stringify({trackedId, ...config}),
         },
       )
-      return rsp.success
-    } catch {
-      return false
+      return {success: rsp.success}
+    } catch (err) {
+      // Surface the server's reason (e.g. an image upload that failed).
+      const raw = err instanceof Error ? err.message : String(err)
+      const match = raw.match(/\{.*\}$/)
+      let detail = raw
+      if (match) {
+        try {
+          const parsed = JSON.parse(match[0]) as {error?: string}
+          if (parsed.error) detail = parsed.error
+        } catch {
+          // keep the raw message
+        }
+      }
+      return {success: false, error: detail}
     }
   }
 

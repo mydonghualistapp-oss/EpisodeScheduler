@@ -417,6 +417,8 @@ export class ScheduleService {
           // RichText — new Reddit ignores markdown images in self-posts, so
           // the image must be uploaded to Reddit's CDN first.
           const artworkUrl = await this.resolveArtworkUrl(episode, show)
+          // Per-show "Extra picture in every thread" (optional, best-effort).
+          const extraImageUrls = await this.resolveExtraImageUrls(trackedShow)
           const redditPostId =
             await this.redditPostService.createDiscussionPost(
               post.subreddit,
@@ -424,11 +426,13 @@ export class ScheduleService {
               body,
               artworkUrl,
               settings?.markPostsAsSpoiler === true,
+              extraImageUrls,
             )
           console.log(
             `[ScheduleService] POSTED SUCCESS: id="${post.id}" ` +
               `redditPostId="${redditPostId}" ` +
-              `artwork=${artworkUrl ? 'yes' : 'none'} ${instance}`,
+              `artwork=${artworkUrl ? 'yes' : 'none'} ` +
+              `extraImages=${extraImageUrls.length} ${instance}`,
           )
 
           post.redditPostId = redditPostId
@@ -1262,7 +1266,20 @@ export class ScheduleService {
           const latest = await this.postRepo.getById(post.id)
           if (latest?.bodyHash === rebuiltHash) continue
 
-          await this.redditPostService.editPost(post.redditPostId, rebuilt)
+          // Re-embed the episode artwork so the repair stays a rich-text edit:
+          // a plain markdown edit would strip the embedded figure and render
+          // the artwork as a bare link (and break `**Label:**>!spoiler!<`
+          // bolding in the markdown round-trip).
+          const artworkUrl = await this.resolveArtworkUrl(episode, fresh.show)
+          const images = artworkUrl
+            ? [{url: artworkUrl, caption: 'Episode Artwork'}]
+            : undefined
+          await this.redditPostService.editPost(
+            post.redditPostId,
+            rebuilt,
+            undefined,
+            images,
+          )
           const record = await this.postRepo.getById(post.id)
           if (record) {
             record.bodyHash = rebuiltHash
@@ -1654,6 +1671,30 @@ export class ScheduleService {
   }
 
   /**
+   * Re-resolve the artwork image for a post a moderator is editing.
+   *
+   * An edit that drops the embedded `Episode Artwork` figure orphans its
+   * media — Reddit then deletes the upload and the post renders a "probably
+   * deleted" placeholder ("Episode Artwork says it was deleted" report).
+   * When the live body no longer carries the artwork markdown, this resolves
+   * a fresh Reddit-hosted URL from the episode (falling back to the show
+   * poster) so `handleEditPost` re-embeds it. Never throws.
+   */
+  async resolveArtworkForPost(post: {
+    episodeId: string
+    trackedShowId: string
+  }): Promise<string | undefined> {
+    try {
+      const episode = await this.episodeRepo.getById(post.episodeId)
+      if (!episode) return undefined
+      const tracked = await this.loadTrackedShow(post.trackedShowId)
+      return await this.resolveArtworkUrl(episode, tracked?.show ?? null)
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
    * Pick the best available artwork for an episode and upload it to Reddit's
    * CDN so the RichText builder can embed it (new Reddit ignores markdown
    * images in self-posts). Falls back from episode artwork to the show poster.
@@ -1696,6 +1737,44 @@ export class ScheduleService {
         err,
       )
       return undefined
+    }
+  }
+
+  /**
+   * Upload the show's configured extra picture (per-show "Extra picture in
+   * every thread" setting) to Reddit's CDN for RichText embedding.
+   * Returns [] when unset or when the upload fails — an extra picture is
+   * always optional and must never block a thread from posting.
+   */
+  private async resolveExtraImageUrls(
+    trackedShow: TrackedShow | null,
+  ): Promise<string[]> {
+    const candidate = trackedShow?.extraImageUrl?.trim()
+    if (!trackedShow || !candidate) return []
+    try {
+      const uploaded = await new ImageUploadService(
+        this.storage,
+      ).uploadIfExternal(candidate)
+      if (
+        !uploaded ||
+        (!uploaded.includes('redd.it') &&
+          !uploaded.includes('redditmedia.com') &&
+          !uploaded.startsWith('data:') &&
+          !uploaded.startsWith('/'))
+      ) {
+        console.warn(
+          `[Schedule] Extra image for tracked show ${trackedShow.id} is not ` +
+            `Reddit-hosted after upload — omitting it`,
+        )
+        return []
+      }
+      return [uploaded]
+    } catch (err) {
+      console.error(
+        `[Schedule] Extra image upload failed for tracked show ${trackedShow.id}:`,
+        err,
+      )
+      return []
     }
   }
 

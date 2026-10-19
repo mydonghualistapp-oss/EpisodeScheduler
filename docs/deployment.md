@@ -39,7 +39,32 @@ This deploys the app to Reddit's Devvit sandbox for testing in a live subreddit.
 npm run publish
 ```
 
-This runs clean + build + `devvit publish`.
+This runs clean + build + `devvit publish` (publishes the version as
+**unlisted** — installable only by communities you add).
+
+## Publishing Publicly
+
+```sh
+npm run publish:public
+# or, directly:
+npx devvit publish --public
+```
+
+This runs clean + build + `devvit publish --public`, which **submits the app
+for public review** (it does not list instantly). Before submitting, the CLI
+validates `devvit.json` (schema, referenced files, icon) — `marketingAssets.icon`
+must be a 1024×1024 PNG — and Reddit's reviewers require a descriptive root
+`README.md` written for non-developers that documents the app's purpose and its
+HTTP fetch domains (see "Network Access" in the README). Version bump defaults
+to `patch`; use `--version <x.y.z>` for an explicit (non-prerelease) version.
+
+Review typically takes 1–2 business days for updates (up to about a week for
+new apps); Reddit emails on approval, and the app then appears in the
+[App Directory](https://developers.reddit.com/apps). While a request is
+pending, `npx devvit publish --withdraw` cancels it.
+
+After publishing (public or unlisted), list communities running an outdated
+version:
 
 ## Checking Installed Versions
 

@@ -114,6 +114,12 @@ Every episode gets a formatted discussion thread containing:
 - **Synopsis** — the episode summary, or the show's description as a fallback
 - **Episode Discussion Hub** and **Previous Episode** links
 
+Every thread can be edited after it goes live (⋮ → **Edit** in the show's
+episode grid): the body round-trips exactly as typed, and moderators can
+attach an extra picture — uploaded to Reddit's CDN and embedded below the
+episode artwork. Post titles stay read-only (Reddit does not allow renaming
+an already-published post).
+
 ### Sticky Post Lifecycle
 
 Discussion threads and hubs use Reddit's Community Highlights with an automatic pin lifecycle:
@@ -217,6 +223,26 @@ The **Logs** page provides a persistent log viewer backed by Redis. Unlike conso
 | [SIMKL](https://simkl.com/) | Anime, donghua, synopses, studios, producers, full episode catalogs | — |
 | [AniList](https://anilist.co/) | Anime, donghua, external & streaming links | AniList IDs for link enrichment |
 
+### Network Access (HTTP Fetch Domains)
+
+For transparency (and Devvit review): every remote host the app is allowed to
+fetch from is declared in `devvit.json` under `permissions.http.domains`:
+
+| Domain | Used for |
+|--------|----------|
+| `api.tvmaze.com`, `static.tvmaze.com` | Episode metadata, show & episode artwork |
+| `api4.thetvdb.com`, `artworks.thetvdb.com` | TVDB fallback search and artwork |
+| `animeschedule.net`, `img.animeschedule.net` | Anime/donghua timetables, weekly air slots |
+| `api.simkl.com`, `simkl.in` | Anime/donghua episode catalogs and metadata |
+| `graphql.anilist.co` | Anime/donghua external & streaming links |
+| `api.themoviedb.org`, `api.trakt.tv`, `walter-r2.trakt.tv` | Show lookups and metadata enrichment |
+| `api.jikan.moe` | MyAnimeList metadata fallback |
+
+All images displayed in the app are either served from Reddit's own CDN or
+uploaded to it first — nothing is embedded from third-party hosts. Provider
+API tokens are optional (they raise rate limits) and are stored as app
+secrets, never in the repository.
+
 ### Cross-Provider Linking
 
 When tracking an anime/donghua show, the app automatically links across providers to get the best data:
@@ -234,6 +260,8 @@ AnimeSchedule reports when episodes aired on non-standard dates (e.g. a batch dr
 ## Support & Bug Reports
 
 Found a bug or something not working as expected? Message [u/MyDonghuaList](https://www.reddit.com/user/MyDonghuaList) on Reddit.
+
+What the app stores and how it is used: see [PRIVACY.md](PRIVACY.md).
 
 ## Changelog
 

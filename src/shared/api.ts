@@ -62,6 +62,10 @@ export type TrackShowReq = {
   backfillAiredEpisodes?: boolean
   /** Hide episode synopses behind `>!...!<` in posts and the hub. */
   spoilerSynopsis?: boolean
+  /** Extra picture URL embedded in every new discussion thread (empty = none). */
+  extraImageUrl?: string
+  /** File-picker upload (base64 data URL) — uploaded server-side, then stored as the URL. */
+  extraImageData?: string
   /** Community Highlight slot (1-4) live episode threads are pinned to. */
   stickyPosition?: number | null
   /** Minutes after air time before the thread is unpinned (0 = never pin). */

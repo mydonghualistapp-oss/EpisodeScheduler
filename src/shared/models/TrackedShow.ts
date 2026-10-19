@@ -71,6 +71,13 @@ export interface TrackedShow {
    */
   spoilerSynopsis?: boolean
 
+  /**
+   * Optional extra picture embedded in every new episode discussion thread
+   * (after the episode artwork). An external image URL — uploaded to
+   * Reddit's CDN on first use. Empty/undefined = no extra picture.
+   */
+  extraImageUrl?: string
+
   /** Reddit post ID (t3_...) of this show's Discussion Hub post, once created. */
   hubPostId?: string
 

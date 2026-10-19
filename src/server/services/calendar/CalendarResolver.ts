@@ -318,6 +318,7 @@ export class CalendarResolver {
       runtime: ep.runtime,
       summary: ep.summary,
       imageUrl: ep.imageUrl,
+      originalImageUrl: ep.originalImageUrl,
       dateSource: providerName,
       timeSource: 'none',
       resolutionConfidence: 'medium',
@@ -704,6 +705,7 @@ export function calendarToEpisode(
     runtime: entry.runtime,
     summary: entry.summary,
     imageUrl: entry.imageUrl,
+    originalImageUrl: entry.originalImageUrl,
     createdAt: new Date(),
     updatedAt: new Date(),
   }

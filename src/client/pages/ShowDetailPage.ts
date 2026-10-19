@@ -106,7 +106,7 @@ export class ShowDetailPage {
           settings.show as SearchShowsResult,
           settings.season,
           async (config: TrackConfig) => {
-            const ok = await this.apiClient.updateTrackedShow(
+            const result = await this.apiClient.updateTrackedShow(
               this.currentTrackedId!,
               {
                 titleTemplate: config.titleTemplate,
@@ -116,16 +116,23 @@ export class ShowDetailPage {
                 flairText: config.flairText ?? null,
                 backfillAiredEpisodes: config.backfillAiredEpisodes,
                 spoilerSynopsis: config.spoilerSynopsis,
+                extraImageUrl: config.extraImageUrl || null,
+                extraImageData: config.extraImageData ?? null,
                 titleSeason: config.titleSeason ?? null,
                 stickyPosition: config.stickyPosition ?? null,
                 stickyDurationMinutes: config.stickyDurationMinutes ?? null,
               },
             )
-            if (ok) {
+            if (result.success) {
               document.dispatchEvent(new CustomEvent('dashboard-refresh'))
               void this.loadShow(
                 this.currentTrackedId!,
                 this.titleEl?.textContent ?? '',
+              )
+            } else {
+              showAppToast(
+                result.error ??
+                  'Settings could not be saved. Please try again.',
               )
             }
           },
@@ -140,6 +147,7 @@ export class ShowDetailPage {
             flairText: settings.flairText ?? undefined,
             backfillAiredEpisodes: settings.backfillAiredEpisodes,
             spoilerSynopsis: settings.spoilerSynopsis,
+            extraImageUrl: settings.extraImageUrl ?? '',
             titleSeason: settings.titleSeason,
             stickyPosition: settings.stickyPosition ?? undefined,
             stickyDurationMinutes: settings.stickyDurationMinutes ?? undefined,

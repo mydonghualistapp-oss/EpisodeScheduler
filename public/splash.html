@@ -93,14 +93,14 @@
       color: var(--text);
       width: 100%;
       /* Reset the default 8px body margin — otherwise it adds ~16px around the
-                 content, keeps the inline document taller than the landing, and the
-                 host sizes the webview to that taller height (dead space below). */
+                         content, keeps the inline document taller than the landing, and the
+                         host sizes the webview to that taller height (dead space below). */
       margin: 0;
       /* Inline webviews (desktop posts) auto-size to content. Only the
-                 expanded (fullscreen) webview gets the full viewport height, applied
-                 by JS via the .webview-expanded class below. Defaulting to auto here
-                 guarantees no full-page stretch / dead space even if JS timing or the
-                 async mode report lags. */
+                         expanded (fullscreen) webview gets the full viewport height, applied
+                         by JS via the .webview-expanded class below. Defaulting to auto here
+                         guarantees no full-page stretch / dead space even if JS timing or the
+                         async mode report lags. */
       min-height: auto;
       overflow-x: hidden;
       -webkit-font-smoothing: antialiased;
@@ -108,16 +108,16 @@
 
     body.webview-expanded {
       /* 100vh first for older iOS that doesn't support dvh, then 100dvh for
-                 modern browsers (dynamic toolbar-safe). */
+                         modern browsers (dynamic toolbar-safe). */
       min-height: 100vh;
       /* biome-ignore lint/suspicious/noDuplicateProperties: vh fallback for older iOS */
       min-height: 100dvh;
     }
 
     /* iOS-specific hardening: prevent the webview from auto-zooming into
-               inputs/selects on focus (Apple ignores user-scalable=no on iOS 10+) and
-               normalize text-size adjustment. Applied only when splash.ts detects an
-               iOS device (html.ios). */
+                       inputs/selects on focus (Apple ignores user-scalable=no on iOS 10+) and
+                       normalize text-size adjustment. Applied only when splash.ts detects an
+                       iOS device (html.ios). */
     html.ios body {
       -webkit-text-size-adjust: 100%;
       text-size-adjust: 100%;
@@ -129,7 +129,7 @@
     }
 
     /* Landing copy (description + non-mod welcome) must center even in
-               webview builds that don't apply inherited text-align to <p>. */
+                       webview builds that don't apply inherited text-align to <p>. */
     #landing-mod-content > p,
     #landing-user-content > p {
       text-align: center !important;
@@ -1498,9 +1498,9 @@
       flex: 1;
       overflow-y: auto;
       /* Keep the show-details cards clear of the vertical scrollbar — on
-                 desktop the webview's classic scrollbar sits on the container's right
-                 edge, so the cards (and hub panel) end up touching it. Only applies to
-                 this scroll container (show details), never to other layouts. */
+                         desktop the webview's classic scrollbar sits on the container's right
+                         edge, so the cards (and hub panel) end up touching it. Only applies to
+                         this scroll container (show details), never to other layouts. */
       padding-right: 12px;
       -webkit-overflow-scrolling: touch;
     }
@@ -1707,7 +1707,7 @@
 
     /* ---------- Episode actions bottom sheet ---------- */
     /* Replaces the floating popover menu with a slide-up sheet — easier to tap
-                                                   on mobile, never overlaps neighboring rows or clips at screen edges. */
+                                                           on mobile, never overlaps neighboring rows or clips at screen edges. */
 
     .ep-actions-sheet-overlay {
       position: fixed;
@@ -2309,9 +2309,9 @@
         transform: translateY(0);
       }
       /* Landing card is the narrow 480px case — compact the digits so the info
-                     and digits stay side by side instead of wrapping to two rows (which
-                     made the users landing taller than the viewport → scrollbar). The
-                     Countdown page keeps the larger digits. */
+                                 and digits stay side by side instead of wrapping to two rows (which
+                                 made the users landing taller than the viewport → scrollbar). The
+                                 Countdown page keeps the larger digits. */
       #landing-user-countdown .countdown-block {
         gap: 12px;
       }

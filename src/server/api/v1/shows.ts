@@ -773,6 +773,27 @@ export async function handleTrackShow(
 
     const id = storage.generateId()
     const now = new Date()
+    // A moderator-supplied file upload arrives as a base64 data URL — upload
+    // it to Reddit's CDN now so the stored value stays a plain URL.
+    let extraImageUrl = body.extraImageUrl || undefined
+    if (body.extraImageData) {
+      const uploaded = await new ImageUploadService(storage).uploadFromDataUrl(
+        body.extraImageData,
+      )
+      if (!uploaded) {
+        writeJson(
+          422,
+          {
+            error:
+              'The extra picture could not be uploaded to Reddit. Please try a different file.',
+            status: 422,
+          },
+          rspMsg,
+        )
+        return
+      }
+      extraImageUrl = uploaded
+    }
     const trackedShow: TrackedShow = {
       id,
       show: {
@@ -807,6 +828,7 @@ export async function handleTrackShow(
       flairText: body.flairText,
       backfillAiredEpisodes: body.backfillAiredEpisodes ?? false,
       spoilerSynopsis: body.spoilerSynopsis ?? false,
+      extraImageUrl: extraImageUrl,
       stickyPosition:
         body.stickyPosition != null
           ? (Math.min(4, Math.max(1, Math.round(body.stickyPosition))) as
@@ -1167,6 +1189,7 @@ export async function handleGetShowSettings(
           flairText: t.flairText ?? null,
           backfillAiredEpisodes: t.backfillAiredEpisodes ?? false,
           spoilerSynopsis: t.spoilerSynopsis ?? false,
+          extraImageUrl: t.extraImageUrl ?? '',
           stickyPosition: t.stickyPosition ?? null,
           stickyDurationMinutes: t.stickyDurationMinutes ?? null,
           isComplete: t.isComplete ?? false,
@@ -1200,6 +1223,9 @@ export async function handleUpdateShowSettings(
       flairText?: string
       backfillAiredEpisodes?: boolean
       spoilerSynopsis?: boolean
+      extraImageUrl?: string
+      /** File-picker upload (base64 data URL) — uploaded, then stored as the URL. */
+      extraImageData?: string
       titleSeason?: number | null
       stickyPosition?: number | null
       stickyDurationMinutes?: number | null
@@ -1229,6 +1255,27 @@ export async function handleUpdateShowSettings(
       t.backfillAiredEpisodes = body.backfillAiredEpisodes
     if (body.spoilerSynopsis !== undefined)
       t.spoilerSynopsis = body.spoilerSynopsis
+    // Empty string clears the extra picture (revert to artwork-only posts).
+    // A fresh upload replaces it — the stored value is always a plain URL.
+    if (body.extraImageData) {
+      const uploaded = await new ImageUploadService(storage).uploadFromDataUrl(
+        body.extraImageData,
+      )
+      if (!uploaded) {
+        writeJson(
+          422,
+          {
+            error:
+              'The extra picture could not be uploaded to Reddit. Please try a different file.',
+            status: 422,
+          },
+          rspMsg,
+        )
+        return
+      }
+      t.extraImageUrl = uploaded
+    } else if (body.extraImageUrl !== undefined)
+      t.extraImageUrl = body.extraImageUrl.trim() || undefined
     // null clears the override (revert to the episode's real season).
     if (body.titleSeason !== undefined)
       t.titleSeason = body.titleSeason ?? undefined

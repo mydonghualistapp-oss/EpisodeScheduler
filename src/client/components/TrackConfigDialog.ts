@@ -14,6 +14,7 @@ import type {
   UpcomingEpisodePreview,
 } from '../../shared/api.ts'
 import {detectSeasonFromTitle} from '../../shared/utils/seasonDetection.ts'
+import {fileToDataUrl} from '../utils/imageUpload.ts'
 
 export interface TrackConfig {
   subreddit: string
@@ -28,6 +29,10 @@ export interface TrackConfig {
   backfillAiredEpisodes: boolean
   /** Hide episode synopses behind `>!...!<` in posts and the hub. */
   spoilerSynopsis: boolean
+  /** Extra picture URL embedded in every new thread (empty = none). */
+  extraImageUrl: string
+  /** File-picker upload (base64 data URL) — sent alongside; replaces the URL. */
+  extraImageData?: string
   /** Optional season number shown in post titles (franchise season override). */
   titleSeason?: number | null
   /** Community Highlight slot (1-4) live episode threads are pinned to.
@@ -120,6 +125,9 @@ export class TrackConfigDialog {
 
     document.documentElement.appendChild(this.overlay)
 
+    /** Base64 data URL of a file picked this session (wins over the URL field). */
+    let pendingExtraImageData: string | undefined
+
     // Pre-fill form values when editing an existing tracked show
     if (this.initial) {
       const titleInput = this.overlay.querySelector(
@@ -142,6 +150,11 @@ export class TrackConfigDialog {
       ) as HTMLInputElement | null
       if (spoilerCheck && this.initial.spoilerSynopsis !== undefined)
         spoilerCheck.checked = this.initial.spoilerSynopsis
+      const extraImageInput = this.overlay.querySelector(
+        '#track-extra-image',
+      ) as HTMLInputElement | null
+      if (extraImageInput && this.initial.extraImageUrl)
+        extraImageInput.value = this.initial.extraImageUrl
       const bodyTextarea = this.overlay.querySelector(
         '#track-body-template',
       ) as HTMLTextAreaElement | null
@@ -268,13 +281,67 @@ export class TrackConfigDialog {
       if (e.target === this.overlay) this.cancel()
     })
     document.addEventListener('keydown', this.onKeydown)
+
+    // ── Extra picture: file picker (upload from device) ──
+    const extraFileInput = this.overlay.querySelector(
+      '#track-extra-image-file',
+    ) as HTMLInputElement | null
+    const extraPickedEl = this.overlay.querySelector(
+      '#track-extra-image-picked',
+    ) as HTMLElement | null
+    const extraNameEl = this.overlay.querySelector(
+      '#track-extra-image-name',
+    ) as HTMLElement | null
+    const extraRemoveBtn = this.overlay.querySelector(
+      '#track-extra-image-remove',
+    ) as HTMLButtonElement | null
+    const extraUrlInput = this.overlay.querySelector(
+      '#track-extra-image',
+    ) as HTMLInputElement | null
+    const extraErrorEl = this.overlay.querySelector(
+      '#track-extra-image-error',
+    ) as HTMLElement | null
+    const showExtraError = (message: string): void => {
+      if (extraErrorEl) {
+        extraErrorEl.textContent = message
+        extraErrorEl.hidden = false
+      }
+    }
+    const clearExtraFile = (): void => {
+      pendingExtraImageData = undefined
+      if (extraFileInput) extraFileInput.value = ''
+      if (extraPickedEl) extraPickedEl.hidden = true
+    }
+    extraFileInput?.addEventListener('change', async () => {
+      const file = extraFileInput.files?.[0]
+      if (!file) return
+      try {
+        pendingExtraImageData = await fileToDataUrl(file)
+        if (extraNameEl) {
+          const kb = Math.max(1, Math.round(file.size / 1024))
+          extraNameEl.textContent = `Selected: ${file.name} (${kb} KB)`
+        }
+        if (extraPickedEl) extraPickedEl.hidden = false
+        // A chosen file wins over a typed URL.
+        if (extraUrlInput) extraUrlInput.value = ''
+        if (extraErrorEl) extraErrorEl.hidden = true
+      } catch (err) {
+        clearExtraFile()
+        showExtraError(err instanceof Error ? err.message : String(err))
+      }
+    })
+    extraRemoveBtn?.addEventListener('click', () => clearExtraFile())
+    extraUrlInput?.addEventListener('input', () => {
+      if (extraUrlInput.value.trim() && pendingExtraImageData) clearExtraFile()
+    })
+
     this.overlay
       .querySelector('#track-dialog-cancel')
       ?.addEventListener('click', () => this.cancel())
 
     this.overlay
       .querySelector('#track-dialog-save')
-      ?.addEventListener('click', () => {
+      ?.addEventListener('click', async () => {
         const subredditRaw = (
           this.overlay!.querySelector('#track-subreddit') as HTMLInputElement
         ).value.trim()
@@ -353,6 +420,12 @@ export class TrackConfigDialog {
           subreddit,
           titleTemplate: titleInput.value.trim() || DEFAULT_TEMPLATE,
           bodyTemplateOverride,
+          extraImageUrl: (
+            this.overlay!.querySelector(
+              '#track-extra-image',
+            ) as HTMLInputElement
+          ).value.trim(),
+          extraImageData: pendingExtraImageData,
           postLeadTimeMinutes,
           flairTemplateId,
           flairText,
@@ -369,7 +442,7 @@ export class TrackConfigDialog {
         }
         console.log(
           '[TrackDialog] Save clicked, config:',
-          JSON.stringify(config, null, 2),
+          JSON.stringify({...config, extraImageData: undefined}, null, 2),
         )
         this.onConfirm(config)
         this.close()
@@ -600,6 +673,17 @@ export class TrackConfigDialog {
               <div style="margin-top:6px;">
                 <button type="button" class="btn btn-sm" id="track-body-reset" style="font-size:11px;">Reset to global default</button>
               </div>
+            </div>
+            <div class="form-group">
+              <label for="track-extra-image-file" class="track-dialog-label">Extra picture in every thread (optional)</label>
+              <input type="file" id="track-extra-image-file" accept="image/*" class="form-input" style="font-size:12px;" />
+              <div class="edit-post-image-picked" id="track-extra-image-picked" hidden>
+                <span id="track-extra-image-name"></span>
+                <button type="button" class="btn btn-sm" id="track-extra-image-remove">Remove</button>
+              </div>
+              <input type="url" id="track-extra-image" class="form-input" placeholder="…or paste an image URL" style="margin-top:6px;" />
+              <span class="track-dialog-hint">Embedded after the episode artwork in every new discussion thread for this show. Upload a file from your device or paste a URL — external URLs are uploaded to Reddit's CDN automatically; leave both empty for artwork only.</span>
+              <span class="track-dialog-hint" id="track-extra-image-error" style="color:var(--error, #ff585b);" hidden></span>
             </div>
           </div>
 

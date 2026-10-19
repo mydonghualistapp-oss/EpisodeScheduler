@@ -13,7 +13,9 @@ import type {GetScheduleRsp, ScheduleItem} from '../../../shared/api.ts'
 import type {TrackedShow} from '../../../shared/models/TrackedShow.ts'
 import {EpisodeRepository} from '../../repositories/EpisodeRepository.ts'
 import {PostRepository} from '../../repositories/PostRepository.ts'
+import {ImageUploadService} from '../../services/ImageUploadService.ts'
 import {
+  extractEmbeddedImages,
   RedditApiError,
   RedditPostService,
 } from '../../services/reddit/RedditPostService.ts'
@@ -645,6 +647,10 @@ export async function handleEditPost(
       postId: string
       newTitle?: string
       newBody: string
+      /** Optional picture URL to embed at the top of the post on save. */
+      imageUrl?: string
+      /** Optional file-picker upload (base64 data URL) — wins over imageUrl. */
+      imageData?: string
     }>(reqMsg)
     if (!body.postId || !body.newBody) {
       writeJson(400, {error: 'Missing postId or newBody', status: 400}, rspMsg)
@@ -690,13 +696,67 @@ export async function handleEditPost(
       return
     }
 
+    // Recover every image the live post still carries from Reddit's markdown
+    // serialization (captioned `![…](…)` lines, bare Reddit-hosted lines) and
+    // strip them from the body text — including dead `*Processing img …*`
+    // markers. Re-submitting those lines as plain text instead of image
+    // elements orphans the media: Reddit garbage-collects it and the post
+    // renders a "probably deleted" placeholder.
+    const recovered = extractEmbeddedImages(body.newBody)
+    const newBody = recovered.body.trim()
+    const images: {
+      url?: string
+      mediaId?: string
+      caption?: string
+      fresh?: boolean
+    }[] = [...recovered.images]
+
+    // Artwork lost entirely (its figure/media didn't survive the round-trip)
+    // — re-resolve it from the episode/show so the edit repairs the broken
+    // "Episode Artwork" placeholder instead of leaving it deleted.
+    if (!images.some(img => img.caption === 'Episode Artwork')) {
+      const artworkUrl = await scheduleService.resolveArtworkForPost(post)
+      if (artworkUrl) {
+        images.unshift({url: artworkUrl, caption: 'Episode Artwork'})
+      }
+    }
+
+    // Optional new picture: upload to Reddit's CDN and embed via rich text.
+    const imageUrl = body.imageUrl?.trim()
+    const imageData = body.imageData?.trim()
+    if (imageUrl || imageData) {
+      const uploaded = imageData
+        ? await new ImageUploadService(storage).uploadFromDataUrl(imageData)
+        : await new ImageUploadService(storage).uploadIfExternal(imageUrl)
+      if (
+        !uploaded ||
+        (!uploaded.includes('redd.it') && !uploaded.includes('redditmedia.com'))
+      ) {
+        writeJson(
+          422,
+          {
+            error: imageData
+              ? 'The image could not be uploaded to Reddit. Please try a different file.'
+              : 'The picture could not be uploaded to Reddit. Check the image URL (it must be a publicly reachable image) and try again.',
+            status: 422,
+          },
+          rspMsg,
+        )
+        return
+      }
+      // Just uploaded in this request — registry-valid, embed as-is.
+      images.push({url: uploaded, fresh: true})
+    }
+
     await redditPostService.editPost(
       post.redditPostId,
-      body.newBody,
+      newBody,
       body.newTitle,
+      images.length > 0 ? images : undefined,
     )
     console.log(
-      `[Schedule] Edited post: scheduledPostId="${body.postId}" redditPostId="${post.redditPostId}"`,
+      `[Schedule] Edited post: scheduledPostId="${body.postId}" ` +
+        `redditPostId="${post.redditPostId}" images=${images?.length ?? 0}`,
     )
     writeJson(200, {success: true as const}, rspMsg)
   } catch (err) {

@@ -1001,6 +1001,7 @@ describe('CalendarResolver', () => {
       runtime: 51,
       summary: 'A furious Eddie plots his revenge.',
       imageUrl: 'https://example.com/ep.jpg',
+      originalImageUrl: 'https://example.com/ep-original.jpg',
       dateSource: 'TVMaze',
       timeSource: 'TVMaze(airstamp)',
       resolutionConfidence: 'high' as const,
@@ -1031,6 +1032,11 @@ describe('CalendarResolver', () => {
       ep.imageUrl,
       'https://example.com/ep.jpg',
       'imageUrl passed through',
+    )
+    assert.equal(
+      ep.originalImageUrl,
+      'https://example.com/ep-original.jpg',
+      'originalImageUrl passed through (post artwork needs the full-res image)',
     )
   })
 

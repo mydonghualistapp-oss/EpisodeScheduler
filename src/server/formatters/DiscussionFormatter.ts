@@ -466,7 +466,7 @@ export class DiscussionFormatter {
           const cleanId = ep.redditPostId.startsWith('t3_')
             ? ep.redditPostId.slice(3)
             : ep.redditPostId
-          titleCell = `[${ep.title.replace(/([\[\]])/g, '\\$1')}](https://reddit.com/comments/${cleanId})`
+          titleCell = `[${ep.title.replace(/([[\]])/g, '\\$1')}](https://reddit.com/comments/${cleanId})`
           statusCell = '✅'
         } else if (ep.isAired) {
           // Aired but no thread — "Not covered" when nothing was ever queued

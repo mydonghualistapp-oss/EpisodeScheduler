@@ -37,6 +37,31 @@ function hashUrl(url: string): string {
   return Math.abs(hash).toString(36)
 }
 
+/**
+ * Max accepted data-URL length for a single upload. The webview→server
+ * endpoint payload cap is 4 MB (Devvit docs) — base64 inflates ~33%, so a
+ * 3.5M-char data URL (~2.6 MB binary) leaves headroom for the JSON envelope.
+ */
+const MAX_DATA_URL_CHARS = 3_500_000
+
+/**
+ * Validate a base64 image data URL coming from the client before handing it
+ * to Reddit's Media Upload API. Returns a human-readable error message, or
+ * null when the value is acceptable.
+ */
+export function validateImageDataUrl(dataUrl: string): string | null {
+  if (!/^data:image\/(jpeg|jpg|png|webp|gif);base64,/.test(dataUrl)) {
+    return 'The file is not a supported image (JPEG, PNG, WEBP or GIF).'
+  }
+  if (dataUrl.length > MAX_DATA_URL_CHARS) {
+    return 'The image is too large to upload directly (limit ~2.6 MB). Please use a smaller file or an image URL.'
+  }
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(dataUrl.slice(dataUrl.indexOf(',') + 1))) {
+    return 'The image data is corrupted — please choose the file again.'
+  }
+  return null
+}
+
 export class ImageUploadService {
   private storage: StorageService
 
@@ -82,6 +107,39 @@ export class ImageUploadService {
       )
       // Return original — the /api/v1/image proxy is the fallback
       return imageUrl
+    }
+  }
+
+  /**
+   * Upload a moderator-supplied image (file picker → base64 data URL) to
+   * Reddit's CDN. Devvit's Media Upload API accepts data URLs directly
+   * (developers.reddit.com/docs/capabilities/server/media-uploads), so no
+   * intermediate hosting is needed.
+   *
+   * Returns undefined on validation failure or upload error — callers decide
+   * whether that is fatal (an explicit picture the moderator asked for is:
+   * they get a clear 4xx instead of a silently missing image).
+   */
+  async uploadFromDataUrl(dataUrl: string): Promise<string | undefined> {
+    const invalid = validateImageDataUrl(dataUrl)
+    if (invalid) {
+      console.warn(`[ImageUpload] Rejected data URL: ${invalid}`)
+      return undefined
+    }
+
+    // Same file re-sent (e.g. saving settings twice) — reuse the CDN copy.
+    const cacheKey = `img:upload:${hashUrl(dataUrl)}`
+    const cached = await this.storage.get(cacheKey)
+    if (cached) return cached
+
+    try {
+      const asset = await media.upload({url: dataUrl, type: 'image'})
+      await this.storage.set(cacheKey, asset.mediaUrl)
+      return asset.mediaUrl
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      console.error(`[ImageUpload] data-URL upload failed: ${message}`)
+      return undefined
     }
   }
 
