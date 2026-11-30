@@ -15,6 +15,7 @@ Episode Scheduler ("the App") is a Reddit app built on Devvit that helps subredd
 To fetch show and episode metadata, the App makes outbound requests to:
 
 - [TVMaze](https://www.tvmaze.com/) (`api.tvmaze.com`)
+- [TVDB](https://thetvdb.com/) (`api4.thetvdb.com`)
 - [AniList](https://anilist.co/) (`graphql.anilist.co`)
 - [AnimeSchedule](https://animeschedule.net/) (`animeschedule.net`)
 - [SIMKL](https://simkl.com/) (`api.simkl.com`)
