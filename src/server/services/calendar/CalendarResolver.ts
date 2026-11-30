@@ -65,11 +65,18 @@ export class CalendarResolver {
    *
    * @param trackedShow - The tracked show to resolve
    * @param forceRefresh - Bypass cache (e.g. manual "Sync Now")
+   * @param options.maxCacheAgeMs - Maximum acceptable cache age for THIS call,
+   *   overriding the state-based TTL. Callers that need fresher data than the
+   *   TTL allows (discovery runs on its own cadence) pass their interval here;
+   *   the cache is then served only while it is younger than that, and tier 2
+   *   makes exactly one provider call otherwise. Passing 0 forces the
+   *   fingerprint check.
    * @returns ResolvedCalendar, or null if no data is available
    */
   async resolveCalendar(
     trackedShow: TrackedShow,
     forceRefresh = false,
+    options?: {maxCacheAgeMs?: number},
   ): Promise<ResolvedCalendar | null> {
     const show = trackedShow.show
     const showId = show.id
@@ -83,7 +90,7 @@ export class CalendarResolver {
       return existingLock
     }
 
-    const promise = this._resolveInner(trackedShow, forceRefresh)
+    const promise = this._resolveInner(trackedShow, forceRefresh, options)
     resolutionLocks.set(showId, promise)
     void promise.finally(() => resolutionLocks.delete(showId))
     return promise
@@ -117,6 +124,7 @@ export class CalendarResolver {
   private async _resolveInner(
     trackedShow: TrackedShow,
     forceRefresh: boolean,
+    options?: {maxCacheAgeMs?: number},
   ): Promise<ResolvedCalendar | null> {
     const show = trackedShow.show
     const showId = show.id
@@ -127,7 +135,9 @@ export class CalendarResolver {
     if (!forceRefresh) {
       const cached = await this._readCache(showId)
       if (cached) {
-        const ttlMs = getCacheTtlMs(show, undefined, trackedShow.isComplete)
+        const ttlMs =
+          options?.maxCacheAgeMs ??
+          getCacheTtlMs(show, undefined, trackedShow.isComplete)
         const age = Date.now() - new Date(cached.resolvedAt).getTime()
         if (age < ttlMs) {
           console.log(

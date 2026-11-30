@@ -33,7 +33,10 @@
 
 import {reddit} from '@devvit/web/server'
 
-import {DISCOVERY_THROTTLE_INTERVAL_MINUTES} from '../../shared/constants/index.ts'
+import {
+  LATE_DISCOVERY_WINDOW_HOURS,
+  MAX_DISCOVERY_CHECKS_PER_TICK,
+} from '../../shared/constants/index.ts'
 import type {Episode} from '../../shared/models/Episode.ts'
 import type {ScheduledPost} from '../../shared/models/ScheduledPost.ts'
 import type {Show} from '../../shared/models/Show.ts'
@@ -46,6 +49,11 @@ import {
   CalendarResolver,
   calendarToEpisode,
 } from '../services/calendar/CalendarResolver.ts'
+import {
+  type DiscoveryCadence,
+  nextAirInstantFromCalendar,
+  resolveDiscoveryCadence,
+} from '../services/discovery/DiscoveryCadence.ts'
 import type {StorageService} from '../services/storage/StorageService.ts'
 import {
   extractExternalIdFromShowId,
@@ -94,6 +102,7 @@ export class EpisodeWorker {
   async discoverNewEpisodesForShow(
     trackedShow: TrackedShow,
     force = false,
+    cadenceHint?: DiscoveryCadence,
   ): Promise<ScheduledPost[]> {
     // Per-show lock: if another call is already discovering for this show,
     // wait for it to finish instead of racing and creating duplicates.
@@ -106,7 +115,11 @@ export class EpisodeWorker {
     }
 
     // Create the lock BEFORE any async work so subsequent calls see it.
-    const promise = this._discoverNewEpisodesForShowInner(trackedShow, force)
+    const promise = this._discoverNewEpisodesForShowInner(
+      trackedShow,
+      force,
+      cadenceHint,
+    )
     EpisodeWorker.discoveryLocks.set(trackedShow.id, promise)
     await promise.finally(() =>
       EpisodeWorker.discoveryLocks.delete(trackedShow.id),
@@ -118,6 +131,7 @@ export class EpisodeWorker {
   private async _discoverNewEpisodesForShowInner(
     trackedShow: TrackedShow,
     force = false,
+    cadenceHint?: DiscoveryCadence,
   ): Promise<ScheduledPost[]> {
     const created: ScheduledPost[] = []
 
@@ -146,11 +160,6 @@ export class EpisodeWorker {
 
     const externalId = show.externalId ?? extractExternalIdFromShowId(show.id)
 
-    // Skip discovery for completed shows — no new episodes are expected.
-    if (trackedShow.isComplete) {
-      return created
-    }
-
     // Guard: a corrupted show id (e.g. "simkl-undefined") would make the
     // provider hit a garbage endpoint — skip discovery entirely.
     if (!externalId || externalId === 'undefined' || externalId === 'null') {
@@ -160,16 +169,21 @@ export class EpisodeWorker {
       return created
     }
 
-    // Throttle discovery: the cron fires every minute, but external API
-    // calls are rate-limited. Skip getEpisodes() if we already checked this
-    // show within the throttle window — pending posts still get scheduled
-    // and executed normally, so posting is never delayed beyond the next
-    // throttle-eligible discovery. `force` (manual "Sync Now") bypasses this.
-    if (!force && (await this.wasRecentlyDiscovered(trackedShow.id))) {
+    // ── Discovery cadence ────────────────────────────────────
+    // Discovery must not depend on the calendar cache TTL: an episode added
+    // minutes ago has to be seen while `calendar:{showId}` is still fresh. The
+    // cadence comes from the show's own air schedule (fast around air time,
+    // standard while an episode is upcoming, the calendar TTL when nothing is
+    // scheduled, long for completed shows) and is enforced against the last
+    // provider contact — the cached calendar's `resolvedAt`, which tier 2
+    // touches on every unchanged check. That guarantees at most one provider
+    // call per interval, however many callers ask for the calendar.
+    const cadence = cadenceHint ?? (await this._resolveCadence(trackedShow))
+    if (!force && !cadence.due) {
       console.log(
-        `[EpisodeWorker] Discovery throttled for "${show.title}" (${trackedShow.id}) — ` +
-          `checked within last ${DISCOVERY_THROTTLE_INTERVAL_MINUTES} min. ` +
-          `Posting/scheduling still proceeds.`,
+        `[EpisodeWorker] Discovery not due for "${show.title}" (${trackedShow.id}) — ` +
+          `mode=${cadence.mode}, last check ${Math.round((cadence.lastCheckAgeMs ?? 0) / 60_000)} min ago, ` +
+          `interval ${Math.round(cadence.intervalMs / 60_000)} min. Posting/scheduling still proceeds.`,
       )
       return created
     }
@@ -181,12 +195,28 @@ export class EpisodeWorker {
     // duplicate posts/hubs.
     await this.recordDiscoveryCheck(trackedShow.id)
 
+    // Completed shows are not polled: one cheap reopen check per
+    // DISCOVERY_COMPLETE_RECHECK_HOURS decides whether the provider has added
+    // episodes to the finished season (e.g. a moderator entering later
+    // episodes by hand). When it has, the show is reactivated and this tick
+    // continues through the normal pipeline.
+    if (trackedShow.isComplete) {
+      const reopened = await this._reopenIfNewEpisodes(trackedShow)
+      if (!reopened) return created
+    }
+
     // ── Resolve episodes via CalendarResolver ────────────────
     // The CalendarResolver is the single boundary for calendar data.
     // It handles provider calls, time enrichment, and caching.
+    // Pass the cadence interval as the maximum acceptable cache age: tier 1
+    // serves the cached calendar only while it is fresher than the discovery
+    // cadence, and otherwise tier 2 makes exactly one provider call (touching
+    // the cache when nothing changed). The 6h TTL still governs every other
+    // calendar request.
     const calendar = await this.calendarResolver.resolveCalendar(
       trackedShow,
       force,
+      {maxCacheAgeMs: cadence.intervalMs},
     )
     if (!calendar || calendar.entries.length === 0) {
       console.log(
@@ -249,11 +279,26 @@ export class EpisodeWorker {
       // it inserts with a fresh id.
       const saved = await this.episodeRepo.upsert(ep)
 
-      // Never create posts for episodes that have already aired — UNLESS
-      // the moderator opted into backfill for this show.
-      if (saved.isAired && !trackedShow.backfillAiredEpisodes) {
+      // Never create posts for episodes that aired before tracking — UNLESS
+      // the moderator opted into backfill for this show. One exception: an
+      // episode discovered within LATE_DISCOVERY_WINDOW_HOURS of its air
+      // instant (the provider listed it late, e.g. added by hand after the
+      // fact) still gets its thread — posted immediately, never pinned.
+      // Anything older stays "aired, no post".
+      const lateCatchUp = saved.isAired && this._isLateDiscovery(saved)
+      if (saved.isAired && !trackedShow.backfillAiredEpisodes && !lateCatchUp) {
+        console.log(
+          `[EpisodeWorker] No thread for ${saved.title} S${saved.seasonNumber}E${saved.episodeNumber}: ` +
+            `aired ${airInstantOf(saved) ?? saved.airDate ?? 'unknown'}, outside the ` +
+            `${LATE_DISCOVERY_WINDOW_HOURS}h late-discovery window with backfill off`,
+        )
         continue
       }
+
+      // No known air date (e.g. a streaming-only episode with no confirmed
+      // broadcast time): do not schedule a post, since there is no real time
+      // to post at.
+      if (!airInstantOf(saved)) continue
 
       // Check if this episode already has ANY live ScheduledPost.
       const hasPost = episodeIdsWithPosts.has(saved.id)
@@ -382,6 +427,7 @@ export class EpisodeWorker {
         subreddit: trackedShow.subreddit,
         title,
         scheduledAt,
+        lateDiscovery: lateCatchUp || undefined,
         status: 'pending',
         retryCount: 0,
         maxRetries: 3,
@@ -396,21 +442,103 @@ export class EpisodeWorker {
     return created
   }
 
-  /** Check whether a show was discovered within the throttle window. */
-  private async wasRecentlyDiscovered(trackedShowId: string): Promise<boolean> {
+  /** Last recorded discovery check for a show (ms since epoch), if any. */
+  private async _getLastDiscoveryCheck(
+    trackedShowId: string,
+  ): Promise<number | null> {
     const key = `discovery:${trackedShowId}:lastCheck`
     try {
       const raw = await this.storage.get(key)
-      if (!raw) return false
-      const lastChecked = Number(raw)
-      if (Number.isNaN(lastChecked)) return false
-      const now = Date.now()
-      const elapsed = now - lastChecked
-      const windowMs = DISCOVERY_THROTTLE_INTERVAL_MINUTES * 60 * 1000
-      return elapsed < windowMs
+      if (!raw) return null
+      const ms = Number(raw)
+      return Number.isFinite(ms) ? ms : null
     } catch {
+      return null
+    }
+  }
+
+  /**
+   * Resolve this show's discovery cadence. The last provider contact is the
+   * cached calendar's `resolvedAt` when a calendar exists (tier 2 touches it
+   * on every unchanged check, so it doubles as the last-verified time);
+   * otherwise the recorded discovery check.
+   */
+  private async _resolveCadence(
+    trackedShow: TrackedShow,
+  ): Promise<DiscoveryCadence> {
+    const cached = await this.calendarResolver.getCached(trackedShow.show.id)
+    const cachedAt = cached ? Date.parse(cached.resolvedAt) : Number.NaN
+    const lastCheckAt = Number.isFinite(cachedAt)
+      ? cachedAt
+      : await this._getLastDiscoveryCheck(trackedShow.id)
+    return resolveDiscoveryCadence({
+      now: Date.now(),
+      isComplete: trackedShow.isComplete === true,
+      nextAirInstantUtc: nextAirInstantFromCalendar(cached, trackedShow.season),
+      lastCheckAt,
+    })
+  }
+
+  /** True when an aired episode is recent enough to still get its thread. */
+  private _isLateDiscovery(episode: Episode): boolean {
+    const instant = airInstantOf(episode)
+    if (!instant) return false
+    const airMs = Date.parse(instant)
+    if (!Number.isFinite(airMs)) return false
+    const elapsed = Date.now() - airMs
+    return elapsed >= 0 && elapsed <= LATE_DISCOVERY_WINDOW_HOURS * 3_600_000
+  }
+
+  /**
+   * Reopen check for a completed show. One provider call (the resolver's tier-2
+   * fingerprint check): if the tracked season now has an unaired episode, or
+   * more episodes than were stored, the show becomes active again so the
+   * normal pipeline schedules the new episodes. Otherwise nothing is written
+   * and the show stays complete.
+   */
+  private async _reopenIfNewEpisodes(
+    trackedShow: TrackedShow,
+  ): Promise<boolean> {
+    const calendar = await this.calendarResolver.resolveCalendar(
+      trackedShow,
+      false,
+      {maxCacheAgeMs: 0},
+    )
+    if (!calendar || calendar.entries.length === 0) return false
+
+    const stored = await this.episodeRepo.getByShowId(trackedShow.show.id)
+    const storedSeason = stored.filter(
+      episode => episode.seasonNumber === trackedShow.season,
+    )
+    const seasonEntries = calendar.entries.filter(
+      entry => entry.seasonNumber === trackedShow.season,
+    )
+    const entries = seasonEntries.length > 0 ? seasonEntries : calendar.entries
+    const storedCount =
+      storedSeason.length > 0 ? storedSeason.length : stored.length
+
+    const hasUnaired = entries.some(entry => !entry.isAired)
+    const grew = entries.length > storedCount
+    if (!hasUnaired && !grew) {
+      console.log(
+        `[EpisodeWorker] Complete show "${trackedShow.show.title}" unchanged — ` +
+          `no new episodes for S${trackedShow.season} (${storedCount} stored)`,
+      )
       return false
     }
+
+    trackedShow.isComplete = false
+    trackedShow.updatedAt = new Date()
+    await this.storage.set(
+      `tracked:${trackedShow.id}`,
+      JSON.stringify(trackedShow),
+    )
+    console.log(
+      `[EpisodeWorker] Reopened "${trackedShow.show.title}" — provider reports ` +
+        `${entries.length} episode(s) for S${trackedShow.season} ` +
+        `(${storedCount} stored, unaired=${hasUnaired})`,
+    )
+    return true
   }
 
   /** Record the current timestamp for this show's last discovery check. */
@@ -439,6 +567,10 @@ export class EpisodeWorker {
     episode: Episode,
     _dedupKey: string,
   ): Promise<boolean> {
+    // Without a known air time there is no real schedule to record. Do not
+    // fall back to the current time, which would mark the episode as posted
+    // at an invented moment.
+    if (!airInstantOf(episode)) return false
     try {
       const subreddit = await reddit.getCurrentSubreddit()
       const _title = this.titleFormatter.formatTitle(
@@ -478,7 +610,7 @@ export class EpisodeWorker {
           episodeNumber: episode.episodeNumber,
           subreddit: trackedShow.subreddit,
           title: postTitle,
-          scheduledAt: episode.airDateTimeUtc ?? new Date().toISOString(),
+          scheduledAt: airInstantOf(episode) as string,
           status: 'posted',
           redditPostId,
           postedAt: new Date().toISOString(),
@@ -590,9 +722,40 @@ export class EpisodeWorker {
     trackedShows: TrackedShow[],
   ): Promise<ScheduledPost[]> {
     const all: ScheduledPost[] = []
-    for (const show of trackedShows) {
-      if (!show.isActive) continue
-      const posts = await this.discoverNewEpisodesForShow(show)
+    const active = trackedShows.filter(show => show.isActive)
+
+    // Rank by proximity to the next air instant, oldest check first on ties, so
+    // a burst (e.g. a cold start with every show overdue) spends the per-tick
+    // provider budget on the shows closest to airing instead of starving
+    // whichever happen to come last.
+    const ranked = await Promise.all(
+      active.map(async show => ({
+        show,
+        cadence: await this._resolveCadence(show),
+      })),
+    )
+    ranked.sort((a, b) => {
+      const aNext = a.cadence.nextAirInstantUtc
+      const bNext = b.cadence.nextAirInstantUtc
+      const aMs = aNext ? Date.parse(aNext) : Number.POSITIVE_INFINITY
+      const bMs = bNext ? Date.parse(bNext) : Number.POSITIVE_INFINITY
+      if (aMs !== bMs) return aMs - bMs
+      return (b.cadence.lastCheckAgeMs ?? 0) - (a.cadence.lastCheckAgeMs ?? 0)
+    })
+
+    let providerChecks = 0
+    for (const {show, cadence} of ranked) {
+      if (cadence.due) {
+        if (providerChecks >= MAX_DISCOVERY_CHECKS_PER_TICK) {
+          console.log(
+            `[EpisodeWorker] Discovery budget reached (${MAX_DISCOVERY_CHECKS_PER_TICK} provider checks/tick) — ` +
+              `deferring "${show.show.title}" and the rest to the next tick`,
+          )
+          continue
+        }
+        providerChecks++
+      }
+      const posts = await this.discoverNewEpisodesForShow(show, false, cadence)
       all.push(...posts)
     }
     return all

@@ -146,6 +146,23 @@ export class ScheduleService {
       // still get cancelled.
       const airDate = new Date(post.scheduledAt)
       if (airDate <= new Date()) {
+        if (post.lateDiscovery) {
+          // Late discovery catch-up: the episode aired inside the
+          // late-discovery window and was only just found, so its thread is
+          // posted now instead of being cancelled. It is never pinned — its
+          // air instant has already passed.
+          const airedAt = post.scheduledAt
+          const nowIso = new Date().toISOString()
+          post.scheduledAt = nowIso
+          await this.postRepo.updateStatus(post.id, 'scheduled', {
+            scheduledAt: nowIso,
+          })
+          console.log(
+            `[ScheduleService] LATE DISCOVERY: id="${post.id}" aired="${airedAt}" — posting immediately`,
+          )
+          scheduled++
+          continue
+        }
         const tracked = await this.loadTrackedShow(post.trackedShowId)
         if (!tracked?.backfillAiredEpisodes) {
           console.log(

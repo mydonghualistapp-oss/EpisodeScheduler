@@ -64,6 +64,12 @@ export interface ScheduledPost {
    */
   delayed?: boolean
 
+  /** True when this post was created by late discovery: the episode had
+   *  already aired, but within LATE_DISCOVERY_WINDOW_HOURS of its air instant.
+   *  Such posts skip the lead time and are posted immediately, and are never
+   *  pinned (their air instant is already in the past). */
+  lateDiscovery?: boolean
+
   /** Number of times posting was attempted. */
   retryCount: number
 

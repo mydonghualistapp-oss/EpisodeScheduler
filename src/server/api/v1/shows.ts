@@ -236,8 +236,10 @@ export async function handleGetUpcomingEpisode(
         if (seasonEps.length === 0) seasonEps = episodes
         if (seasonEps.length === 0) continue
 
-        const upcoming = seasonEps.filter(ep => !ep.isAired && ep.airDate)
-        const sorted = (upcoming.length > 0 ? upcoming : seasonEps).sort(
+        // Undated episodes (no confirmed air date) are never a preview target.
+        const datedEps = seasonEps.filter(ep => ep.airDate)
+        const upcoming = datedEps.filter(ep => !ep.isAired)
+        const sorted = (upcoming.length > 0 ? upcoming : datedEps).sort(
           (a, b) => a.episodeNumber - b.episodeNumber,
         )
         const target = sorted[0]
@@ -572,8 +574,10 @@ export async function handleSyncShow(
     }
     const tracked = JSON.parse(raw) as TrackedShow
 
+    // Manual "Sync Now" is the escape hatch: it bypasses the discovery cadence
+    // and the calendar cache, so a moderator never has to wait out a TTL.
     const episodeWorker = new EpisodeWorker(storage)
-    const posts = await episodeWorker.discoverNewEpisodesForShow(tracked)
+    const posts = await episodeWorker.discoverNewEpisodesForShow(tracked, true)
     writeJson(200, {success: true, episodesFound: posts.length}, rspMsg)
   } catch (err) {
     const msg = `Sync failed: ${err instanceof Error ? err.message : String(err)}`
@@ -1223,9 +1227,9 @@ export async function handleUpdateShowSettings(
       flairText?: string
       backfillAiredEpisodes?: boolean
       spoilerSynopsis?: boolean
-      extraImageUrl?: string
+      extraImageUrl?: string | null
       /** File-picker upload (base64 data URL) — uploaded, then stored as the URL. */
-      extraImageData?: string
+      extraImageData?: string | null
       titleSeason?: number | null
       stickyPosition?: number | null
       stickyDurationMinutes?: number | null
@@ -1275,7 +1279,8 @@ export async function handleUpdateShowSettings(
       }
       t.extraImageUrl = uploaded
     } else if (body.extraImageUrl !== undefined)
-      t.extraImageUrl = body.extraImageUrl.trim() || undefined
+      // null (no extra picture) clears it; `.trim()` would throw on null.
+      t.extraImageUrl = body.extraImageUrl?.trim() || undefined
     // null clears the override (revert to the episode's real season).
     if (body.titleSeason !== undefined)
       t.titleSeason = body.titleSeason ?? undefined

@@ -44,6 +44,26 @@ interface TVMazeSearchResult {
   }
 }
 
+/** Raw TVMaze alternate list (e.g. a BBC One broadcast list). */
+interface TVMazeAlternateList {
+  id: number
+  network: {name: string; country?: {timezone?: string} | null} | null
+  webChannel: {name: string; country?: {timezone?: string} | null} | null
+}
+
+/** Raw TVMaze alternate episode: a broadcast-local airdate and airtime. */
+interface TVMazeAlternateEpisode {
+  season: number
+  number: number
+  airdate: string
+  airtime: string | null
+}
+
+/** True for an alternate list that is a UK broadcast network (e.g. BBC One). */
+function isUkBroadcastList(list: TVMazeAlternateList): boolean {
+  return list.network?.country?.timezone === 'Europe/London'
+}
+
 /** Raw TVMaze episode shape from the API. */
 interface TVMazeEpisode {
   id: number
@@ -292,8 +312,17 @@ export class TVMazeProvider implements IEpisodeProvider {
     }
     const timeZone = this.getShowTimezone(rawShow)
 
+    // When TVMaze lists a broadcast network, episode `airstamp` can reflect a
+    // streaming-only webChannel (e.g. iPlayer) and be identical for the whole
+    // series. Prefer the broadcaster's local airtime in that case.
+    const hasBroadcastNetwork = Boolean(rawShow?.network)
     const episodes = rawEpisodes.map(e =>
-      this.mapTVMazeEpisodeToEpisode(showExternalId, e, timeZone),
+      this.mapTVMazeEpisodeToEpisode(
+        showExternalId,
+        e,
+        timeZone,
+        hasBroadcastNetwork,
+      ),
     )
 
     // SIMKL air-time override: TVMaze uses noon UTC as a placeholder for
@@ -407,7 +436,80 @@ export class TVMazeProvider implements IEpisodeProvider {
       /* non-fatal — keep TVMaze times */
     }
 
+    // Streaming-only shows (no broadcast network) share one iPlayer airstamp per
+    // series. Use the BBC One alternate episode list for matching episodes, and
+    // hide the date of any episode it does not cover rather than show the
+    // shared, wrong airstamp.
+    if (!rawShow?.network && rawShow?.webChannel) {
+      const matched = new Set<Episode>()
+      try {
+        await this.applyAlternateBroadcastTimes(
+          showExternalId,
+          episodes,
+          matched,
+        )
+      } catch {
+        /* non-fatal — unmatched episodes are hidden below */
+      }
+      for (const ep of episodes) {
+        if (!matched.has(ep)) this.clearUnconfirmedAirDate(ep)
+      }
+    }
+
     return episodes
+  }
+
+  /** Remove a date that TVMaze gives only as a shared streaming airstamp. */
+  private clearUnconfirmedAirDate(ep: Episode): void {
+    ep.airDate = ''
+    ep.airTime = undefined
+    ep.airDateTimeUtc = undefined
+    ep.isAired = false
+  }
+
+  /**
+   * Apply BBC One (or other UK broadcaster) local airtimes from a TVMaze
+   * alternate episode list to streaming-only episodes. Only episodes whose
+   * season and number match an alternate episode are changed; the rest keep
+   * the shared TVMaze airstamp.
+   */
+  private async applyAlternateBroadcastTimes(
+    showExternalId: string,
+    episodes: Episode[],
+    matched: Set<Episode>,
+  ): Promise<void> {
+    const listsResp = await fetch(
+      `${this.baseUrl}/shows/${showExternalId}/alternatelists`,
+    )
+    if (!listsResp.ok) return
+    const lists = (await listsResp.json()) as TVMazeAlternateList[]
+    const list = lists.find(isUkBroadcastList)
+    if (!list) return
+
+    const altResp = await fetch(
+      `${this.baseUrl}/alternatelists/${list.id}/alternateepisodes`,
+    )
+    if (!altResp.ok) return
+    const altEpisodes = (await altResp.json()) as TVMazeAlternateEpisode[]
+
+    const timeZone = list.network?.country?.timezone ?? 'Europe/London'
+    for (const ep of episodes) {
+      const match = altEpisodes.find(
+        a => a.season === ep.seasonNumber && a.number === ep.episodeNumber,
+      )
+      if (!match?.airdate || !match.airtime) continue
+      const utcIso = this.zonedTimeToUtcIso(
+        match.airdate,
+        match.airtime,
+        timeZone,
+      )
+      if (!utcIso) continue
+      ep.airTime = match.airtime
+      ep.airDate = match.airdate
+      ep.airDateTimeUtc = utcIso
+      ep.isAired = new Date(utcIso) <= new Date()
+      matched.add(ep)
+    }
   }
 
   async getSchedule(date: string): Promise<Episode[]> {
@@ -514,14 +616,23 @@ export class TVMazeProvider implements IEpisodeProvider {
     showId: string,
     raw: TVMazeEpisode,
     timeZone: string | null,
+    preferLocalAirtime = false,
   ): Episode {
     // TVMaze provides `airstamp` — a pre-computed UTC ISO 8601 timestamp.
     // Use it as the primary source: it's always correct, needs zero conversion,
     // and works even when `airtime` is empty (common for webChannel-only shows).
     // Fall back to airdate+airtime+timezone conversion only when airstamp is missing.
+    // For shows with a broadcast network, the local airtime in that network's
+    // timezone is used instead, so streaming-only airstamps do not override it.
     let airDateTimeUtc: string | undefined
 
-    if (raw.airstamp) {
+    if (preferLocalAirtime && raw.airdate && raw.airtime && timeZone) {
+      airDateTimeUtc = this.zonedTimeToUtcIso(
+        raw.airdate,
+        raw.airtime,
+        timeZone,
+      )
+    } else if (raw.airstamp) {
       airDateTimeUtc = raw.airstamp
     } else if (raw.airdate && raw.airtime && timeZone) {
       airDateTimeUtc = this.zonedTimeToUtcIso(
