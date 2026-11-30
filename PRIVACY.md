@@ -1,6 +1,6 @@
 # Privacy Policy — Episode Scheduler
 
-_Last updated: August 16, 2026_
+_Last updated: November 30, 2026_
 
 Episode Scheduler ("the App") is a Reddit app built on Devvit that helps subreddit moderators schedule and post automated episode discussion threads for TV shows, anime, and donghua.
 
