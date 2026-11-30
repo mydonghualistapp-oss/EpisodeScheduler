@@ -31,7 +31,7 @@
     "concurrently": "^10.0.4",
     "devvit": "0.15.6",
     "esbuild": "0.28.1",
-    "typescript": "6.0.3",
+    "typescript": "7.0.2",
     "vite": "^8.1.5"
   },
   "engines": {
