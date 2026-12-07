@@ -28,7 +28,7 @@
     "@devvit/shared-types": "0.15.6",
     "@devvit/web": "0.15.6",
     "@types/node": "22.20.1",
-    "concurrently": "^10.0.4",
+    "concurrently": "^10.1.0",
     "devvit": "0.15.6",
     "esbuild": "0.28.1",
     "typescript": "6.0.3",
